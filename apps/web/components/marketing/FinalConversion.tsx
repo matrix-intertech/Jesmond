@@ -1,6 +1,3 @@
-"use client";
-
-import { motion } from "framer-motion";
 import Link from "next/link";
 
 const QUICK_ACTIONS = [
@@ -22,13 +19,7 @@ export function FinalConversion() {
  <div className="max-w-[1440px] mx-auto px-6 sm:px-12 lg:px-16 relative z-10 flex flex-col items-center text-center">
 
  {/* Calm, Confident Headline */}
- <motion.div
- initial={{ opacity: 0, y: 30 }}
- whileInView={{ opacity: 1, y: 0 }}
- viewport={{ once: true, margin: "-100px" }}
- transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
- className="max-w-3xl mb-12"
- >
+ <div className="max-w-3xl mb-12 animate-section-reveal-up">
  <h2
  className="text-4xl sm:text-[3rem] lg:text-[4.5rem] font-bold text-white tracking-[-0.04em] leading-[1.1] mb-6"
  style={{ fontFamily: 'var(--font-outfit)' }}
@@ -39,15 +30,12 @@ export function FinalConversion() {
  Discover places that suit your lifestyle and needs.
  The simplest way to explore verified listings and living in Australia.
  </p>
- </motion.div>
+ </div>
 
  {/* Primary Call to Actions */}
- <motion.div
- initial={{ opacity: 0, y: 20 }}
- whileInView={{ opacity: 1, y: 0 }}
- viewport={{ once: true }}
- transition={{ duration: 0.6, delay: 0.2 }}
- className="flex flex-col sm:flex-row items-stretch sm:items-center w-full sm:w-auto gap-4 mb-24"
+ <div
+ style={{ animationDelay: "200ms" }}
+ className="animate-section-reveal-up flex flex-col sm:flex-row items-stretch sm:items-center w-full sm:w-auto gap-4 mb-24"
  >
  <Link
  href="/search"
@@ -63,15 +51,12 @@ export function FinalConversion() {
  >
  Explore Universities
  </Link>
- </motion.div>
+ </div>
 
  {/* Quick Actions Footer - Editorial Style */}
- <motion.div
- initial={{ opacity: 0 }}
- whileInView={{ opacity: 1 }}
- viewport={{ once: true }}
- transition={{ duration: 1, delay: 0.4 }}
- className="w-full max-w-5xl border-t border-white/10 pt-12"
+ <div
+ style={{ animationDelay: "400ms" }}
+ className="animate-section-reveal-up w-full max-w-5xl border-t border-white/10 pt-12"
  >
  <p className="text-[11px] font-bold text-white/40 uppercase tracking-widest mb-8 text-center">
  Quick Actions
@@ -87,7 +72,7 @@ export function FinalConversion() {
  </Link>
  ))}
  </div>
- </motion.div>
+ </div>
 
  </div>
  </section>

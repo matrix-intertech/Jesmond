@@ -1,7 +1,3 @@
-"use client";
-
-import { motion } from "framer-motion";
-
 const TRUST_PILLARS = [
  {
   title: "Verified Accommodation Providers.",
@@ -33,12 +29,7 @@ export function TrustExperience() {
 
  {/* Header */}
  <div className="text-center max-w-3xl mx-auto mb-20">
- <motion.div
- initial={{ opacity: 0, y: 20 }}
- whileInView={{ opacity: 1, y: 0 }}
- viewport={{ once: true }}
- transition={{ duration: 0.6 }}
- >
+ <div className="animate-section-reveal-up">
  <h2 className="text-accent font-[family-name:var(--font-outfit)] text-sm tracking-[0.2em] uppercase font-bold mb-4">
  Built for certainty
  </h2>
@@ -49,19 +40,16 @@ export function TrustExperience() {
  Moving to a new city is stressful enough. Booking your accommodation shouldn't be.
  We've built Australia's most trusted places and living platform.
  </p>
- </motion.div>
+ </div>
  </div>
 
  {/* Feature Grid */}
  <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
  {TRUST_PILLARS.map((feature, idx) => (
- <motion.div
+ <div
  key={idx}
- initial={{ opacity: 0, y: 30 }}
- whileInView={{ opacity: 1, y: 0 }}
- viewport={{ once: true }}
- transition={{ duration: 0.7, delay: idx * 0.1, ease: [0.16, 1, 0.3, 1] }}
- className="bg-surface-muted border border-border-subtle rounded-[24px] p-8 hover:shadow-[0_20px_40px_-15px_rgba(7,22,61,0.05)] hover:-translate-y-1 transition-all duration-300 group"
+ style={{ animationDelay: `${idx * 100}ms` }}
+ className="animate-section-reveal-up bg-surface-muted border border-border-subtle rounded-[24px] p-8 hover:shadow-[0_20px_40px_-15px_rgba(7,22,61,0.05)] hover:-translate-y-1 transition-all duration-300 group"
  >
  <div className="w-16 h-16 bg-surface rounded-2xl shadow-sm border border-border-subtle flex items-center justify-center mb-6 group-hover:scale-110 transition-transform duration-300">
  {feature.icon}
@@ -70,17 +58,14 @@ export function TrustExperience() {
  <p className="text-text-secondary leading-relaxed font-medium">
  {feature.description}
  </p>
- </motion.div>
+ </div>
  ))}
  </div>
 
  {/* Metrics Banner */}
- <motion.div
- initial={{ opacity: 0, y: 40 }}
- whileInView={{ opacity: 1, y: 0 }}
- viewport={{ once: true }}
- transition={{ duration: 0.8, delay: 0.3 }}
- className="mt-20 bg-surface-muted border border-border-strong rounded-[32px] p-12 relative overflow-hidden"
+ <div
+ style={{ animationDelay: "300ms" }}
+ className="animate-section-reveal-up mt-20 bg-surface-muted border border-border-strong rounded-[32px] p-12 relative overflow-hidden"
  >
  {/* Subtle background decoration */}
  <div className="pointer-events-none absolute right-0 top-0 h-40 w-40 rounded-full bg-primary/5 blur-3xl sm:h-96 sm:w-96 sm:translate-x-1/3 sm:-translate-y-1/3" />
@@ -105,7 +90,7 @@ export function TrustExperience() {
  <p className="text-sm font-semibold text-text-secondary uppercase tracking-wider">Average Rating</p>
  </div>
  </div>
- </motion.div>
+ </div>
 
  </div>
  </section>

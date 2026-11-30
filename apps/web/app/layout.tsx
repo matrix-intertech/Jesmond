@@ -8,7 +8,7 @@ import { PushNotificationInitializer } from "@/components/notifications/PushNoti
 import { getSiteUrl } from "@/utils/site";
 
 const geistSans = localFont({
-  src: "./fonts/GeistVF.woff",
+  src: "./fonts/GeistVF.woff2",
   variable: "--font-geist-sans",
   display: "swap",
 });

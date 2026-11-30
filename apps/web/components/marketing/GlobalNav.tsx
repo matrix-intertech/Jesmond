@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { motion, AnimatePresence } from "framer-motion";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MessageCircle, ChevronDown, LayoutDashboard, Settings, Building2, LogOut } from "lucide-react";
@@ -23,7 +23,10 @@ import {
   logoutBusinessSession,
   resolveBusinessAuthDestination,
 } from "@/utils/sso";
-import { CompactChatPanel } from "../chat/CompactChatPanel";
+const CompactChatPanel = dynamic(
+  () => import("../chat/CompactChatPanel").then((m) => m.CompactChatPanel),
+  { ssr: false }
+);
 import { useUnreadChatCount } from "@/hooks/useUnreadChatCount";
 import { JesmondBusinessLogo } from "../branding/JesmondBusinessLogo";
 
@@ -385,12 +388,9 @@ export function GlobalNav() {
 
  return (
  <>
- <motion.nav
+ <nav
  aria-label="Main Navigation"
- initial={{ y: -100 }}
- animate={{ y: 0 }}
- transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
- className={`fixed top-0 left-0 z-[100] w-full max-w-full overflow-x-hidden transition-all duration-300 ${
+ className={`animate-nav-slide-down fixed top-0 left-0 z-[100] w-full max-w-full overflow-x-hidden transition-all duration-300 ${
  isScrolled
  ? "bg-surface/95 backdrop-blur-md border-b border-border-strong/60 py-4 shadow-sm"
  : "bg-surface py-6"
@@ -582,47 +582,44 @@ export function GlobalNav() {
             }
           }}
  >
- <motion.div animate={isMobileMenuOpen ? "open" : "closed"} className="flex flex-col gap-1.5 w-6">
- <motion.span
- variants={{ closed: { rotate: 0, y: 0 }, open: { rotate: 45, y: 8 } }}
- className="w-full h-0.5 bg-current block rounded-full"
+ <div className="flex flex-col gap-1.5 w-6">
+ <span
+ className={`w-full h-0.5 bg-current block rounded-full transition-transform duration-200 ${
+   isMobileMenuOpen ? "rotate-45 translate-y-2" : ""
+ }`}
  />
- <motion.span
- variants={{ closed: { opacity: 1 }, open: { opacity: 0 } }}
- className="w-full h-0.5 bg-current block rounded-full"
+ <span
+ className={`w-full h-0.5 bg-current block rounded-full transition-opacity duration-200 ${
+   isMobileMenuOpen ? "opacity-0" : "opacity-100"
+ }`}
  />
- <motion.span
- variants={{ closed: { rotate: 0, y: 0 }, open: { rotate: -45, y: -8 } }}
- className="w-full h-0.5 bg-current block rounded-full"
+ <span
+ className={`w-full h-0.5 bg-current block rounded-full transition-transform duration-200 ${
+   isMobileMenuOpen ? "-rotate-45 -translate-y-2" : ""
+ }`}
  />
- </motion.div>
+ </div>
  </button>
 
  </div>
- </motion.nav>
+ </nav>
 
  {/* Mobile Menu Overlay */}
- <AnimatePresence>
  {isMobileMenuOpen && (
- <motion.div
+ <div
           ref={mobileDialogRef}
           id="mobile-navigation-menu"
  role="dialog"
  aria-modal="true"
  aria-label="Mobile Navigation"
- initial={{ opacity: 0, y: -20 }}
- animate={{ opacity: 1, y: 0 }}
- exit={{ opacity: 0, y: -20 }}
- transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
- className="fixed inset-0 z-40 bg-surface pt-24 px-6 xl:hidden overflow-y-auto"
+ className="animate-mobile-menu-in fixed inset-0 z-40 bg-surface pt-24 px-6 xl:hidden overflow-y-auto"
  >
  <div className="flex flex-col gap-6">
  {navLinks.map((link, i) => (
- <motion.div
+ <div
  key={link.label}
- initial={{ opacity: 0, x: -20 }}
- animate={{ opacity: 1, x: 0 }}
- transition={{ delay: i * 0.1 }}
+ style={{ animationDelay: `${i * 80}ms` }}
+ className="animate-section-reveal-up"
  >
  <Link
  href={link.href}
@@ -631,7 +628,7 @@ export function GlobalNav() {
  >
  {link.label}
  </Link>
- </motion.div>
+ </div>
  ))}
 
  <div className="mt-8 flex flex-col gap-4 pb-12">
@@ -743,9 +740,8 @@ export function GlobalNav() {
  )}
  </div>
  </div>
- </motion.div>
+ </div>
  )}
- </AnimatePresence>
  </>
  );
 }

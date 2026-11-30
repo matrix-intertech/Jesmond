@@ -1,6 +1,3 @@
-"use client";
-
-import { motion } from "framer-motion";
 import Link from "next/link";
 
 const CATEGORIES = [
@@ -39,13 +36,10 @@ export function QuickDiscoveryStrip() {
 
  <div className="flex flex-col md:flex-row gap-12 lg:gap-24">
  {CATEGORIES.map((category, idx) => (
- <motion.div
+ <div
  key={category.title}
- initial={{ opacity: 0, y: 10 }}
- whileInView={{ opacity: 1, y: 0 }}
- viewport={{ once: true, margin: "-50px" }}
- transition={{ duration: 0.5, delay: idx * 0.1 }}
- className="flex-1"
+ style={{ animationDelay: `${idx * 100}ms` }}
+ className="flex-1 animate-section-reveal-up"
  >
  <h3 className="text-[11px] font-bold text-text-muted uppercase tracking-widest mb-6">
  {category.title}
@@ -64,7 +58,7 @@ export function QuickDiscoveryStrip() {
  </Link>
  ))}
  </div>
- </motion.div>
+ </div>
  ))}
  </div>
 

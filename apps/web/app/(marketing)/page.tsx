@@ -1,10 +1,12 @@
 import { GlobalNav } from "@/components/marketing/GlobalNav";
 import { HeroSection } from "@/components/marketing/HeroSection";
-import { MapPreviewSection } from "@/components/marketing/MapPreviewSection";
+import {
+  DeferredMapPreviewSection,
+  DeferredPropertyDiscovery,
+  DeferredStudyDestinations,
+} from "@/components/marketing/DeferredBelowFold";
 import { QuickDiscoveryStrip } from "@/components/marketing/QuickDiscoveryStrip";
-import { PropertyDiscovery } from "@/components/marketing/PropertyDiscovery";
 import { EditorialFooter } from "@/components/marketing/EditorialFooter";
-import { StudyDestinations } from "@/components/marketing/StudyDestinations";
 import { TrustExperience } from "@/components/marketing/TrustExperience";
 import { FinalConversion } from "@/components/marketing/FinalConversion";
 import { JsonLd, getOrganizationSchema, getWebSiteSchema } from "@/components/seo/JsonLd";
@@ -91,16 +93,16 @@ export default async function Homepage() {
         <HeroSection featuredProperty={featuredData} verifiedPropertyCount={verifiedPropertyCount} />
 
         {/* 2. Destination Selection (Data Hub) */}
-        <MapPreviewSection />
+        <DeferredMapPreviewSection />
 
         {/* 3. Narrative Bridge (Quick Filter) */}
         <QuickDiscoveryStrip />
 
         {/* 4. Emotional Proof (Featured Properties) */}
-        <PropertyDiscovery />
+        <DeferredPropertyDiscovery />
 
         {/* 5. Destination Deep Dive (Progressive Disclosure) */}
-        <StudyDestinations />
+        <DeferredStudyDestinations />
 
         {/* 6. Security & Trust (Editorial Statistics) */}
         <TrustExperience />
