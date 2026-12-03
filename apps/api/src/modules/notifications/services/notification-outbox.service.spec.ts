@@ -2,9 +2,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotificationOutboxService } from './notification-outbox.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmailService } from '../../email/email.service';
+import { WhatsAppService } from '../../whatsapp/whatsapp.service';
 import {
   NotificationEventType,
-  OutboxStatus,
   NotificationChannel,
   NotificationCategory,
   DeliveryStatus,
@@ -15,15 +15,24 @@ describe('NotificationOutboxService', () => {
   let service: NotificationOutboxService;
   let prisma: any;
   let emailService: any;
+  let whatsAppService: any;
+
+  function rawCalls() {
+    return prisma.$executeRaw.mock.calls.map(([query, ...values]: [TemplateStringsArray, ...unknown[]]) => ({
+      sql: query.join('?'), values,
+    }));
+  }
 
   beforeEach(async () => {
     prisma = {
       $transaction: jest.fn().mockImplementation((cb) => cb(prisma)),
       $queryRaw: jest.fn(),
       $executeRaw: jest.fn(),
+      appointmentReminder: { findUnique: jest.fn() },
       notificationOutbox: {
         findMany: jest.fn(),
-        update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findFirst: jest.fn().mockResolvedValue({ id: 'active' }),
       },
       user: {
         findUnique: jest.fn(),
@@ -32,13 +41,16 @@ describe('NotificationOutboxService', () => {
         findMany: jest.fn(),
       },
       notification: {
+        findFirst: jest.fn().mockResolvedValue(null),
         findUnique: jest.fn(),
         create: jest.fn(),
       },
       notificationDelivery: {
         findUnique: jest.fn(),
-        create: jest.fn(),
+        create: jest.fn().mockResolvedValue({ id: 'delivery-1', status: DeliveryStatus.PENDING }),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       notificationPreference: {
         findUnique: jest.fn(),
@@ -46,10 +58,15 @@ describe('NotificationOutboxService', () => {
     };
 
     emailService = {
+      sendEmailAsync: jest.fn().mockResolvedValue({ success: true, status: 'QUEUED' }),
       sendEmail: jest.fn().mockResolvedValue({
         success: true,
         messageId: 'ses-msg-12345',
       }),
+    };
+    whatsAppService = {
+      canSendToUser: jest.fn().mockResolvedValue(false),
+      sendNotificationAsync: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -57,6 +74,7 @@ describe('NotificationOutboxService', () => {
         NotificationOutboxService,
         { provide: PrismaService, useValue: prisma },
         { provide: EmailService, useValue: emailService },
+        { provide: WhatsAppService, useValue: whatsAppService },
       ],
     }).compile();
 
@@ -131,7 +149,7 @@ describe('NotificationOutboxService', () => {
       });
 
       prisma.notification.findUnique.mockResolvedValue(null);
-      prisma.notification.create.mockImplementation((args) =>
+      prisma.notification.create.mockImplementation((args: { data: Record<string, unknown> }) =>
         Promise.resolve({ id: 'notif-dup-created', ...args.data }),
       );
       prisma.notificationPreference.findUnique.mockResolvedValue({ enabled: true });
@@ -141,8 +159,8 @@ describe('NotificationOutboxService', () => {
 
       // Notification created exactly ONCE for user-dual-role
       expect(prisma.notification.create).toHaveBeenCalledTimes(1);
-      expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
-      expect(emailService.sendEmail).toHaveBeenCalledWith(
+      expect(emailService.sendEmailAsync).toHaveBeenCalledTimes(1);
+      expect(emailService.sendEmailAsync).toHaveBeenCalledWith(
         expect.objectContaining({
           recipient: 'dual@example.com',
           userId: 'user-dual-role',
@@ -164,12 +182,24 @@ describe('NotificationOutboxService', () => {
           payload: {
             appointmentId: 'appt-pref',
             customerId: 'cust-opted-out',
+            reminderId: 'reminder-pref',
+            recipientUserId: 'cust-opted-out',
             serviceName: 'Consultation',
           },
           retryCount: 0,
         },
       ]);
 
+      prisma.appointmentReminder.findUnique.mockResolvedValue({
+        status: 'SENT',
+        scheduledFor: new Date(),
+        scheduleVersion: 1,
+        appointment: {
+          status: 'CONFIRMED',
+          scheduleVersion: 1,
+          startTime: new Date(Date.now() + 3600000),
+        },
+      });
       prisma.user.findUnique.mockResolvedValue({
         id: 'cust-opted-out',
         email: 'optout@example.com',
@@ -209,17 +239,21 @@ describe('NotificationOutboxService', () => {
       });
 
       // Outbox item successfully marked PROCESSED (not failed)
-      expect(prisma.notificationOutbox.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'outbox-pref' },
-          data: expect.objectContaining({ status: OutboxStatus.PROCESSED }),
-        }),
+      const calls = rawCalls();
+      const claim = calls.find(({ sql }) => sql.includes('SET status = \'PROCESSING\'::"OutboxStatus"'));
+      const completion = calls.find(({ sql, values }) =>
+        sql.includes("'PROCESSED'::\"OutboxStatus\"") && values.includes('outbox-pref'),
       );
+      expect(claim).toBeDefined();
+      expect(completion).toBeDefined();
+      expect(completion?.values).toContain('outbox-pref');
+      expect(completion?.values).toContain(claim?.values[0]);
     });
   });
 
   describe('Watchdog & Stale Lock Recovery', () => {
     it('should recover rows stuck in PROCESSING for > 5 minutes back to PENDING', async () => {
+      prisma.$queryRaw.mockResolvedValue([]);
       prisma.$executeRaw.mockResolvedValue(3);
 
       const recovered = await service.recoverStaleProcessing();
@@ -258,12 +292,13 @@ describe('NotificationOutboxService', () => {
 
       expect(prisma.notification.create).not.toHaveBeenCalled();
       expect(emailService.sendEmail).not.toHaveBeenCalled();
-      expect(prisma.notificationOutbox.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'outbox-retry' },
-          data: expect.objectContaining({ status: OutboxStatus.PROCESSED }),
-        }),
+      const calls = rawCalls();
+      const claim = calls.find(({ sql }) => sql.includes('SET status = \'PROCESSING\'::"OutboxStatus"'));
+      const completion = calls.find(({ sql, values }) =>
+        sql.includes("'PROCESSED'::\"OutboxStatus\"") && values.includes('outbox-retry'),
       );
+      expect(completion?.values).toContain('outbox-retry');
+      expect(completion?.values).toContain(claim?.values[0]);
     });
 
     it('should mark outbox record FAILED after 3 failed retry attempts', async () => {
@@ -283,16 +318,12 @@ describe('NotificationOutboxService', () => {
 
       await service.processPendingOutbox(10);
 
-      expect(prisma.notificationOutbox.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'outbox-fail' },
-          data: expect.objectContaining({
-            status: OutboxStatus.FAILED,
-            retryCount: 3,
-            errorMessage: 'DB transient failure',
-          }),
-        }),
-      );
+      const failureQuery = rawCalls()
+        .find(({ sql, values }) => sql.includes("'FAILED'::\"OutboxStatus\"") && values.includes('outbox-fail'));
+      expect(failureQuery).toBeDefined();
+      expect(failureQuery?.values).toEqual(expect.arrayContaining([3, 'DB transient failure', 'outbox-fail']));
+      const claim = rawCalls().find(({ sql }) => sql.includes('SET status = \'PROCESSING\'::"OutboxStatus"'));
+      expect(failureQuery?.values).toContain(claim?.values[0]);
     });
   });
 

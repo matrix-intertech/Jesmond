@@ -68,6 +68,7 @@ describe('AppointmentWhatsAppService', () => {
     timezone: 'Australia/Sydney',
     serviceName: 'Deep Cleaning Service',
     durationMins: 60,
+    scheduleVersion: 1,
     price: 15000,
     customer: {
       id: 'cust-1',
@@ -139,6 +140,13 @@ describe('AppointmentWhatsAppService', () => {
     whatsAppService = module.get(WhatsAppService);
     templateService = module.get(WhatsAppTemplateService);
     msg91Provider = module.get(Msg91Provider);
+  });
+
+  it('formats a prior-UTC-day instant at 09:00 Sydney time', () => {
+    const display = service['formatAppointmentTime'](
+      new Date('2026-12-06T22:00:00Z'), 'Australia/Sydney',
+    );
+    expect(display).toMatch(/Mon.*7 Dec.*9:00/i);
   });
 
   describe('1. Customer: APPOINTMENT_REQUEST_RECEIVED', () => {
@@ -234,7 +242,7 @@ describe('AppointmentWhatsAppService', () => {
   });
 
   describe('3. APPOINTMENT_CANCELLED', () => {
-    it('should notify customer and provider of cancellation and cancel BullMQ scheduled reminders', async () => {
+    it('should leave legacy jobs intact and notify customer and provider of cancellation', async () => {
       templateService.getTemplate.mockImplementation((event) =>
         mockApprovedTemplate(event),
       );
@@ -254,8 +262,7 @@ describe('AppointmentWhatsAppService', () => {
       );
 
       expect(result.sent).toBe(true);
-      expect(mockCancelScheduledJob).toHaveBeenCalledWith('reminder_cust_appt-1');
-      expect(mockCancelScheduledJob).toHaveBeenCalledWith('reminder_sp_appt-1_staff-user-1');
+      expect(mockCancelScheduledJob).not.toHaveBeenCalled();
       expect(mockSendNotificationAsync).toHaveBeenCalledWith(
         expect.objectContaining({
           event: WhatsAppEvent.APPOINTMENT_CANCELLED,
@@ -269,7 +276,7 @@ describe('AppointmentWhatsAppService', () => {
   });
 
   describe('4. APPOINTMENT_RESCHEDULED', () => {
-    it('should cancel old reminders, schedule new reminders, and notify customer of old and new times', async () => {
+    it('should leave old jobs intact and notify customer without scheduling a second reminder path', async () => {
       templateService.getTemplate.mockReturnValue({
         event: WhatsAppEvent.APPOINTMENT_RESCHEDULED,
         templateName: 'jesmond_appointment_rescheduled',
@@ -284,12 +291,13 @@ describe('AppointmentWhatsAppService', () => {
       });
 
       const oldStartTime = new Date('2026-11-20T10:00:00.000Z');
-      const newStartTime = new Date('2026-11-22T14:00:00.000Z');
+      const newStartTime = new Date(Date.now() + 72 * 60 * 60 * 1000);
 
       prismaMock.appointment.findUnique.mockResolvedValue({
         ...baseAppointment,
         status: AppointmentStatus.CONFIRMED,
         startTime: newStartTime,
+        scheduleVersion: 2,
       });
 
       const result = await service.notifyAppointmentRescheduled({
@@ -299,7 +307,7 @@ describe('AppointmentWhatsAppService', () => {
       });
 
       expect(result.sent).toBe(true);
-      expect(mockCancelScheduledJob).toHaveBeenCalledWith('reminder_cust_appt-1');
+      expect(mockCancelScheduledJob).not.toHaveBeenCalled();
       expect(mockSendNotificationAsync).toHaveBeenCalledWith(
         expect.objectContaining({
           event: WhatsAppEvent.APPOINTMENT_RESCHEDULED,

@@ -10,6 +10,7 @@ import { EmailModule } from '../email/email.module';
 import { AppointmentWhatsAppService } from './services/appointment-whatsapp.service';
 import { AppointmentEmailService } from './services/appointment-email.service';
 import { AppointmentReminderService } from './services/appointment-reminder.service';
+import { AppointmentFeatureGateGuard } from './guards/appointment-feature-gate.guard';
 
 @Module({
   imports: [PrismaModule, NotificationsModule, WhatsAppModule, EmailModule],
@@ -20,6 +21,7 @@ import { AppointmentReminderService } from './services/appointment-reminder.serv
     AppointmentWhatsAppService,
     AppointmentEmailService,
     AppointmentReminderService,
+    AppointmentFeatureGateGuard,
   ],
   exports: [
     AppointmentsService,

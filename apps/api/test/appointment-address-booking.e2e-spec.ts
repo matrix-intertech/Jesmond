@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaModule } from '../src/modules/prisma/prisma.module';
@@ -32,6 +33,13 @@ describe('Customer Address Selection & Booking Integration (e2e)', () => {
   const testBookingDate = '2026-12-01'; // Tuesday (dayOfWeek = 2 in the future)
 
   beforeAll(async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-10-01T00:00:00Z'),
+      doNotFake: [
+        'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+        'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'hrtime', 'performance',
+      ],
+    });
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [PrismaModule],
       providers: [
@@ -75,12 +83,13 @@ describe('Customer Address Selection & Booking Integration (e2e)', () => {
     customerAddressesService = moduleFixture.get<CustomerAddressesService>(CustomerAddressesService);
 
     // 1. Create Organization & Branch
-    const suffix = Date.now().toString().slice(-6);
+    const suffix = randomUUID();
     const org = await prisma.organization.create({
       data: {
         name: `Address Test Auto Org ${suffix}`,
         type: OrgType.RETAIL,
         businessCategory: BusinessCategory.SERVICES,
+        timezone: 'UTC',
         isPubliclyVisible: true,
       },
     });
@@ -107,6 +116,7 @@ describe('Customer Address Selection & Booking Integration (e2e)', () => {
         firstName: 'Tech',
         lastName: `Staff ${suffix}`,
         role: UserRole.ORG_STAFF,
+        accountStatus: 'ACTIVE',
         password: 'hash',
         orgStaffRoles: {
           create: {
@@ -137,7 +147,7 @@ describe('Customer Address Selection & Booking Integration (e2e)', () => {
         email: `cust_a_${suffix}@jesmond.test`,
         firstName: 'Alice',
         lastName: 'Customer',
-        role: UserRole.RESIDENT,
+        role: UserRole.STUDENT,
         password: 'hash',
       },
     });
@@ -148,7 +158,7 @@ describe('Customer Address Selection & Booking Integration (e2e)', () => {
         email: `cust_b_${suffix}@jesmond.test`,
         firstName: 'Bob',
         lastName: 'Customer',
-        role: UserRole.RESIDENT,
+        role: UserRole.STUDENT,
         password: 'hash',
       },
     });
@@ -205,6 +215,7 @@ describe('Customer Address Selection & Booking Integration (e2e)', () => {
   });
 
   afterAll(async () => {
+    jest.useRealTimers();
     // Cleanup in correct foreign key constraint order
     if (orgId) {
       await prisma.appointmentStatusHistory.deleteMany({
@@ -590,7 +601,7 @@ describe('Customer Address Selection & Booking Integration (e2e)', () => {
   // SCENARIO 12: Business Appointments Query Location & Address Details
   // =========================================================================
   it('Scenario 12: getBusinessAppointments and getPendingRequests return branch address and customerAddress', async () => {
-    const list = await appointmentsService.getBusinessAppointments(orgId, branchId);
+    const list = await appointmentsService.getBusinessAppointments({ organizationId: orgId }, branchId);
     expect(list.length).toBeGreaterThan(0);
 
     // Check that customer-location appointments include address details
@@ -602,7 +613,7 @@ describe('Customer Address Selection & Booking Integration (e2e)', () => {
     expect((customerLocationAppt?.branch as any)?.address).toBeDefined();
 
     // Check pending requests
-    const pendingList = await appointmentsService.getPendingRequests(orgId, branchId);
+    const pendingList = await appointmentsService.getPendingRequests({ organizationId: orgId }, branchId);
     expect(Array.isArray(pendingList)).toBe(true);
     for (const item of pendingList) {
       expect((item.branch as any)?.address).toBeDefined();

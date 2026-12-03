@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { EmailService } from '../../email/email.service';
 import { EmailEvent } from '../../email/constants/email.constants';
 import { PrismaService } from '../../prisma/prisma.service';
-import { AppointmentStatus, UserRole } from '@prisma/client';
+import { UserRole } from '@prisma/client';
 
 export interface AppointmentEmailNotificationResult {
   sent: boolean;
@@ -133,6 +133,7 @@ export class AppointmentEmailService {
         metadata: {
           appointmentId,
           status: appointment.status,
+          scheduleVersion: appointment.scheduleVersion,
           branchName: appointment.branch?.name,
         },
       });
@@ -192,7 +193,7 @@ export class AppointmentEmailService {
             appointment_time: appointmentTime,
           },
           idempotencyKey,
-          metadata: { appointmentId, branchName: appointment.branch?.name },
+          metadata: { appointmentId, branchName: appointment.branch?.name, scheduleVersion: appointment.scheduleVersion },
         });
         customerSent = true;
       } catch (err: any) {
@@ -220,7 +221,7 @@ export class AppointmentEmailService {
             appointment_time: appointmentTime,
           },
           idempotencyKey,
-          metadata: { appointmentId, branchName: appointment.branch?.name },
+          metadata: { appointmentId, branchName: appointment.branch?.name, scheduleVersion: appointment.scheduleVersion },
         });
         providerSent = true;
       } catch (err: any) {
@@ -284,7 +285,7 @@ export class AppointmentEmailService {
             reason: cancelReason,
           },
           idempotencyKey,
-          metadata: { appointmentId, reason: cancelReason },
+          metadata: { appointmentId, reason: cancelReason, scheduleVersion: appointment.scheduleVersion },
         })
         .catch((err) =>
           this.logger.warn(`Failed customer cancel email: ${err.message}`),
@@ -311,7 +312,7 @@ export class AppointmentEmailService {
             appointment_time: appointmentTime,
           },
           idempotencyKey,
-          metadata: { appointmentId, reason: cancelReason },
+          metadata: { appointmentId, reason: cancelReason, scheduleVersion: appointment.scheduleVersion },
         })
         .catch((err) =>
           this.logger.warn(`Failed provider cancel email: ${err.message}`),
@@ -383,6 +384,7 @@ export class AppointmentEmailService {
         idempotencyKey,
         metadata: {
           appointmentId,
+          scheduleVersion: appointment.scheduleVersion,
           oldStartTime: oldStartTime.toISOString(),
           newStartTime: newStartTime.toISOString(),
         },
@@ -482,7 +484,7 @@ export class AppointmentEmailService {
             appointment_time: appointmentTime,
           },
           idempotencyKey,
-          metadata: { appointmentId },
+          metadata: { appointmentId, scheduleVersion: appointment.scheduleVersion },
         })
         .catch((err) =>
           this.logger.warn(`Failed SP new appointment email: ${err.message}`),
@@ -506,99 +508,18 @@ export class AppointmentEmailService {
    * Schedules customer and provider reminders 24 hours prior to appointment start.
    */
   async scheduleAppointmentReminders(appointment: any): Promise<void> {
-    const now = Date.now();
-    const startTimeMs = new Date(appointment.startTime).getTime();
-
-    // 24 hours reminder offset
-    const reminderOffsetMs = 24 * 60 * 60 * 1000;
-    const reminderTimeMs = startTimeMs - reminderOffsetMs;
-    const delayMs = reminderTimeMs - now;
-
-    // Only schedule if reminder time is in the future
-    if (delayMs <= 0) {
-      this.logger.log(
-        `Appointment ${appointment.id} is within 24 hours; skipping delayed email reminder schedule.`,
-      );
-      return;
-    }
-
-    const appointmentTime = this.formatAppointmentTime(
-      appointment.startTime,
-      appointment.timezone,
-    );
-
-    // 1. Schedule Customer Reminder
-    const customer = appointment.customer;
-    if (customer?.email) {
-      const customerName =
-        `${customer.firstName || ''} ${customer.lastName || ''}`.trim() ||
-        'Customer';
-      const jobId = `email_reminder_cust_${appointment.id}`;
-
-      await this.emailService.sendEmailAsync({
-        event: EmailEvent.APPOINTMENT_REMINDER,
-        recipient: customer.email,
-        userId: customer.id,
-        relatedEntityId: appointment.id,
-        variables: {
-          customer_name: customerName,
-          service_name: appointment.serviceName,
-          appointment_time: appointmentTime,
-        },
-        delayMs,
-        idempotencyKey: jobId,
-        metadata: {
-          appointmentId: appointment.id,
-          type: 'CUSTOMER_REMINDER',
-          scheduledFor: new Date(reminderTimeMs).toISOString(),
-        },
-      });
-    }
-
-    // 2. Schedule Service Provider Reminder
-    if (appointment.staff?.user?.email) {
-      const staffUser = appointment.staff.user;
-      const providerName =
-        `${staffUser.firstName || ''} ${staffUser.lastName || ''}`.trim() ||
-        'Team Member';
-      const jobId = `email_reminder_sp_${appointment.id}_${staffUser.id}`;
-
-      await this.emailService.sendEmailAsync({
-        event: EmailEvent.SERVICE_PROVIDER_APPOINTMENT_REMINDER,
-        recipient: staffUser.email,
-        userId: staffUser.id,
-        relatedEntityId: appointment.id,
-        variables: {
-          provider_name: providerName,
-          service_name: appointment.serviceName,
-          appointment_time: appointmentTime,
-        },
-        delayMs,
-        idempotencyKey: jobId,
-        metadata: {
-          appointmentId: appointment.id,
-          type: 'PROVIDER_REMINDER',
-          scheduledFor: new Date(reminderTimeMs).toISOString(),
-        },
-      });
-    }
+    // AppointmentReminder + NotificationOutbox are the authoritative reminder
+    // schedule. Retain this public method for callers from older integrations,
+    // but never create a competing delayed BullMQ reminder.
+    return;
   }
 
   /**
    * Cancels previously scheduled reminders from BullMQ queue.
    */
   async cancelScheduledReminders(appointmentId: string): Promise<void> {
-    const customerReminderJobId = `email_reminder_cust_${appointmentId}`;
-    await this.emailService.cancelScheduledJob(customerReminderJobId);
-
-    // Cancel provider reminder
-    const appointment = await this.prisma.appointment.findUnique({
-      where: { id: appointmentId },
-      select: { staff: { select: { userId: true } } },
-    });
-    if (appointment?.staff?.userId) {
-      const providerReminderJobId = `email_reminder_sp_${appointmentId}_${appointment.staff.userId}`;
-      await this.emailService.cancelScheduledJob(providerReminderJobId);
-    }
+    // Do not delete jobs. Stale legacy jobs are quarantined by the general
+    // processor; current reminders are invalidated by PostgreSQL status/version.
+    return;
   }
 }

@@ -5,10 +5,11 @@ import { getApiUrl } from "@/utils/api";
 import { getAccessToken, getCurrentUser, getDashboardRouteForUser, buildAuthHeaders } from "@/utils/auth";
 import { formatAudPrice } from "@/utils/pricing";
 import {
-  formatLocalDate,
-  getItemDateString,
-  getItemTimeString,
-  formatDisplayDate,
+  businessDate,
+  businessTime,
+  businessWallTimeToIso,
+  DEFAULT_APPOINTMENT_TIMEZONE,
+  formatAppointmentTime,
 } from "@/utils/datetime";
 import PageHeader from "@/components/ui/PageHeader";
 import {
@@ -34,6 +35,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { canUseBusinessCapability } from "@/utils/capabilities";
+import { DateTime } from "luxon";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import BranchOperatingHoursModal from "@/components/business/BranchOperatingHoursModal";
@@ -138,6 +140,8 @@ export default function BusinessAvailabilityPage() {
   const [timeOffBlocks, setTimeOffBlocks] = useState<TimeOffBlock[]>([]);
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [appointments, setAppointments] = useState<BusinessAppointment[]>([]);
+  const [configuredTimezone, setConfiguredTimezone] = useState<string | null>(null);
+  const timezone = configuredTimezone ?? DEFAULT_APPOINTMENT_TIMEZONE;
 
   // Filters & Views
   const [viewMode, setViewMode] = useState<"CALENDAR" | "LIST">("CALENDAR");
@@ -155,9 +159,9 @@ export default function BusinessAvailabilityPage() {
   const [timeOffFormData, setTimeOffFormData] = useState({
     staffId: "",
     type: "BREAK" as "LEAVE" | "BREAK" | "OFFLINE_WORK" | "COMMITMENT" | "OTHER",
-    startDate: formatLocalDate(new Date()),
+    startDate: businessDate(new Date(), timezone),
     startTime: "12:00",
-    endDate: formatLocalDate(new Date()),
+    endDate: businessDate(new Date(), timezone),
     endTime: "13:00",
     reason: "",
     recurrence: "NONE" as "NONE" | "DAILY" | "WEEKLY" | "CUSTOM",
@@ -172,7 +176,7 @@ export default function BusinessAvailabilityPage() {
   const [offlineFormData, setOfflineFormData] = useState({
     staffId: "",
     serviceId: "",
-    date: formatLocalDate(new Date()),
+    date: businessDate(new Date(), timezone),
     startTime: "10:00",
     endTime: "11:00",
     customerName: "",
@@ -190,7 +194,7 @@ export default function BusinessAvailabilityPage() {
       setError(null);
       const token = getAccessToken();
 
-      const [staffRes, blocksRes, servicesRes, apptsRes] = await Promise.all([
+      const [staffRes, blocksRes, servicesRes, apptsRes, timezoneRes] = await Promise.all([
         fetch(`${getApiUrl()}/api/v1/business-appointments/staff`, {
           headers: buildAuthHeaders(),
         }),
@@ -203,12 +207,18 @@ export default function BusinessAvailabilityPage() {
         fetch(`${getApiUrl()}/api/v1/business-appointments`, {
           headers: buildAuthHeaders(),
         }),
+        fetch("/api/v1/business-appointments/timezone", {
+          headers: buildAuthHeaders(),
+        }),
       ]);
 
       if (!staffRes.ok) throw new Error("Failed to load staff list");
       if (!blocksRes.ok) throw new Error("Failed to load time off blocks");
       if (!servicesRes.ok) throw new Error("Failed to load services catalogue");
       if (!apptsRes.ok) throw new Error("Failed to load business appointments");
+      if (!timezoneRes.ok) throw new Error("Failed to load the business timezone");
+      const { timezone } = await timezoneRes.json() as { timezone: string };
+      setConfiguredTimezone(timezone);
 
       const staffData = await staffRes.json();
       const blocksData = await blocksRes.json();
@@ -255,7 +265,7 @@ export default function BusinessAvailabilityPage() {
   const handleOpenCreateTimeOff = (preselectedStaffId?: string, dateStr?: string) => {
     setEditingBlock(null);
     setTimeOffModalError(null);
-    const dateVal = dateStr || formatLocalDate(new Date());
+    const dateVal = dateStr || businessDate(new Date(), timezone);
     setTimeOffFormData({
       staffId: preselectedStaffId || staffList[0]?.id || "",
       type: "BREAK",
@@ -274,10 +284,10 @@ export default function BusinessAvailabilityPage() {
   const handleOpenEditTimeOff = (block: TimeOffBlock) => {
     setEditingBlock(block);
     setTimeOffModalError(null);
-    const startDate = getItemDateString(block.startTime);
-    const startTime = getItemTimeString(block.startTime);
-    const endDate = getItemDateString(block.endTime);
-    const endTime = getItemTimeString(block.endTime);
+    const startDate = businessDate(block.startTime, block.timezone || timezone);
+    const startTime = businessTime(block.startTime, block.timezone || timezone);
+    const endDate = businessDate(block.endTime, block.timezone || timezone);
+    const endTime = businessTime(block.endTime, block.timezone || timezone);
 
     setTimeOffFormData({
       staffId: block.staffId,
@@ -288,7 +298,7 @@ export default function BusinessAvailabilityPage() {
       endTime,
       reason: block.reason || "",
       recurrence: block.recurrence || "NONE",
-      recurrenceEnd: block.recurrenceEnd ? getItemDateString(block.recurrenceEnd) : "",
+      recurrenceEnd: block.recurrenceEnd ? businessDate(block.recurrenceEnd, block.timezone || timezone) : "",
     });
     setIsTimeOffModalOpen(true);
   };
@@ -303,22 +313,24 @@ export default function BusinessAvailabilityPage() {
       setTimeOffModalError(null);
       const token = getAccessToken();
 
-      const startUtc = new Date(`${timeOffFormData.startDate}T${timeOffFormData.startTime}:00Z`).toISOString();
-      const endUtc = new Date(`${timeOffFormData.endDate}T${timeOffFormData.endTime}:00Z`).toISOString();
+      const formTimezone = editingBlock?.timezone || configuredTimezone;
+      if (!formTimezone) throw new Error("Business timezone is not available yet");
+      const startUtc = businessWallTimeToIso(timeOffFormData.startDate, timeOffFormData.startTime, formTimezone);
+      const endUtc = businessWallTimeToIso(timeOffFormData.endDate, timeOffFormData.endTime, formTimezone);
 
       if (new Date(startUtc) >= new Date(endUtc)) {
         throw new Error("Start time must be strictly before end time");
       }
 
       const payload = {
-        staffId: timeOffFormData.staffId,
+        ...(!editingBlock && { staffId: timeOffFormData.staffId }),
         startTime: startUtc,
         endTime: endUtc,
         type: timeOffFormData.type,
         reason: timeOffFormData.reason || undefined,
         recurrence: timeOffFormData.recurrence,
         recurrenceEnd: timeOffFormData.recurrenceEnd
-          ? new Date(`${timeOffFormData.recurrenceEnd}T23:59:59Z`).toISOString()
+          ? businessWallTimeToIso(timeOffFormData.recurrenceEnd, "23:59:59", formTimezone)
           : undefined,
       };
 
@@ -379,7 +391,7 @@ export default function BusinessAvailabilityPage() {
   // Open Offline Appointment Modal
   const handleOpenOfflineModal = (preselectedDate?: string) => {
     setOfflineModalError(null);
-    const dateVal = preselectedDate || formatLocalDate(new Date());
+    const dateVal = preselectedDate || businessDate(new Date(), timezone);
 
     const activeService = services.find((s) => s.id === offlineFormData.serviceId) || services[0];
     const duration = activeService?.durationMins || 60;
@@ -428,8 +440,9 @@ export default function BusinessAvailabilityPage() {
         throw new Error("Please specify start and end times");
       }
 
-      const startUtc = new Date(`${offlineFormData.date}T${offlineFormData.startTime}:00Z`).toISOString();
-      const endUtc = new Date(`${offlineFormData.date}T${offlineFormData.endTime}:00Z`).toISOString();
+      if (!configuredTimezone) throw new Error("Business timezone is not available yet");
+      const startUtc = businessWallTimeToIso(offlineFormData.date, offlineFormData.startTime, configuredTimezone);
+      const endUtc = businessWallTimeToIso(offlineFormData.date, offlineFormData.endTime, configuredTimezone);
 
       if (new Date(startUtc) >= new Date(endUtc)) {
         throw new Error("Start time must be strictly before end time");
@@ -441,7 +454,7 @@ export default function BusinessAvailabilityPage() {
         staffId: offlineFormData.staffId,
         startTime: startUtc,
         endTime: endUtc,
-        timezone: "Australia/Sydney",
+        timezone: configuredTimezone,
         customerName: offlineFormData.customerName.trim() || undefined,
         customerPhone: offlineFormData.customerPhone.trim() || undefined,
         customerEmail: offlineFormData.customerEmail.trim() || undefined,
@@ -462,14 +475,9 @@ export default function BusinessAvailabilityPage() {
       setIsOfflineModalOpen(false);
 
       // Ensure calendar view navigates to the week of the created appointment
-      const [y, m, d] = offlineFormData.date.split("-").map(Number);
-      const targetDate = new Date(y, m - 1, d);
-      const now = new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const dayOfWeek = today.getDay();
-      const distToMonday = (dayOfWeek === 0 ? -6 : 1) - dayOfWeek;
-      const thisMonday = new Date(today.getFullYear(), today.getMonth(), today.getDate() + distToMonday);
-      const diffWeeks = Math.floor((targetDate.getTime() - thisMonday.getTime()) / (7 * 86400000));
+      const targetWeek = DateTime.fromISO(offlineFormData.date, { zone: timezone }).startOf("week");
+      const thisWeek = DateTime.now().setZone(timezone).startOf("week");
+      const diffWeeks = Math.round(targetWeek.diff(thisWeek, "weeks").weeks);
       setCurrentWeekOffset(diffWeeks);
 
       setSuccessMessage("Offline appointment recorded and added to calendar successfully!");
@@ -507,17 +515,8 @@ export default function BusinessAvailabilityPage() {
 
   // Calculate current week days for calendar view (Monday to Sunday)
   const getWeekDates = (offset: number) => {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const dayOfWeek = today.getDay();
-    const distToMonday = (dayOfWeek === 0 ? -6 : 1) - dayOfWeek;
-    const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() + distToMonday + offset * 7);
-
-    const days: Date[] = [];
-    for (let i = 0; i < 7; i++) {
-      days.push(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i));
-    }
-    return days;
+    const monday = DateTime.now().setZone(timezone).startOf("week").plus({ weeks: offset });
+    return Array.from({ length: 7 }, (_, day) => monday.plus({ days: day }));
   };
 
   const weekDays = getWeekDates(currentWeekOffset);
@@ -733,18 +732,18 @@ export default function BusinessAvailabilityPage() {
               {/* Weekday Header */}
               <div className="grid grid-cols-7 border-b border-border-strong bg-surface-muted text-center py-3">
             {weekDays.map((date, idx) => {
-              const isToday = formatLocalDate(date) === formatLocalDate(new Date());
+              const isToday = (date.toISODate() ?? "") === businessDate(new Date(), timezone);
               return (
                 <div key={idx} className="flex flex-col items-center">
                   <span className="text-[11px] font-bold text-text-secondary uppercase">
-                    {date.toLocaleDateString("en-AU", { weekday: "short" })}
+                    {date.setLocale("en-AU").toFormat("ccc")}
                   </span>
                   <span
                     className={`text-sm font-bold mt-0.5 px-2 py-0.5 rounded-full ${
                       isToday ? "bg-accent text-white" : "text-primary"
                     }`}
                   >
-                    {date.getDate()}
+                    {date.day}
                   </span>
                 </div>
               );
@@ -754,18 +753,18 @@ export default function BusinessAvailabilityPage() {
           {/* Weekday Columns */}
           <div className="grid grid-cols-7 min-h-[440px] divide-x divide-border-strong/60">
             {weekDays.map((date, idx) => {
-              const dateStr = formatLocalDate(date);
+              const dateStr = (date.toISODate() ?? "");
 
               // 1. Time off blocks for this day
               const dayBlocks = filteredBlocks.filter((b) => {
-                const bStart = getItemDateString(b.startTime);
-                const bEnd = getItemDateString(b.endTime);
+                const bStart = businessDate(b.startTime, timezone);
+                const bEnd = businessDate(b.endTime, timezone);
                 return dateStr >= bStart && dateStr <= bEnd;
               });
 
               // 2. Appointments for this day
               const dayAppts = filteredAppointments.filter((a) => {
-                const aDate = getItemDateString(a.startTime);
+                const aDate = businessDate(a.startTime, timezone);
                 return aDate === dateStr;
               });
 
@@ -778,12 +777,12 @@ export default function BusinessAvailabilityPage() {
                 ...dayBlocks.map((b) => ({
                   kind: "BLOCK" as const,
                   data: b,
-                  timeStr: getItemTimeString(b.startTime),
+                  timeStr: businessTime(b.startTime, b.timezone || timezone),
                 })),
                 ...dayAppts.map((a) => ({
                   kind: "APPT" as const,
                   data: a,
-                  timeStr: getItemTimeString(a.startTime),
+                  timeStr: businessTime(a.startTime, a.timezone || timezone),
                 })),
               ].sort((a, b) => a.timeStr.localeCompare(b.timeStr));
 
@@ -823,8 +822,8 @@ export default function BusinessAvailabilityPage() {
                     combinedItems.map((item) => {
                       if (item.kind === "BLOCK") {
                         const block = item.data;
-                        const sTime = getItemTimeString(block.startTime);
-                        const eTime = getItemTimeString(block.endTime);
+                        const sTime = businessTime(block.startTime, block.timezone || timezone);
+                        const eTime = businessTime(block.endTime, block.timezone || timezone);
                         return (
                           <div
                             key={`block-${block.id}`}
@@ -859,8 +858,8 @@ export default function BusinessAvailabilityPage() {
                         );
                       } else {
                         const appt = item.data;
-                        const sTime = getItemTimeString(appt.startTime);
-                        const eTime = getItemTimeString(appt.endTime);
+                        const sTime = businessTime(appt.startTime, appt.timezone || timezone);
+                        const eTime = businessTime(appt.endTime, appt.timezone || timezone);
                         const isOffline = appt.customerNotes?.includes("[Offline Booking]") || false;
                         const customerName = appt.customer
                           ? `${appt.customer.firstName} ${appt.customer.lastName}`
@@ -1019,9 +1018,9 @@ export default function BusinessAvailabilityPage() {
                   {allListItems.map((item) => {
                     if (item.kind === "BLOCK") {
                       const block = item.block;
-                      const sTime = getItemTimeString(block.startTime);
-                      const eTime = getItemTimeString(block.endTime);
-                      const dateDisplay = formatDisplayDate(block.startTime);
+                      const sTime = businessTime(block.startTime, block.timezone || timezone);
+                      const eTime = businessTime(block.endTime, block.timezone || timezone);
+                      const dateDisplay = formatAppointmentTime(block.startTime, block.timezone || timezone, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 
                       return (
                         <div
@@ -1091,9 +1090,9 @@ export default function BusinessAvailabilityPage() {
                       );
                     } else {
                       const appt = item.appt;
-                      const sTime = getItemTimeString(appt.startTime);
-                      const eTime = getItemTimeString(appt.endTime);
-                      const dateDisplay = formatDisplayDate(appt.startTime);
+                      const sTime = businessTime(appt.startTime, appt.timezone || timezone);
+                      const eTime = businessTime(appt.endTime, appt.timezone || timezone);
+                      const dateDisplay = formatAppointmentTime(appt.startTime, appt.timezone || timezone, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
                       const isOffline = appt.customerNotes?.includes("[Offline Booking]") || false;
                       const customerName = appt.customer
                         ? `${appt.customer.firstName} ${appt.customer.lastName}`
@@ -1703,14 +1702,14 @@ export default function BusinessAvailabilityPage() {
                 <div>
                   <span className="text-text-secondary font-bold uppercase text-[10px]">Date</span>
                   <p className="font-semibold text-primary text-sm mt-0.5">
-                    {formatDisplayDate(viewingAppointment.startTime)}
+                    {formatAppointmentTime(viewingAppointment.startTime, viewingAppointment.timezone || timezone, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
                   </p>
                 </div>
                 <div>
                   <span className="text-text-secondary font-bold uppercase text-[10px]">Time</span>
                   <p className="font-semibold text-primary text-sm mt-0.5 font-mono">
-                    {getItemTimeString(viewingAppointment.startTime)} -{" "}
-                    {getItemTimeString(viewingAppointment.endTime)}
+                    {businessTime(viewingAppointment.startTime, viewingAppointment.timezone || timezone)} -{" "}
+                    {businessTime(viewingAppointment.endTime, viewingAppointment.timezone || timezone)}
                   </p>
                 </div>
                 <div>

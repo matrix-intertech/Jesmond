@@ -26,6 +26,9 @@ describe('AppointmentReminderService', () => {
       notificationOutbox: {
         create: jest.fn(),
       },
+      notificationDelivery: {
+        create: jest.fn(),
+      },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -200,7 +203,7 @@ describe('AppointmentReminderService', () => {
       );
     });
 
-    it('should successfully dispatch outbox event and mark reminder SENT within grace window', async () => {
+    it('should atomically enqueue a due reminder and mark it handed to the outbox, without creating a delivery', async () => {
       prisma.$queryRaw.mockResolvedValue([{ id: 'rem-valid' }]);
       prisma.appointmentReminder.findMany.mockResolvedValue([
         {
@@ -220,7 +223,7 @@ describe('AppointmentReminderService', () => {
             timezone: 'Australia/Sydney',
             customerId: 'cust-1',
             staff: { userId: 'staff-1' },
-            branch: { organizationId: 'org-1' },
+            organizationId: 'org-1',
           },
         },
       ]);
@@ -249,6 +252,8 @@ describe('AppointmentReminderService', () => {
           sentAt: expect.any(Date),
         }),
       });
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.notificationDelivery.create).not.toHaveBeenCalled();
     });
   });
 

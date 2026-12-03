@@ -1,7 +1,12 @@
-import { PrismaClient } from '@prisma/client';
-import * as dotenv from 'dotenv';
-dotenv.config({ path: '../../.env' });
+const { configureDisposableTestDatabase } = require('./scripts/disposable-test-database.cjs') as {
+  configureDisposableTestDatabase: (
+    env: NodeJS.ProcessEnv,
+    options?: { allowLegacyMutation?: boolean },
+  ) => unknown;
+};
+configureDisposableTestDatabase(process.env, { allowLegacyMutation: true });
 
+const { PrismaClient } = require('@prisma/client') as typeof import('@prisma/client');
 const prisma = new PrismaClient();
 const API_URL = 'http://localhost:3001/api/v1';
 

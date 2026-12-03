@@ -1,13 +1,24 @@
+import { notificationProcessMode } from '../notification-process-mode';
+import { randomUUID } from 'node:crypto';
+import { lockAppointmentSchedule } from '../../appointments/services/appointment-reminder-lock';
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmailService } from '../../email/email.service';
-import { EmailEvent } from '../../email/constants/email.constants';
+import { APPOINTMENT_EMAIL_QUEUE_NAME, EmailEvent } from '../../email/constants/email.constants';
+import { WhatsAppService } from '../../whatsapp/whatsapp.service';
+import { WhatsAppEvent } from '../../whatsapp/constants/whatsapp.constants';
+import { APPOINTMENT_WHATSAPP_QUEUE_NAME } from '../../whatsapp/constants/whatsapp.constants';
 import {
+  AppointmentStatus,
+  ReminderStatus,
   NotificationEventType,
   OutboxStatus,
+  Prisma,
   NotificationChannel,
   NotificationCategory,
   DeliveryStatus,
+  EmailNotificationStatus,
+  WhatsAppNotificationStatus,
   UserRole,
 } from '@prisma/client';
 import * as os from 'os';
@@ -19,6 +30,7 @@ export interface OutboxClaimedItem {
   aggregateId: string;
   payload: any;
   retryCount: number;
+  claimId: string;
 }
 
 @Injectable()
@@ -32,9 +44,11 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
+    private readonly whatsAppService: WhatsAppService,
   ) {}
 
   onModuleInit() {
+    if (!['appointment-worker', 'combined'].includes(notificationProcessMode())) return;
     // Start automated background polling (every 10 seconds in development / production)
     this.pollIntervalHandle = setInterval(() => {
       this.processPendingOutbox(50).catch((err) =>
@@ -60,11 +74,12 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
    * Claims up to `batchSize` PENDING records with an ultra-short transaction.
    */
   async claimBatch(batchSize: number = 50): Promise<OutboxClaimedItem[]> {
+    const claimId = this.workerId + '_' + randomUUID();
     return this.prisma.$transaction(async (tx) => {
       const claimable = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM "NotificationOutbox"
         WHERE status = 'PENDING'::"OutboxStatus"
-          AND "scheduledFor" <= NOW()
+          AND "scheduledFor" <= (NOW() AT TIME ZONE 'UTC')
         ORDER BY "scheduledFor" ASC
         LIMIT ${batchSize}
         FOR UPDATE SKIP LOCKED
@@ -79,8 +94,8 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       await tx.$executeRaw`
         UPDATE "NotificationOutbox"
         SET status = 'PROCESSING'::"OutboxStatus",
-            "lockedBy" = ${this.workerId},
-            "lockedAt" = NOW()
+            "lockedBy" = ${claimId},
+            "lockedAt" = (NOW() AT TIME ZONE 'UTC')
         WHERE id = ANY(${ids}::text[])
       `;
 
@@ -95,6 +110,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
         aggregateId: r.aggregateId,
         payload: r.payload,
         retryCount: r.retryCount,
+        claimId,
       }));
     });
   }
@@ -128,57 +144,135 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       const payload = item.payload || {};
       const appointmentId = payload.appointmentId || item.aggregateId;
 
-      // 1. Resolve recipients for event
-      const recipients = await this.resolveRecipients(item.eventType, payload, appointmentId);
+      const deliver = async () => {
+        const recipients = await this.resolveRecipients(
+          item.eventType,
+          payload,
+          appointmentId,
+        );
+        for (const recipient of recipients) {
+          await this.dispatchToRecipient(item, recipient, payload);
+        }
+      };
 
-      // 2. Dispatch to each recipient across channels (In-App + Email)
-      for (const recipient of recipients) {
-        await this.dispatchToRecipient(item, recipient, payload);
-      }
+      const active = await this.prisma.$executeRaw`
+        UPDATE "NotificationOutbox"
+        SET "lockedAt" = (NOW() AT TIME ZONE 'UTC')
+        WHERE id = ${item.id}
+          AND status = 'PROCESSING'::"OutboxStatus"
+          AND "lockedBy" = ${item.claimId}
+      `;
+      if (!Number(active)) return;
+
+      const skipped =
+        this.isReminder(item) && !(await this.isCurrentReminderUnderScheduleLock(item, appointmentId));
+      if (!skipped) await deliver();
 
       // 3. Mark outbox row as PROCESSED
-      await this.prisma.notificationOutbox.update({
-        where: { id: item.id },
-        data: {
-          status: OutboxStatus.PROCESSED,
-          processedAt: new Date(),
-          lockedBy: null,
-          lockedAt: null,
-        },
-      });
-    } catch (err: any) {
+      await this.prisma.$executeRaw`
+        UPDATE "NotificationOutbox"
+        SET status = 'PROCESSED'::"OutboxStatus",
+            "processedAt" = (NOW() AT TIME ZONE 'UTC'),
+            "errorMessage" = ${skipped ? 'Appointment reminder is no longer current' : null},
+            "lockedBy" = NULL,
+            "lockedAt" = NULL
+        WHERE id = ${item.id}
+          AND status = 'PROCESSING'::"OutboxStatus"
+          AND "lockedBy" = ${item.claimId}
+      `;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       this.logger.error(
-        `Failed processing outbox record ${item.id} (${item.eventType}): ${err.message}`,
-        err.stack,
+        `Failed processing outbox record ${item.id} (${item.eventType}): ${message}`,
       );
 
       const nextRetry = item.retryCount + 1;
-      const willFail = nextRetry >= 3;
+      const willFail = nextRetry >= 3 || message === 'PROVIDER_OUTCOME_UNKNOWN';
 
-      await this.prisma.notificationOutbox.update({
-        where: { id: item.id },
-        data: {
-          status: willFail ? OutboxStatus.FAILED : OutboxStatus.PENDING,
-          retryCount: nextRetry,
-          errorMessage: err.message,
-          lockedBy: null,
-          lockedAt: null,
-          // Exponential backoff if retrying (5s, 10s, etc.)
-          scheduledFor: willFail ? undefined : new Date(Date.now() + nextRetry * 5000),
-        },
-      });
+      await this.prisma.$executeRaw`
+        UPDATE "NotificationOutbox"
+        SET status = CASE
+              WHEN ${willFail} THEN 'FAILED'::"OutboxStatus"
+              ELSE 'PENDING'::"OutboxStatus"
+            END,
+            "retryCount" = ${nextRetry},
+            "errorMessage" = ${message},
+            "lockedBy" = NULL,
+            "lockedAt" = NULL,
+            "scheduledFor" = CASE
+              WHEN ${willFail} THEN "scheduledFor"
+              ELSE (NOW() AT TIME ZONE 'UTC') + (${nextRetry} * INTERVAL '5 seconds')
+            END
+        WHERE id = ${item.id}
+          AND status = 'PROCESSING'::"OutboxStatus"
+          AND "lockedBy" = ${item.claimId}
+      `;
     }
   }
 
-  /**
-   * Resolves recipient user records and applies strict deduplication by userId.
-   */
+  private isReminder(item: OutboxClaimedItem): boolean {
+    return (
+      item.eventType === NotificationEventType.APPOINTMENT_REMINDER_24H ||
+      item.eventType === NotificationEventType.APPOINTMENT_REMINDER_1H
+    );
+  }
+
+  /** Serialize the final reminder freshness check with appointment mutations. */
+  private async isCurrentReminderUnderScheduleLock(
+    item: OutboxClaimedItem,
+    appointmentId: string,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockAppointmentSchedule(tx, appointmentId);
+      return this.isCurrentReminder(item, tx);
+    });
+  }
+
+  private async isCurrentReminder(
+    item: OutboxClaimedItem,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<boolean> {
+    const { reminderId, recipientUserId } = (item.payload ?? {}) as Record<
+      string,
+      unknown
+    >;
+    if (typeof reminderId !== 'string' || typeof recipientUserId !== 'string')
+      return false;
+    const reminder = await tx.appointmentReminder.findUnique({
+      where: {
+        id: reminderId,
+        appointmentId: item.aggregateId,
+        recipientUserId,
+      },
+      include: {
+        appointment: {
+          select: {
+            status: true,
+            scheduleVersion: true,
+            startTime: true,
+            deletedAt: true,
+          },
+        },
+      },
+    });
+    const now = Date.now();
+    return Boolean(
+      reminder &&
+      reminder.status === ReminderStatus.SENT &&
+      reminder.scheduleVersion === reminder.appointment.scheduleVersion &&
+      !reminder.appointment.deletedAt &&
+      reminder.appointment.status === AppointmentStatus.CONFIRMED &&
+      reminder.appointment.startTime.getTime() > now &&
+      reminder.scheduledFor.getTime() + 15 * 60000 >= now,
+    );
+  }
+
   private async resolveRecipients(
     eventType: NotificationEventType,
     payload: any,
     appointmentId: string,
-  ): Promise<Array<{ userId: string; email?: string; name: string; isBusiness: boolean }>> {
-    const recipientMap = new Map<string, { userId: string; email?: string; name: string; isBusiness: boolean }>();
+  ): Promise<Array<{ userId: string; email?: string; phone?: string; countryCode?: string; name: string; isBusiness: boolean }>> {
+    const recipientMap = new Map<string, { userId: string; email?: string; phone?: string; countryCode?: string; name: string; isBusiness: boolean }>();
 
     // 0. Targeted recipient resolution (e.g. individual AppointmentReminder rows)
     if (
@@ -188,13 +282,15 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     ) {
       const targetUser = await this.prisma.user.findUnique({
         where: { id: payload.recipientUserId },
-        select: { id: true, email: true, firstName: true, lastName: true },
+        select: { id: true, email: true, phone: true, countryCode: true, firstName: true, lastName: true },
       });
       if (targetUser) {
         const isBusiness = payload.recipientType && payload.recipientType !== 'CUSTOMER';
         recipientMap.set(targetUser.id, {
           userId: targetUser.id,
           email: targetUser.email,
+          phone: targetUser.phone || undefined,
+          countryCode: targetUser.countryCode || undefined,
           name: `${targetUser.firstName || ''} ${targetUser.lastName || ''}`.trim() || (isBusiness ? 'Team Member' : 'Customer'),
           isBusiness: Boolean(isBusiness),
         });
@@ -206,12 +302,14 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     if (payload.customerId) {
       const customer = await this.prisma.user.findUnique({
         where: { id: payload.customerId },
-        select: { id: true, email: true, firstName: true, lastName: true },
+        select: { id: true, email: true, phone: true, countryCode: true, firstName: true, lastName: true },
       });
       if (customer) {
         recipientMap.set(customer.id, {
           userId: customer.id,
           email: customer.email,
+          phone: customer.phone || undefined,
+          countryCode: customer.countryCode || undefined,
           name: `${customer.firstName || ''} ${customer.lastName || ''}`.trim() || 'Customer',
           isBusiness: false,
         });
@@ -222,12 +320,14 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     if (payload.staffUserId) {
       const staffUser = await this.prisma.user.findUnique({
         where: { id: payload.staffUserId },
-        select: { id: true, email: true, firstName: true, lastName: true },
+        select: { id: true, email: true, phone: true, countryCode: true, firstName: true, lastName: true },
       });
       if (staffUser && !recipientMap.has(staffUser.id)) {
         recipientMap.set(staffUser.id, {
           userId: staffUser.id,
           email: staffUser.email,
+          phone: staffUser.phone || undefined,
+          countryCode: staffUser.countryCode || undefined,
           name: `${staffUser.firstName || ''} ${staffUser.lastName || ''}`.trim() || 'Team Member',
           isBusiness: true,
         });
@@ -248,7 +348,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
         },
         include: {
           user: {
-            select: { id: true, email: true, firstName: true, lastName: true },
+            select: { id: true, email: true, phone: true, countryCode: true, firstName: true, lastName: true },
           },
         },
       });
@@ -258,6 +358,8 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
           recipientMap.set(s.user.id, {
             userId: s.user.id,
             email: s.user.email,
+            phone: s.user.phone || undefined,
+            countryCode: s.user.countryCode || undefined,
             name: `${s.user.firstName || ''} ${s.user.lastName || ''}`.trim() || 'Manager',
             isBusiness: true,
           });
@@ -273,7 +375,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
    */
   private async dispatchToRecipient(
     outboxItem: OutboxClaimedItem,
-    recipient: { userId: string; email?: string; name: string; isBusiness: boolean },
+    recipient: { userId: string; email?: string; phone?: string; countryCode?: string; name: string; isBusiness: boolean },
     payload: any,
   ): Promise<void> {
     const { title, body, actionUrl, emailEvent } = this.formatEventContent(
@@ -282,15 +384,54 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       recipient,
     );
 
-    const idempotencyKey = `notif_${outboxItem.id}_${recipient.userId}`;
+    const reminder = this.isReminder(outboxItem);
+    const reminderId = reminder
+      ? (payload as Record<string, unknown>).reminderId
+      : undefined;
+    const idempotencyKey =
+      typeof reminderId === 'string'
+        ? `notif_reminder_${reminderId}_${recipient.userId}`
+        : `notif_${outboxItem.id}_${recipient.userId}`;
 
     // 1. In-App Notification Creation
     let notification = await this.prisma.notification.findUnique({
       where: { idempotencyKey },
     });
 
+    if (!notification && typeof reminderId === 'string') {
+      // Prefer evidence of an earlier or in-flight send among legacy duplicates.
+      const legacy = {
+        recipientId: recipient.userId,
+        type: outboxItem.eventType,
+        metadata: { path: ['reminderId'], equals: reminderId },
+      };
+      notification =
+        (await this.prisma.notification.findFirst({
+          where: {
+            ...legacy,
+            deliveries: {
+              some: {
+                channel: NotificationChannel.EMAIL,
+                status: {
+                  in: [
+                    DeliveryStatus.SENT,
+                    DeliveryStatus.DELIVERED,
+                    DeliveryStatus.QUEUED,
+                  ],
+                },
+              },
+            },
+          },
+        })) ??
+        (await this.prisma.notification.findFirst({
+          where: legacy,
+          orderBy: { createdAt: 'asc' },
+        }));
+    }
+
     if (!notification) {
-      notification = await this.prisma.notification.create({
+      try {
+        notification = await this.prisma.notification.create({
         data: {
           recipientId: recipient.userId,
           organizationId: recipient.isBusiness ? payload.organizationId : null,
@@ -310,10 +451,88 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
             },
           },
         },
-      });
+        });
+      } catch (error) {
+        notification = await this.prisma.notification.findUnique({
+          where: { idempotencyKey },
+        });
+        if (!notification) throw error;
+      }
     }
 
-    // 2. Email Delivery Evaluation
+    // Appointment reminders have one authoritative DB record per channel. The
+    // queue is only a transport; the deterministic delivery row permits safe
+    // re-enqueue after a PostgreSQL/Redis acknowledgement gap.
+    if (reminder && recipient.phone) {
+      const event = recipient.isBusiness
+        ? WhatsAppEvent.SERVICE_PROVIDER_APPOINTMENT_REMINDER
+        : WhatsAppEvent.APPOINTMENT_REMINDER;
+      const canSend = await this.whatsAppService.canSendToUser(recipient.userId);
+      let delivery = await this.prisma.notificationDelivery.findUnique({
+        where: { notificationId_channel: { notificationId: notification.id, channel: NotificationChannel.WHATSAPP } },
+      });
+      if (!delivery) {
+        delivery = await this.prisma.notificationDelivery.create({
+          data: {
+            notificationId: notification.id,
+            channel: NotificationChannel.WHATSAPP,
+            status: canSend ? DeliveryStatus.PENDING : DeliveryStatus.SKIPPED,
+            recipientAddress: recipient.phone,
+            failureReason: canSend ? undefined : 'USER_OPTED_OUT',
+          },
+        });
+      }
+      const terminalWhatsAppStates = new Set<DeliveryStatus>([DeliveryStatus.SENT, DeliveryStatus.DELIVERED, DeliveryStatus.IN_FLIGHT, DeliveryStatus.UNCERTAIN, DeliveryStatus.SKIPPED, DeliveryStatus.FAILED]);
+      if (canSend && !terminalWhatsAppStates.has(delivery.status)) {
+        if (!(await this.isCurrentReminder(outboxItem))) {
+          await this.prisma.notificationDelivery.updateMany({
+            where: { id: delivery.id, status: { in: [DeliveryStatus.PENDING, DeliveryStatus.QUEUED] } },
+            data: { status: DeliveryStatus.SKIPPED, failureReason: 'APPOINTMENT_REMINDER_STALE' },
+          });
+        } else {
+          const scheduleVersion = Number(payload.scheduleVersion);
+          const deliveryId = `appointment_whatsapp_${delivery.id}`;
+          const phone = recipient.phone.startsWith('+')
+            ? recipient.phone
+            : recipient.phone.startsWith('0') && recipient.countryCode
+              ? `+${recipient.countryCode.replace(/^\+/, '')}${recipient.phone.slice(1)}`
+              : recipient.countryCode
+                ? `+${recipient.countryCode.replace(/^\+/, '')}${recipient.phone}`
+                : recipient.phone;
+          await this.prisma.notificationDelivery.updateMany({
+            where: { id: delivery.id, status: { in: [DeliveryStatus.PENDING, DeliveryStatus.QUEUED] } },
+            data: { status: DeliveryStatus.QUEUED, queueName: APPOINTMENT_WHATSAPP_QUEUE_NAME, bullJobId: deliveryId },
+          });
+          const waResult = await this.whatsAppService.sendNotificationAsync({
+            event,
+            recipient: phone,
+            userId: recipient.userId,
+            relatedEntityId: payload.appointmentId,
+            idempotencyKey: deliveryId,
+            notificationDeliveryId: delivery.id,
+            appointmentReminder: { appointmentId: payload.appointmentId, scheduleVersion },
+            variables: {
+              customer_name: recipient.name,
+              provider_name: recipient.name,
+              service_name: payload.serviceName || 'Appointment',
+              appointment_time: payload.startTime || '',
+            },
+            metadata: { ...payload, reminderId, scheduleVersion },
+          });
+          if (!waResult.success) {
+            await this.prisma.notificationDelivery.updateMany({
+              where: { id: delivery.id, status: DeliveryStatus.QUEUED },
+              data: { status: DeliveryStatus.PENDING, queueName: null, bullJobId: null, failureReason: waResult.error || waResult.skippedReason || 'APPOINTMENT_QUEUE_UNAVAILABLE' },
+            });
+            if (waResult.skippedReason !== 'USER_OPTED_OUT') throw new Error(waResult.error || 'Appointment WhatsApp queue unavailable');
+          }
+        }
+      }
+    }
+
+    // 2. Email delivery is handed to the dedicated appointment queue. The
+    // database delivery row is the durable source of truth; no provider I/O
+    // occurs while an appointment/outbox transaction is open.
     if (recipient.email) {
       const canSendEmail = await this.canSendEmailToUser(
         recipient.userId,
@@ -329,95 +548,66 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
         },
       });
 
-      if (!canSendEmail) {
-        if (!existingDelivery) {
-          await this.prisma.notificationDelivery.create({
-            data: {
-              notificationId: notification.id,
-              channel: NotificationChannel.EMAIL,
-              status: DeliveryStatus.SKIPPED,
-              recipientAddress: recipient.email,
-              failureReason: 'USER_OPTED_OUT',
-            },
-          });
-        }
+      let delivery = existingDelivery;
+      if (!delivery) {
+        delivery = await this.prisma.notificationDelivery.create({
+          data: {
+            notificationId: notification.id,
+            channel: NotificationChannel.EMAIL,
+            status: canSendEmail ? DeliveryStatus.PENDING : DeliveryStatus.SKIPPED,
+            recipientAddress: recipient.email,
+            failureReason: canSendEmail ? undefined : 'USER_OPTED_OUT',
+          },
+        });
+      }
+      const terminalEmailStates = new Set<DeliveryStatus>([DeliveryStatus.SENT, DeliveryStatus.DELIVERED, DeliveryStatus.IN_FLIGHT, DeliveryStatus.UNCERTAIN, DeliveryStatus.SKIPPED]);
+      if (!canSendEmail || terminalEmailStates.has(delivery.status)) return;
+      if (delivery.status === DeliveryStatus.FAILED) return;
+      if (reminder && !(await this.isCurrentReminder(outboxItem))) {
+        await this.prisma.notificationDelivery.updateMany({
+          where: { id: delivery.id, status: { in: [DeliveryStatus.PENDING, DeliveryStatus.QUEUED] } },
+          data: { status: DeliveryStatus.SKIPPED, failureReason: 'APPOINTMENT_REMINDER_STALE' },
+        });
         return;
       }
 
-      if (!existingDelivery || existingDelivery.status === DeliveryStatus.PENDING) {
-        let sesMessageId: string | undefined = undefined;
-        let isSuccess = false;
-        let failureReason: string | undefined = undefined;
-
-        try {
-          const tz = payload.timezone || 'Australia/Sydney';
-          const formatTime = (iso?: string) =>
-            iso
-              ? `${new Date(iso).toLocaleString('en-AU', {
-                  timeZone: tz,
-                  weekday: 'short',
-                  month: 'short',
-                  day: 'numeric',
-                  year: 'numeric',
-                  hour: 'numeric',
-                  minute: '2-digit',
-                  hour12: true,
-                })} (${tz})`
-              : '';
-
-          const formattedAppointmentTime = formatTime(payload.startTime || payload.newStartTime);
-
-          const emailResult = await this.emailService.sendEmail({
-            event: emailEvent,
-            recipient: recipient.email,
-            userId: recipient.userId,
-            relatedEntityId: payload.appointmentId,
-            variables: {
-              customer_name: recipient.name,
-              provider_name: recipient.name,
-              service_name: payload.serviceName || 'Appointment',
-              appointment_time: formattedAppointmentTime,
-              old_time: formatTime(payload.oldStartTime),
-              new_time: formatTime(payload.newStartTime || payload.startTime),
-              reason: payload.cancellationReason || payload.rejectionReason || '',
-            },
-            idempotencyKey: `email_${notification.id}`,
-            metadata: payload,
-          });
-
-          isSuccess = emailResult.success;
-          sesMessageId = emailResult.messageId;
-          if (!isSuccess) failureReason = emailResult.error || emailResult.skippedReason;
-        } catch (err: any) {
-          isSuccess = false;
-          failureReason = err.message;
-        }
-
-        if (existingDelivery) {
-          await this.prisma.notificationDelivery.update({
-            where: { id: existingDelivery.id },
-            data: {
-              status: isSuccess ? DeliveryStatus.SENT : DeliveryStatus.FAILED,
-              providerMessageId: sesMessageId,
-              failureReason,
-              sentAt: isSuccess ? new Date() : undefined,
-              attemptCount: { increment: 1 },
-            },
-          });
-        } else {
-          await this.prisma.notificationDelivery.create({
-            data: {
-              notificationId: notification.id,
-              channel: NotificationChannel.EMAIL,
-              status: isSuccess ? DeliveryStatus.SENT : DeliveryStatus.FAILED,
-              recipientAddress: recipient.email,
-              providerMessageId: sesMessageId,
-              failureReason,
-              sentAt: isSuccess ? new Date() : undefined,
-              attemptCount: 1,
-            },
-          });
-        }
+      const jobId = `appointment_email_${delivery.id}`;
+      await this.prisma.notificationDelivery.updateMany({
+        where: { id: delivery.id, status: { in: [DeliveryStatus.PENDING, DeliveryStatus.QUEUED] } },
+        data: { status: DeliveryStatus.QUEUED, queueName: APPOINTMENT_EMAIL_QUEUE_NAME, bullJobId: jobId },
+      });
+      const tz = payload.timezone || 'Australia/Sydney';
+      const formatTime = (iso?: string) => iso ? `${new Date(iso).toLocaleString('en-AU', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })} (${tz})` : '';
+      const emailResult = await this.emailService.sendEmailAsync({
+        event: emailEvent,
+        recipient: recipient.email,
+        userId: recipient.userId,
+        relatedEntityId: payload.appointmentId,
+        variables: {
+          customer_name: recipient.name,
+          provider_name: recipient.name,
+          service_name: payload.serviceName || 'Appointment',
+          appointment_time: formatTime(payload.startTime || payload.newStartTime),
+          old_time: formatTime(payload.oldStartTime),
+          new_time: formatTime(payload.newStartTime || payload.startTime),
+          reason: payload.cancellationReason || payload.rejectionReason || '',
+        },
+        idempotencyKey: jobId,
+        notificationDeliveryId: delivery.id,
+        ...(reminder && typeof reminderId === 'string' ? {
+          appointmentReminder: {
+            id: reminderId,
+            scheduleVersion: Number(payload.scheduleVersion),
+          },
+        } : {}),
+        metadata: payload,
+      });
+      if (!emailResult.success) {
+        await this.prisma.notificationDelivery.updateMany({
+          where: { id: delivery.id, status: DeliveryStatus.QUEUED },
+          data: { status: DeliveryStatus.PENDING, queueName: null, bullJobId: null, failureReason: emailResult.error || 'APPOINTMENT_QUEUE_UNAVAILABLE' },
+        });
+        throw new Error(emailResult.error || 'Appointment email queue unavailable');
       }
     }
   }
@@ -542,17 +732,65 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
    * Watchdog: Recovers rows stuck in PROCESSING for > 5 minutes (worker crashed mid-flight).
    */
   async recoverStaleProcessing(): Promise<number> {
+    const staleDeliveries = await this.prisma.$queryRaw<Array<{
+      id: string;
+      channel: NotificationChannel;
+      bullJobId: string | null;
+    }>>`
+      SELECT id, channel, "bullJobId"
+      FROM "NotificationDelivery"
+      WHERE status = 'IN_FLIGHT'::"DeliveryStatus"
+        AND "handedOffAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '5 minutes'
+    `;
+    if (staleDeliveries.length) {
+      await this.prisma.$transaction(async (tx) => {
+        const emailKeys = staleDeliveries.filter((d) => d.channel === NotificationChannel.EMAIL).map((d) => d.bullJobId).filter((v): v is string => Boolean(v));
+        const whatsappKeys = staleDeliveries.filter((d) => d.channel === NotificationChannel.WHATSAPP).map((d) => d.bullJobId).filter((v): v is string => Boolean(v));
+        const acceptedEmails = emailKeys.length
+          ? await tx.emailNotificationLog.findMany({ where: { idempotencyKey: { in: emailKeys }, status: EmailNotificationStatus.SENT }, select: { idempotencyKey: true } })
+          : [];
+        const acceptedWhatsApp = whatsappKeys.length
+          ? await tx.whatsAppNotificationLog.findMany({ where: { idempotencyKey: { in: whatsappKeys }, status: { in: [WhatsAppNotificationStatus.SENT, WhatsAppNotificationStatus.DELIVERED] } }, select: { idempotencyKey: true, providerMessageId: true } })
+          : [];
+        const acceptedEmailSet = new Set(acceptedEmails.map((row) => row.idempotencyKey).filter((v): v is string => Boolean(v)));
+        const acceptedWhatsAppMap = new Map(acceptedWhatsApp.filter((row) => row.idempotencyKey).map((row) => [row.idempotencyKey!, row.providerMessageId]));
+        const acceptedDeliveryIds = staleDeliveries.filter((delivery) => delivery.bullJobId && (
+          delivery.channel === NotificationChannel.EMAIL
+            ? acceptedEmailSet.has(delivery.bullJobId)
+            : acceptedWhatsAppMap.has(delivery.bullJobId)
+        ));
+        const uncertainDeliveryIds = staleDeliveries.filter((delivery) => !acceptedDeliveryIds.some((accepted) => accepted.id === delivery.id)).map(({ id }) => id);
+        if (acceptedDeliveryIds.length) {
+          for (const delivery of acceptedDeliveryIds) {
+            await tx.notificationDelivery.updateMany({
+              where: { id: delivery.id, status: DeliveryStatus.IN_FLIGHT },
+              data: { status: DeliveryStatus.SENT, sentAt: new Date(), claimToken: null, ...(delivery.channel === NotificationChannel.WHATSAPP ? { providerMessageId: acceptedWhatsAppMap.get(delivery.bullJobId!) } : {}) },
+            });
+          }
+        }
+        if (uncertainDeliveryIds.length) {
+        await tx.notificationDelivery.updateMany({
+          where: { id: { in: uncertainDeliveryIds }, status: DeliveryStatus.IN_FLIGHT },
+          data: { status: DeliveryStatus.UNCERTAIN, failureReason: 'WORKER_LOST_AFTER_DELIVERY_CLAIM', claimToken: null },
+        });
+        const uncertainKeys = staleDeliveries.filter((delivery) => uncertainDeliveryIds.includes(delivery.id)).map((delivery) => delivery.bullJobId).filter((v): v is string => Boolean(v));
+        if (uncertainKeys.length) {
+          await tx.emailNotificationLog.updateMany({ where: { idempotencyKey: { in: uncertainKeys } }, data: { status: EmailNotificationStatus.UNCERTAIN, failureReason: 'WORKER_LOST_AFTER_DELIVERY_CLAIM' } });
+          await tx.whatsAppNotificationLog.updateMany({ where: { idempotencyKey: { in: uncertainKeys } }, data: { status: WhatsAppNotificationStatus.UNCERTAIN, failureReason: 'WORKER_LOST_AFTER_DELIVERY_CLAIM' } });
+        }
+        }
+      });
+    }
     const result = await this.prisma.$executeRaw`
       UPDATE "NotificationOutbox"
-      SET status = 'PENDING'::"OutboxStatus",
+      SET status = CASE WHEN "retryCount" >= 2 THEN 'FAILED'::"OutboxStatus" ELSE 'PENDING'::"OutboxStatus" END,
           "retryCount" = "retryCount" + 1,
           "lockedBy" = NULL,
           "lockedAt" = NULL
       WHERE status = 'PROCESSING'::"OutboxStatus"
-        AND "lockedAt" < NOW() - INTERVAL '5 minutes'
-        AND "retryCount" < 3
+        AND "lockedAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '5 minutes'
     `;
-    return Number(result);
+    return Number(result) + staleDeliveries.length;
   }
 
   /**
@@ -564,7 +802,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     const result = await this.prisma.$executeRaw`
       DELETE FROM "NotificationOutbox"
       WHERE status = 'PROCESSED'::"OutboxStatus"
-        AND "processedAt" < NOW() - (${retentionDays} || ' days')::INTERVAL
+        AND "processedAt" < (NOW() AT TIME ZONE 'UTC') - (${retentionDays} || ' days')::INTERVAL
     `;
     return Number(result);
   }

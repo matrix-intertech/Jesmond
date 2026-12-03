@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, BadRequestException } from '@nestjs/common';
 import { AppointmentsModule } from '../src/modules/appointments/appointments.module';
@@ -34,6 +35,13 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
   const testSunday = '2026-11-29'; // Sunday (dayOfWeek = 0, in the future)
 
   beforeAll(async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-10-01T00:00:00Z'),
+      doNotFake: [
+        'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+        'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'hrtime', 'performance',
+      ],
+    });
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [PrismaModule],
       providers: [
@@ -74,7 +82,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
     appointmentsService = app.get<AppointmentsService>(AppointmentsService);
     availabilityService = app.get<AvailabilityService>(AvailabilityService);
 
-    const suffix = `unified_${Date.now()}`;
+    const suffix = `unified_${randomUUID()}`;
 
     // 1. Create Organization (MECHANICS category)
     const org = await prisma.organization.create({
@@ -82,6 +90,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
         name: `Jesmond Auto Garage ${suffix}`,
         type: OrgType.RETAIL,
         businessCategory: BusinessCategory.MECHANICS,
+        timezone: 'UTC',
         isPubliclyVisible: true,
       },
     });
@@ -104,6 +113,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
         firstName: 'Bob',
         lastName: 'Manager',
         role: UserRole.ORG_STAFF,
+        accountStatus: 'ACTIVE',
         password: 'hash',
         orgStaffRoles: {
           create: { organizationId: orgId, role: UserRole.ADMIN, retailBranchId: branchId },
@@ -118,7 +128,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
         email: `customer_${suffix}@client.com`,
         firstName: 'Alice',
         lastName: 'Motorist',
-        role: UserRole.RESIDENT,
+        role: UserRole.STUDENT,
         password: 'hash',
       },
     });
@@ -131,6 +141,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
         firstName: 'Dave',
         lastName: 'MechanicA',
         role: UserRole.ORG_STAFF,
+        accountStatus: 'ACTIVE',
         password: 'hash',
         orgStaffRoles: {
           create: { organizationId: orgId, role: UserRole.ORG_STAFF, retailBranchId: branchId },
@@ -147,6 +158,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
         firstName: 'Steve',
         lastName: 'MechanicB',
         role: UserRole.ORG_STAFF,
+        accountStatus: 'ACTIVE',
         password: 'hash',
         orgStaffRoles: {
           create: { organizationId: orgId, role: UserRole.ORG_STAFF, retailBranchId: branchId },
@@ -220,6 +232,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
   });
 
   afterAll(async () => {
+    jest.useRealTimers();
     await prisma.appointmentStatusHistory.deleteMany({
       where: { appointment: { organizationId: orgId } },
     });
@@ -291,7 +304,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
     it('Scenario 2 & 5: All employees busy / offline — slot disabled (10:00 Monday)', async () => {
       // Mechanic A is already busy at 10:00-11:00.
       // Now Mechanic B marks offline work from 10:00 to 12:00.
-      const block = await appointmentsService.createTimeOffBlock(orgId, managerId, {
+      const block = await appointmentsService.createTimeOffBlock({ organizationId: orgId, userId: managerId }, {
         staffId: mechanicBStaffId,
         startTime: `${testMonday}T10:00:00.000Z`,
         endTime: `${testMonday}T12:00:00.000Z`,
@@ -319,7 +332,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
     it('Scenario 3: Employee on leave — slot disabled (Tuesday morning)', async () => {
       // On Tuesday, Mechanic A is scheduled 09:00-13:00, Mechanic B is scheduled 13:00-17:00.
       // Mark Mechanic A on LEAVE for the entire day.
-      await appointmentsService.createTimeOffBlock(orgId, managerId, {
+      await appointmentsService.createTimeOffBlock({ organizationId: orgId, userId: managerId }, {
         staffId: mechanicAStaffId,
         startTime: `${testTuesday}T00:00:00.000Z`,
         endTime: `${testTuesday}T23:59:59.000Z`,
@@ -537,7 +550,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
       ];
 
       const updated = await appointmentsService.updateBranchOperatingHours(
-        orgId,
+        { organizationId: orgId },
         branchId,
         branchHours,
       );
@@ -594,7 +607,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
         },
       ];
 
-      await appointmentsService.updateBranchOperatingHours(orgId, branchId, branchHours);
+      await appointmentsService.updateBranchOperatingHours({ organizationId: orgId }, branchId, branchHours);
 
       // Give Mechanic A working hours on Wednesday 09:00-17:00
       await prisma.staffWorkingHours.create({
@@ -626,7 +639,7 @@ describe('Unified Staff Availability & Booking Validation (e2e)', () => {
 
     it('should update employee working hours and immediately affect availability', async () => {
       // Update Mechanic B working hours for Thursday (day 4): 10:00 - 14:00
-      await appointmentsService.updateStaffWorkingHours(orgId, mechanicBStaffId, {
+      await appointmentsService.updateStaffWorkingHours({ organizationId: orgId }, mechanicBStaffId, {
         workingHours: [
           { dayOfWeek: 4, startTime: '10:00', endTime: '14:00', isWorking: true },
         ],

@@ -62,6 +62,13 @@ describe('AppointmentEmailService', () => {
     service = module.get<AppointmentEmailService>(AppointmentEmailService);
   });
 
+  it('formats a prior-UTC-day instant at 09:00 Sydney time', () => {
+    const display = service['formatAppointmentTime'](
+      new Date('2026-12-06T22:00:00Z'), 'Australia/Sydney',
+    );
+    expect(display).toMatch(/Mon.*7 Dec.*9:00/i);
+  });
+
   describe('1. APPOINTMENT_REQUEST_RECEIVED', () => {
     it('should dispatch request received email to customer stating awaiting approval', async () => {
       const result = await service.notifyAppointmentRequestReceived('appt-1');
@@ -116,32 +123,18 @@ describe('AppointmentEmailService', () => {
         }),
       );
 
-      // Scheduled 24h reminders (customer & provider)
-      expect(emailService.sendEmailAsync).toHaveBeenCalledWith(
-        expect.objectContaining({
-          event: EmailEvent.APPOINTMENT_REMINDER,
-          recipient: 'client@example.com',
-          idempotencyKey: 'email_reminder_cust_appt-1',
-        }),
-      );
-      expect(emailService.sendEmailAsync).toHaveBeenCalledWith(
-        expect.objectContaining({
-          event: EmailEvent.SERVICE_PROVIDER_APPOINTMENT_REMINDER,
-          recipient: 'therapist@example.com',
-          idempotencyKey: 'email_reminder_sp_appt-1_staff-user-1',
-        }),
-      );
+      // Reminders are emitted only from PostgreSQL AppointmentReminder rows.
+      expect(emailService.sendEmailAsync).toHaveBeenCalledTimes(2);
     });
   });
 
   describe('3. APPOINTMENT_CANCELLED & SERVICE_PROVIDER_APPOINTMENT_CANCELLED', () => {
-    it('should cancel scheduled reminders and notify customer and provider', async () => {
+    it('should leave queued work intact and notify customer and provider', async () => {
       const result = await service.notifyAppointmentCancelled('appt-1', 'Client schedule conflict');
 
       expect(result.sent).toBe(true);
       expect(result.event).toBe(EmailEvent.APPOINTMENT_CANCELLED);
-      expect(emailService.cancelScheduledJob).toHaveBeenCalledWith('email_reminder_cust_appt-1');
-      expect(emailService.cancelScheduledJob).toHaveBeenCalledWith('email_reminder_sp_appt-1_staff-user-1');
+      expect(emailService.cancelScheduledJob).not.toHaveBeenCalled();
 
       expect(emailService.sendEmailAsync).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -171,7 +164,7 @@ describe('AppointmentEmailService', () => {
   });
 
   describe('4. APPOINTMENT_RESCHEDULED', () => {
-    it('should cancel old reminders, dispatch reschedule notice, and schedule new reminders', async () => {
+    it('should dispatch a reschedule notice without creating a competing delayed reminder', async () => {
       const oldTime = mockAppointment.startTime;
       const newTime = new Date(Date.now() + 72 * 60 * 60 * 1000);
 
@@ -183,7 +176,8 @@ describe('AppointmentEmailService', () => {
 
       expect(result.sent).toBe(true);
       expect(result.event).toBe(EmailEvent.APPOINTMENT_RESCHEDULED);
-      expect(emailService.cancelScheduledJob).toHaveBeenCalledWith('email_reminder_cust_appt-1');
+      expect(emailService.cancelScheduledJob).not.toHaveBeenCalled();
+      expect(emailService.sendEmailAsync).toHaveBeenCalledTimes(1);
 
       expect(emailService.sendEmailAsync).toHaveBeenCalledWith(
         expect.objectContaining({

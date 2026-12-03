@@ -22,9 +22,6 @@ describe('Retail Branch & Employee Management (e2e)', () => {
   let tokenC: string;
 
   beforeAll(async () => {
-    process.env.DATABASE_URL =
-      'postgresql://postgres:Jesmond@localhost:5432/jesmond_test?schema=public';
-
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [PrismaModule, RetailModule],
       providers: [JwtService],

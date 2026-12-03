@@ -1,13 +1,20 @@
+import { notificationProcessMode } from '../../notifications/notification-process-mode';
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   AppointmentStatus,
   ReminderStatus,
   ReminderType,
-  ReminderRecipientType,
+  Appointment,
+  AppointmentReminder,
+  Prisma,
   NotificationEventType,
   OutboxStatus,
 } from '@prisma/client';
+
+type DueReminder = AppointmentReminder & {
+  appointment: (Appointment & { staff: { userId: string } | null }) | null;
+};
 
 export interface ProcessedReminderSummary {
   processed: number;
@@ -25,6 +32,7 @@ export class AppointmentReminderService implements OnModuleInit, OnModuleDestroy
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit() {
+    if (!['appointment-worker', 'combined'].includes(notificationProcessMode())) return;
     // Poll for due appointment reminders every 30 seconds
     this.checkIntervalHandle = setInterval(() => {
       this.processDueReminders(50).catch((err) =>
@@ -49,63 +57,40 @@ export class AppointmentReminderService implements OnModuleInit, OnModuleDestroy
     }
     this.isProcessing = true;
 
-    const summary: ProcessedReminderSummary = {
-      processed: 0,
-      sent: 0,
-      missed: 0,
-      cancelled: 0,
-    };
-
     try {
-      // 1. Claim due reminders in a short locking transaction
-      const claimedReminders = await this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      return await this.prisma.$transaction(async (tx) => {
+        const summary: ProcessedReminderSummary = {
+          processed: 0,
+          sent: 0,
+          missed: 0,
+          cancelled: 0,
+        };
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM "AppointmentReminder"
           WHERE status = 'SCHEDULED'::"ReminderStatus"
-            AND "scheduledFor" <= NOW()
+            AND "scheduledFor" <= ${now}
           ORDER BY "scheduledFor" ASC
           LIMIT ${batchSize}
           FOR UPDATE SKIP LOCKED
         `;
+        if (!rows.length) return summary;
 
-        if (!rows || rows.length === 0) {
-          return [];
-        }
-
-        const ids = rows.map((r) => r.id);
-        return tx.appointmentReminder.findMany({
-          where: { id: { in: ids } },
+        const reminders = await tx.appointmentReminder.findMany({
+          where: { id: { in: rows.map(({ id }) => id) } },
           include: {
-            appointment: {
-              include: {
-                customer: true,
-                staff: {
-                  include: {
-                    user: true,
-                  },
-                },
-                branch: true,
-              },
-            },
+            appointment: { include: { staff: { select: { userId: true } } } },
           },
         });
-      });
-
-      if (claimedReminders.length === 0) {
+        summary.processed = reminders.length;
+        for (const reminder of reminders) {
+          await this.evaluateAndDispatchReminder(tx, reminder, summary, now);
+        }
         return summary;
-      }
-
-      summary.processed = claimedReminders.length;
-
-      // 2. Evaluate each claimed reminder against durable business rules
-      for (const reminder of claimedReminders) {
-        await this.evaluateAndDispatchReminder(reminder, summary);
-      }
-
-      return summary;
-    } catch (err: any) {
-      this.logger.error(`Error processing due appointment reminders: ${err.message}`, err.stack);
-      return summary;
+      });
+    } catch (err) {
+      this.logger.error('Error processing due appointment reminders', err);
+      return { processed: 0, sent: 0, missed: 0, cancelled: 0 };
     } finally {
       this.isProcessing = false;
     }
@@ -116,14 +101,16 @@ export class AppointmentReminderService implements OnModuleInit, OnModuleDestroy
    * scheduleVersion matching, and the 15-minute grace window.
    */
   private async evaluateAndDispatchReminder(
-    reminder: any,
+    tx: Prisma.TransactionClient,
+    reminder: DueReminder,
     summary: ProcessedReminderSummary,
+    now: Date,
   ): Promise<void> {
     const { appointment } = reminder;
 
     // A. Check appointment existence
     if (!appointment) {
-      await this.prisma.appointmentReminder.update({
+      await tx.appointmentReminder.update({
         where: { id: reminder.id },
         data: {
           status: ReminderStatus.CANCELLED,
@@ -137,7 +124,7 @@ export class AppointmentReminderService implements OnModuleInit, OnModuleDestroy
 
     // B. Check appointment status: must be CONFIRMED
     if (appointment.status !== AppointmentStatus.CONFIRMED) {
-      await this.prisma.appointmentReminder.update({
+      await tx.appointmentReminder.update({
         where: { id: reminder.id },
         data: {
           status: ReminderStatus.CANCELLED,
@@ -151,7 +138,7 @@ export class AppointmentReminderService implements OnModuleInit, OnModuleDestroy
 
     // C. Check scheduleVersion: must match the appointment's current scheduleVersion
     if (reminder.scheduleVersion !== appointment.scheduleVersion) {
-      await this.prisma.appointmentReminder.update({
+      await tx.appointmentReminder.update({
         where: { id: reminder.id },
         data: {
           status: ReminderStatus.CANCELLED,
@@ -164,13 +151,13 @@ export class AppointmentReminderService implements OnModuleInit, OnModuleDestroy
     }
 
     // D. 15-Minute Grace Window & Start Time Validation
-    const nowMs = Date.now();
+    const nowMs = now.getTime();
     const scheduledForMs = new Date(reminder.scheduledFor).getTime();
     const startTimeMs = new Date(appointment.startTime).getTime();
 
     // If appointment has already started, reminder is MISSED (do not alarm users)
     if (startTimeMs <= nowMs) {
-      await this.prisma.appointmentReminder.update({
+      await tx.appointmentReminder.update({
         where: { id: reminder.id },
         data: {
           status: ReminderStatus.MISSED,
@@ -184,7 +171,7 @@ export class AppointmentReminderService implements OnModuleInit, OnModuleDestroy
     // If reminder is older than 15 minutes past scheduledFor (e.g., worker downtime), mark MISSED
     const graceWindowMs = 15 * 60 * 1000;
     if (nowMs - scheduledForMs > graceWindowMs) {
-      await this.prisma.appointmentReminder.update({
+      await tx.appointmentReminder.update({
         where: { id: reminder.id },
         data: {
           status: ReminderStatus.MISSED,
@@ -201,39 +188,39 @@ export class AppointmentReminderService implements OnModuleInit, OnModuleDestroy
         ? NotificationEventType.APPOINTMENT_REMINDER_24H
         : NotificationEventType.APPOINTMENT_REMINDER_1H;
 
-    await this.prisma.$transaction(async (tx) => {
-      // 1. Insert into NotificationOutbox
-      await tx.notificationOutbox.create({
-        data: {
-          eventType,
-          aggregateType: 'Appointment',
-          aggregateId: appointment.id,
-          payload: {
-            appointmentId: appointment.id,
-            serviceName: appointment.serviceName,
-            startTime: appointment.startTime.toISOString(),
-            timezone: appointment.timezone || 'Australia/Sydney',
-            customerId: appointment.customerId,
-            staffUserId: appointment.staff?.userId || null,
-            organizationId: appointment.branch?.organizationId || null,
-            reminderId: reminder.id,
-            reminderType: reminder.reminderType,
-            recipientType: reminder.recipientType,
-            recipientUserId: reminder.recipientUserId,
-          },
-          status: OutboxStatus.PENDING,
-          scheduledFor: new Date(),
+    // Insert into NotificationOutbox
+    await tx.notificationOutbox.create({
+      data: {
+        eventType,
+        aggregateType: 'Appointment',
+        aggregateId: appointment.id,
+        payload: {
+          appointmentId: appointment.id,
+          serviceName: appointment.serviceName,
+          startTime: appointment.startTime.toISOString(),
+          timezone: appointment.timezone || 'Australia/Sydney',
+          customerId: appointment.customerId,
+          staffUserId: appointment.staff?.userId || null,
+          organizationId: appointment.organizationId,
+          scheduleVersion: reminder.scheduleVersion,
+          reminderId: reminder.id,
+          reminderType: reminder.reminderType,
+          recipientType: reminder.recipientType,
+          recipientUserId: reminder.recipientUserId,
         },
-      });
+        status: OutboxStatus.PENDING,
+        // NotificationOutbox.scheduledFor defaults to PostgreSQL NOW(). Keep
+        // eligibility timestamps on the same clock used by claimBatch().
+      },
+    });
 
-      // 2. Mark reminder as SENT
-      await tx.appointmentReminder.update({
-        where: { id: reminder.id },
-        data: {
-          status: ReminderStatus.SENT,
-          sentAt: new Date(),
-        },
-      });
+    // 2. Mark reminder as SENT
+    await tx.appointmentReminder.update({
+      where: { id: reminder.id },
+      data: {
+        status: ReminderStatus.SENT,
+        sentAt: new Date(),
+      },
     });
 
     summary.sent++;

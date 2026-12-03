@@ -13,6 +13,8 @@ export interface MailDispatchResult {
   success: boolean;
   messageId?: string;
   error?: string;
+  retryable?: boolean;
+  rejected?: boolean;
 }
 
 @Injectable()
@@ -108,12 +110,27 @@ export class NodemailerProvider {
         success: true,
         messageId: info.messageId,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
+      const responseCode =
+        typeof err === 'object' &&
+        err !== null &&
+        'responseCode' in err &&
+        typeof err.responseCode === 'number'
+          ? err.responseCode
+          : undefined;
       this.logger.error(`SMTP email dispatch failure: ${errorMsg}`);
       return {
         success: false,
         error: errorMsg,
+        retryable:
+          responseCode !== undefined &&
+          responseCode >= 400 &&
+          responseCode < 500,
+        rejected:
+          responseCode !== undefined &&
+          responseCode >= 500 &&
+          responseCode < 600,
       };
     }
   }

@@ -13,9 +13,16 @@ import {
 import { AppointmentsService } from '../services/appointments.service';
 import { AvailabilityService } from '../services/availability.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
-import { CreateAppointmentDto } from '../dtos/appointment.dto';
+import { staleSlot } from '../services/appointment-slot';
+import { AuthenticatedUser } from '../../auth/types/authenticated-user';
+import { AppointmentFeatureGateGuard } from '../guards/appointment-feature-gate.guard';
+import {
+  CreateAppointmentDto,
+  RescheduleAppointmentDto,
+} from '../dtos/appointment.dto';
 
 @Controller('appointments')
+@UseGuards(AppointmentFeatureGateGuard)
 export class AppointmentsController {
   constructor(
     private readonly appointmentsService: AppointmentsService,
@@ -34,23 +41,18 @@ export class AppointmentsController {
   async getAvailability(
     @Query('serviceId') serviceId: string,
     @Query('date') date: string,
-    @Query('timezone') timezone: string,
   ) {
     if (!serviceId || !date) {
       throw new BadRequestException('serviceId and date are required');
     }
-    // timezone can be passed or we resolve it inside
-    return this.availabilityService.getAvailability(
-      serviceId,
-      date,
-      timezone || 'UTC',
-    );
+    return this.availabilityService.getAvailability(serviceId, date);
   }
 
   // 3. Submit an appointment request (Customer)
   @UseGuards(JwtAuthGuard)
   @Post('request')
   async createRequest(@Body() dto: CreateAppointmentDto, @Request() req: any) {
+    if (!dto.slotToken) throw staleSlot();
     const customerId = req.user.id;
     return this.appointmentsService.createPendingAppointment({
       customerId,
@@ -58,6 +60,7 @@ export class AppointmentsController {
       serviceId: dto.serviceId,
       startTime: new Date(dto.startTime),
       endTime: new Date(dto.endTime),
+      slotToken: dto.slotToken,
       timezone: dto.timezone,
       customerNotes: dto.customerNotes,
       locationType: dto.locationType,
@@ -106,23 +109,15 @@ export class AppointmentsController {
   @Post('my/:id/reschedule')
   async rescheduleAppointment(
     @Param('id') id: string,
-    @Body('newStartTime') newStartTime: string,
-    @Body('newEndTime') newEndTime: string,
-    @Body('timezone') timezone: string,
-    @Body('reason') reason: string,
-    @Request() req: any,
+    @Body() dto: RescheduleAppointmentDto,
+    @Request() req: { user: AuthenticatedUser },
   ) {
-    if (!newStartTime || !newEndTime) {
-      throw new BadRequestException('newStartTime and newEndTime are required');
-    }
     return this.appointmentsService.rescheduleAppointment({
       appointmentId: id,
-      userId: req.user.id,
-      isBusiness: false,
-      newStartTime: new Date(newStartTime),
-      newEndTime: new Date(newEndTime),
-      timezone,
-      reason,
+      actor: { kind: 'customer', userId: req.user.id },
+      newStartTime: new Date(dto.newStartTime),
+      newEndTime: new Date(dto.newEndTime),
+      reason: dto.reason,
     });
   }
 }

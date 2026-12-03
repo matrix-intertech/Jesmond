@@ -1,5 +1,7 @@
 import { NestFactory } from '@nestjs/core';
+import type { Type } from '@nestjs/common';
 import { AppModule } from './app.module';
+import { notificationProcessMode } from './modules/notifications/notification-process-mode';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -8,10 +10,34 @@ import rateLimit from 'express-rate-limit';
 import { Request, Response, NextFunction } from 'express';
 
 async function bootstrap() {
+  const processMode = notificationProcessMode();
+  if (processMode !== 'api') {
+    let WorkerModule: Type<unknown>;
+    if (processMode === 'general-worker') {
+      WorkerModule = (
+        await import('./modules/notifications/general-notification-worker.module.js')
+      ).GeneralNotificationWorkerModule;
+    } else if (processMode === 'appointment-worker') {
+      WorkerModule = (
+        await import('./modules/notifications/appointment-notification-worker.module.js')
+      ).AppointmentNotificationWorkerModule;
+    } else {
+      WorkerModule = (
+        await import('./modules/notifications/notification-worker.module.js')
+      ).NotificationWorkerModule;
+    }
+    const worker = await NestFactory.createApplicationContext(
+      WorkerModule,
+    );
+    worker.enableShutdownHooks();
+    return;
+  }
+
   const app = await NestFactory.create(AppModule, {
     bufferLogs: true,
     rawBody: true,
   });
+  app.enableShutdownHooks();
 
   const expressApp = app.getHttpAdapter().getInstance();
   expressApp.set('trust proxy', 1);

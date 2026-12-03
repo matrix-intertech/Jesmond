@@ -7,6 +7,7 @@ import { WhatsAppLogService } from './services/whatsapp-log.service';
 import {
   WHATSAPP_JOB_NAME,
   WHATSAPP_QUEUE_NAME,
+  APPOINTMENT_WHATSAPP_QUEUE_NAME,
   WhatsAppEvent,
   WhatsAppTemplateStatus,
 } from './constants/whatsapp.constants';
@@ -20,6 +21,7 @@ describe('WhatsAppService', () => {
   let templateService: WhatsAppTemplateService;
   let logService: WhatsAppLogService;
   let queueMock: any;
+  let appointmentQueueMock: any;
 
   const mockApprovedTemplate = {
     event: WhatsAppEvent.AUTH_REGISTER_OTP,
@@ -45,6 +47,9 @@ describe('WhatsAppService', () => {
     queueMock = {
       add: jest.fn().mockResolvedValue({ id: 'job-1' }),
     };
+    appointmentQueueMock = {
+      add: jest.fn().mockResolvedValue({ id: 'appointment-job-1' }),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -52,6 +57,15 @@ describe('WhatsAppService', () => {
         {
           provide: PrismaService,
           useValue: {
+            $executeRaw: jest.fn(),
+            $transaction: jest.fn((callback: (tx: PrismaService) => Promise<unknown>) => callback(prisma)),
+            appointment: { findUnique: jest.fn() },
+            whatsAppNotificationLog: {
+              findUnique: jest.fn().mockResolvedValue(null),
+              updateMany: jest.fn(),
+              update: jest.fn(),
+            },
+            notificationDelivery: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
             user: {
               findUnique: jest.fn(),
             },
@@ -92,6 +106,10 @@ describe('WhatsAppService', () => {
         {
           provide: getQueueToken(WHATSAPP_QUEUE_NAME),
           useValue: queueMock,
+        },
+        {
+          provide: getQueueToken(APPOINTMENT_WHATSAPP_QUEUE_NAME),
+          useValue: appointmentQueueMock,
         },
       ],
     }).compile();
@@ -423,5 +441,240 @@ describe('WhatsAppService', () => {
       );
     });
   });
+  describe('versioned appointment reminders', () => {
+    const options = {
+      event: WhatsAppEvent.APPOINTMENT_REMINDER,
+      recipient: '0412345678',
+      userId: 'customer',
+      relatedEntityId: 'appointment',
+      delayMs: 30000,
+      idempotencyKey: 'reminder_cust_appointment_v2',
+      appointmentReminder: { appointmentId: 'appointment', scheduleVersion: 2 },
+      notificationDeliveryId: 'delivery-1',
+      logId: 'reminder-log',
+    };
+
+    beforeEach(() => {
+      (templateService.getTemplate as jest.Mock).mockReturnValue(mockApprovedTemplate);
+      (templateService.validateVariables as jest.Mock).mockReturnValue({ isValid: true });
+      (templateService.formatComponents as jest.Mock).mockReturnValue([]);
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue({ whatsappNotifications: true });
+      (prisma.whatsAppNotificationLog.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+    });
+
+    it('reports queue outage and never falls back to an immediate provider send', async () => {
+      (logService.createLog as jest.Mock).mockResolvedValue({ id: options.logId });
+      (logService.findByIdempotencyKey as jest.Mock).mockResolvedValue(null);
+      (appointmentQueueMock.add as jest.Mock).mockRejectedValueOnce(new Error('Queue offline'));
+      const result = await service.sendNotificationAsync(options);
+      expect(result).toMatchObject({ success: false, skippedReason: 'APPOINTMENT_QUEUE_UNAVAILABLE' });
+      expect(msg91Provider.sendTemplateMessage).not.toHaveBeenCalled();
+    });
+
+    it('routes appointment events exclusively to the appointment queue', async () => {
+      (logService.createLog as jest.Mock).mockResolvedValue({ id: options.logId });
+      (logService.findByIdempotencyKey as jest.Mock).mockResolvedValue(null);
+      const result = await service.sendNotificationAsync(options);
+      expect(result.success).toBe(true);
+      expect(appointmentQueueMock.add).toHaveBeenCalledWith(
+        WHATSAPP_JOB_NAME,
+        expect.anything(),
+        expect.objectContaining({ jobId: options.idempotencyKey }),
+      );
+      expect(queueMock.add).not.toHaveBeenCalled();
+    });
+
+    it('discards pre-cutover and obsolete appointment jobs', async () => {
+      (prisma.appointment.findUnique as jest.Mock).mockResolvedValue(null);
+      await expect(service.executeDelivery({ ...options, appointmentReminder: undefined }, 1, 'appointment'))
+        .resolves.toMatchObject({ skippedReason: 'UNVERSIONED_REMINDER' });
+      await expect(service.executeDelivery({
+        ...options,
+        appointmentReminder: { ...options.appointmentReminder, scheduleVersion: NaN },
+      }, 1, 'appointment')).resolves.toMatchObject({ skippedReason: 'UNVERSIONED_REMINDER' });
+      await expect(service.executeDelivery(options, 1, 'appointment'))
+        .resolves.toMatchObject({ skippedReason: 'REMINDER_NO_LONGER_CURRENT' });
+      expect(prisma.appointment.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'appointment' } }));
+      expect(msg91Provider.sendTemplateMessage).not.toHaveBeenCalled();
+    });
+
+    it('claims one send across competing workers', async () => {
+      (prisma.appointment.findUnique as jest.Mock).mockResolvedValue({ id: 'appointment', status: 'CONFIRMED', scheduleVersion: 2, deletedAt: null, customer: { id: 'customer', phone: '0412345678', countryCode: '' }, staff: null });
+      (prisma.whatsAppNotificationLog.updateMany as jest.Mock)
+        .mockResolvedValue({ count: 1 });
+      (prisma.notificationDelivery.updateMany as jest.Mock)
+        .mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+      (msg91Provider.sendTemplateMessage as jest.Mock).mockResolvedValue({ success: true });
+      const results = await Promise.all([service.executeDelivery(options, 1, 'appointment'), service.executeDelivery(options, 1, 'appointment')]);
+      expect(results.some((result) => result.skippedReason === 'REMINDER_ALREADY_CLAIMED')).toBe(true);
+      expect(msg91Provider.sendTemplateMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries an explicit rate limit and quarantines an unknown provider outcome', async () => {
+      (prisma.appointment.findUnique as jest.Mock).mockResolvedValue({ id: 'appointment', status: 'CONFIRMED', scheduleVersion: 2, deletedAt: null, customer: { id: 'customer', phone: '0412345678', countryCode: '' }, staff: null });
+      (prisma.whatsAppNotificationLog.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+      (msg91Provider.sendTemplateMessage as jest.Mock)
+        .mockResolvedValueOnce({ success: false, statusCode: 429, error: 'Rate limit' })
+        .mockResolvedValueOnce({ success: false, error: 'Timeout' });
+      await expect(service.executeDelivery(options, 1, 'appointment')).rejects.toThrow('Rate limit');
+      expect(prisma.whatsAppNotificationLog.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'QUEUED' }),
+      }));
+      await expect(service.executeDelivery(options, 2, 'appointment')).resolves.toMatchObject({ status: 'UNCERTAIN' });
+      expect(prisma.whatsAppNotificationLog.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'UNCERTAIN', failureReason: 'Provider outcome unknown' }),
+      }));
+    });
+
+    it('classifies HTTP 408 as uncertain without scheduling an automatic retry', async () => {
+      (prisma.appointment.findUnique as jest.Mock).mockResolvedValue({
+        id: 'appointment', status: 'CONFIRMED', scheduleVersion: 2, deletedAt: null,
+        customer: { id: 'customer', phone: '0412345678', countryCode: '' }, staff: null,
+      });
+      (prisma.whatsAppNotificationLog.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+      (msg91Provider.sendTemplateMessage as jest.Mock).mockResolvedValue({
+        success: false, statusCode: 408, error: 'Request timeout', raw: { request_id: 'request-408' },
+      });
+
+      await expect(service.executeDelivery(options, 1, 'appointment')).resolves.toMatchObject({
+        success: false, status: 'UNCERTAIN',
+      });
+      expect(msg91Provider.sendTemplateMessage).toHaveBeenCalledTimes(1);
+      expect(prisma.notificationDelivery.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: 'delivery-1', status: 'IN_FLIGHT', claimToken: expect.any(String) }),
+        data: expect.objectContaining({ status: 'UNCERTAIN', failureReason: 'PROVIDER_OUTCOME_UNKNOWN', claimToken: null }),
+      }));
+      expect(prisma.whatsAppNotificationLog.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: 'reminder-log', status: 'PENDING', claimToken: expect.any(String) }),
+        data: expect.objectContaining({ status: 'UNCERTAIN', attemptCount: { increment: 1 }, claimToken: null }),
+      }));
+      expect(prisma.whatsAppNotificationLog.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          metadata: expect.objectContaining({
+            providerOutcome: expect.objectContaining({
+              httpStatus: 408, attempt: 1, error: 'Request timeout', providerReference: 'request-408',
+            }),
+          }),
+        }),
+      }));
+      (logService.findByIdempotencyKey as jest.Mock).mockResolvedValue({
+        id: options.logId, status: WhatsAppNotificationStatus.UNCERTAIN,
+      });
+      await expect(service.sendNotificationAsync(options)).resolves.toMatchObject({
+        success: false, status: WhatsAppNotificationStatus.UNCERTAIN, skippedReason: 'PROVIDER_OUTCOME_UNCERTAIN',
+      });
+      expect(appointmentQueueMock.add).not.toHaveBeenCalled();
+    });
+
+    it('does not automatically replay an HTTP 408 from the general notification queue', async () => {
+      (prisma.whatsAppNotificationLog.findUnique as jest.Mock)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ status: WhatsAppNotificationStatus.UNCERTAIN });
+      (msg91Provider.sendTemplateMessage as jest.Mock).mockResolvedValue({
+        success: false, statusCode: 408, error: 'Request timeout',
+      });
+      const job = {
+        event: WhatsAppEvent.AUTH_REGISTER_OTP,
+        recipient: '0412345678',
+        userId: 'customer',
+        variables: { otp: '123456' },
+        logId: 'general-log-1',
+      };
+      const result = await service.executeDelivery(job, 1, 'general');
+      expect(result).toMatchObject({ success: false, status: 'UNCERTAIN' });
+      await expect(service.executeDelivery(job, 2, 'general')).resolves.toMatchObject({
+        success: false,
+        status: WhatsAppNotificationStatus.UNCERTAIN,
+        skippedReason: 'PROVIDER_OUTCOME_UNCERTAIN',
+      });
+      expect(msg91Provider.sendTemplateMessage).toHaveBeenCalledTimes(1);
+      expect(prisma.whatsAppNotificationLog.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 'general-log-1', status: { in: ['QUEUED', 'PENDING'] } },
+        data: expect.objectContaining({ status: 'UNCERTAIN', attemptCount: { increment: 1 } }),
+      }));
+    });
+  });
+
+  describe('appointment delivery ordering at the durable claim', () => {
+    const currentAppointment = {
+      id: 'appointment', status: 'CONFIRMED', scheduleVersion: 3, deletedAt: null,
+      customer: { id: 'customer', phone: '0412345678', countryCode: '' }, staff: null,
+    };
+    const job = {
+      event: WhatsAppEvent.APPOINTMENT_CONFIRMED,
+      recipient: '0412345678',
+      userId: 'customer',
+      relatedEntityId: 'appointment',
+      notificationDeliveryId: 'delivery-1',
+      idempotencyKey: 'confirm-appointment',
+      metadata: { scheduleVersion: 3 },
+      variables: { customer_name: 'Customer', service_name: 'Consultation', appointment_time: '9:00 am' },
+      logId: 'log-1',
+    };
+    beforeEach(() => {
+      currentAppointment.status = 'CONFIRMED';
+      (templateService.getTemplate as jest.Mock).mockReturnValue(mockApprovedTemplate);
+      (templateService.validateVariables as jest.Mock).mockReturnValue({ isValid: true });
+      (templateService.formatComponents as jest.Mock).mockReturnValue([]);
+      (msg91Provider.sendTemplateMessage as jest.Mock).mockResolvedValue({ success: true, messageId: 'provider-1' });
+      (prisma.whatsAppNotificationLog.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+    });
+
+    it('suppresses delivery when cancellation wins before the locked claim', async () => {
+      (prisma.appointment.findUnique as jest.Mock)
+        .mockResolvedValueOnce(currentAppointment)
+        .mockResolvedValueOnce({ ...currentAppointment, status: 'CANCELLED' });
+      const result = await service.executeDelivery(job, 1, 'appointment');
+      expect(result).toMatchObject({ status: 'SKIPPED', skippedReason: 'APPOINTMENT_EVENT_NO_LONGER_CURRENT' });
+      expect(prisma.notificationDelivery.updateMany).not.toHaveBeenCalled();
+      expect(msg91Provider.sendTemplateMessage).not.toHaveBeenCalled();
+    });
+
+    it('permits provider handoff when the delivery claim wins before cancellation', async () => {
+      (prisma.appointment.findUnique as jest.Mock).mockResolvedValue(currentAppointment);
+      (prisma.$transaction as jest.Mock).mockImplementationOnce(async (callback: (tx: unknown) => Promise<unknown>) => {
+        const result = await callback(prisma);
+        currentAppointment.status = 'CANCELLED';
+        return result;
+      });
+      const result = await service.executeDelivery(job, 1, 'appointment');
+      expect(prisma.notificationDelivery.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: 'delivery-1', status: 'QUEUED' }),
+        data: expect.objectContaining({ status: 'IN_FLIGHT', claimToken: expect.any(String) }),
+      }));
+      expect(msg91Provider.sendTemplateMessage).toHaveBeenCalledTimes(1);
+      expect(result.success).toBe(true);
+    });
+
+    it('fences a late provider acknowledgement with the original claim token', async () => {
+      (prisma.appointment.findUnique as jest.Mock).mockResolvedValue(currentAppointment);
+      let currentClaimToken: string | null = null;
+      (prisma.notificationDelivery.updateMany as jest.Mock).mockImplementation(async (args) => {
+        if (args.where.status === 'QUEUED') {
+          currentClaimToken = args.data.claimToken;
+          return { count: 1 };
+        }
+        if (args.where.claimToken === currentClaimToken) {
+          currentClaimToken = args.data.claimToken ?? null;
+          return { count: 1 };
+        }
+        return { count: 0 };
+      });
+      (msg91Provider.sendTemplateMessage as jest.Mock).mockImplementation(async () => {
+        currentClaimToken = 'newer-claim-token';
+        return { success: true, messageId: 'provider-ack' };
+      });
+      const result = await service.executeDelivery(job, 1, 'appointment');
+      expect(result.success).toBe(true);
+      const [claimArgs, completionArgs] = (prisma.notificationDelivery.updateMany as jest.Mock).mock.calls;
+      expect(completionArgs[0].where).toEqual(expect.objectContaining({
+        id: 'delivery-1', status: 'IN_FLIGHT', claimToken: claimArgs[0].data.claimToken,
+      }));
+      expect(completionArgs[0].where.claimToken).not.toBe('newer-claim-token');
+      expect(currentClaimToken).toBe('newer-claim-token');
+      expect(completionArgs[0].data.status).toBe('SENT');
+    });
+  });
+
 });
 

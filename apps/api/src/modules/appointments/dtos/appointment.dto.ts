@@ -10,8 +10,10 @@ import {
   IsEmail,
   ValidateIf,
   ValidateNested,
+  Matches,
   Min,
   Max,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AppointmentStatus, ServiceLocationType } from '@prisma/client';
@@ -26,13 +28,17 @@ export class CreateAppointmentDto {
   @IsNotEmpty()
   serviceId: string;
 
-  @IsDateString()
-  @IsNotEmpty()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   startTime: string;
 
-  @IsDateString()
-  @IsNotEmpty()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   endTime: string;
+
+  @IsOptional()
+  @IsString()
+  slotToken?: string;
 
   @IsString()
   @IsNotEmpty()
@@ -54,6 +60,24 @@ export class CreateAppointmentDto {
   @Type(() => CreateCustomerAddressDto)
   @IsOptional()
   newAddress?: CreateCustomerAddressDto;
+}
+
+export class RescheduleAppointmentDto {
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+  newStartTime: string;
+
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+  newEndTime: string;
+
+  @IsOptional()
+  @IsString()
+  timezone?: string;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }
 
 export class ApproveAppointmentDto {
@@ -216,11 +240,13 @@ export class CreateTimeOffDto {
   @IsNotEmpty()
   staffId: string;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   @IsNotEmpty()
   startTime: string;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   @IsNotEmpty()
   endTime: string;
 
@@ -243,17 +269,20 @@ export class CreateTimeOffDto {
   @IsOptional()
   recurrence?: 'NONE' | 'DAILY' | 'WEEKLY';
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   @IsOptional()
   recurrenceEnd?: string;
 }
 
 export class UpdateTimeOffDto {
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   @IsOptional()
   startTime?: string;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   @IsOptional()
   endTime?: string;
 
@@ -276,7 +305,8 @@ export class UpdateTimeOffDto {
   @IsOptional()
   recurrence?: 'NONE' | 'DAILY' | 'WEEKLY';
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   @IsOptional()
   recurrenceEnd?: string;
 }
@@ -294,11 +324,13 @@ export class CreateOfflineAppointmentDto {
   @IsNotEmpty()
   staffId: string;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   @IsNotEmpty()
   startTime: string;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
   @IsNotEmpty()
   endTime: string;
 
@@ -321,6 +353,15 @@ export class CreateOfflineAppointmentDto {
   @IsString()
   @IsOptional()
   notes?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  overrideSchedule?: boolean;
+
+  @IsString()
+  @MaxLength(500)
+  @IsOptional()
+  overrideReason?: string;
 }
 
 export class WorkingHoursEntryDto {

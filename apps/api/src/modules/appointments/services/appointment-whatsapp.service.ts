@@ -204,6 +204,7 @@ export class AppointmentWhatsAppService {
         metadata: {
           appointmentId,
           status: appointment.status,
+          scheduleVersion: appointment.scheduleVersion,
           branchName: appointment.branch?.name,
         },
       });
@@ -268,7 +269,7 @@ export class AppointmentWhatsAppService {
               appointment_time: appointmentTime,
             },
             idempotencyKey,
-            metadata: { appointmentId, status: appointment.status },
+            metadata: { appointmentId, status: appointment.status, scheduleVersion: appointment.scheduleVersion },
           });
           customerSent = true;
         } catch (err: any) {
@@ -307,7 +308,7 @@ export class AppointmentWhatsAppService {
               appointment_time: appointmentTime,
             },
             idempotencyKey,
-            metadata: { appointmentId, status: appointment.status },
+            metadata: { appointmentId, status: appointment.status, scheduleVersion: appointment.scheduleVersion },
           });
           providerSent = true;
         } catch (err: any) {
@@ -378,7 +379,7 @@ export class AppointmentWhatsAppService {
               reason: cancelReason,
             },
             idempotencyKey,
-            metadata: { appointmentId, reason: cancelReason },
+            metadata: { appointmentId, reason: cancelReason, scheduleVersion: appointment.scheduleVersion },
           })
           .catch((err) =>
             this.logger.warn(`Failed customer cancel WA: ${err.message}`),
@@ -416,7 +417,7 @@ export class AppointmentWhatsAppService {
               appointment_time: appointmentTime,
             },
             idempotencyKey,
-            metadata: { appointmentId, reason: cancelReason },
+            metadata: { appointmentId, reason: cancelReason, scheduleVersion: appointment.scheduleVersion },
           })
           .catch((err) =>
             this.logger.warn(`Failed provider cancel WA: ${err.message}`),
@@ -506,6 +507,7 @@ export class AppointmentWhatsAppService {
         idempotencyKey,
         metadata: {
           appointmentId,
+          scheduleVersion: appointment.scheduleVersion,
           oldStartTime: oldStartTime.toISOString(),
           newStartTime: newStartTime.toISOString(),
         },
@@ -620,7 +622,7 @@ export class AppointmentWhatsAppService {
             appointment_time: appointmentTime,
           },
           idempotencyKey,
-          metadata: { appointmentId },
+            metadata: { appointmentId, scheduleVersion: appointment.scheduleVersion },
         })
         .catch((err) =>
           this.logger.warn(`Failed SP new appointment WA: ${err.message}`),
@@ -643,115 +645,24 @@ export class AppointmentWhatsAppService {
   /**
    * Schedules customer and provider reminders 24 hours prior to appointment start.
    */
-  async scheduleAppointmentReminders(appointment: any): Promise<void> {
-    const now = Date.now();
-    const startTimeMs = new Date(appointment.startTime).getTime();
-
-    // 24 hours reminder offset
-    const reminderOffsetMs = 24 * 60 * 60 * 1000;
-    const reminderTimeMs = startTimeMs - reminderOffsetMs;
-    const delayMs = reminderTimeMs - now;
-
-    // Only schedule if reminder time is in the future
-    if (delayMs <= 0) {
-      this.logger.log(
-        `Appointment ${appointment.id} is within 24 hours; skipping delayed reminder schedule.`,
-      );
-      return;
-    }
-
-    const appointmentTime = this.formatAppointmentTime(
-      appointment.startTime,
-      appointment.timezone,
-    );
-
-    // 1. Schedule Customer Reminder
-    if (this.isTemplateApproved(WhatsAppEvent.APPOINTMENT_REMINDER)) {
-      const customer = appointment.customer;
-      const phone = this.normalizePhone(customer.phone, customer.countryCode);
-      if (phone) {
-        const customerName =
-          `${customer.firstName || ''} ${customer.lastName || ''}`.trim() ||
-          'Customer';
-        const jobId = `reminder_cust_${appointment.id}`;
-
-        await this.whatsAppService.sendNotificationAsync({
-          event: WhatsAppEvent.APPOINTMENT_REMINDER,
-          recipient: phone,
-          userId: customer.id,
-          relatedEntityId: appointment.id,
-          variables: {
-            customer_name: customerName,
-            service_name: appointment.serviceName,
-            appointment_time: appointmentTime,
-          },
-          delayMs,
-          idempotencyKey: jobId,
-          metadata: {
-            appointmentId: appointment.id,
-            type: 'CUSTOMER_REMINDER',
-            scheduledFor: new Date(reminderTimeMs).toISOString(),
-          },
-        });
-      }
-    }
-
-    // 2. Schedule Service Provider Reminder
-    if (
-      appointment.staff?.user &&
-      this.isTemplateApproved(
-        WhatsAppEvent.SERVICE_PROVIDER_APPOINTMENT_REMINDER,
-      )
-    ) {
-      const staffUser = appointment.staff.user;
-      const staffPhone = this.normalizePhone(
-        staffUser.phone,
-        staffUser.countryCode,
-      );
-      if (staffPhone) {
-        const providerName =
-          `${staffUser.firstName || ''} ${staffUser.lastName || ''}`.trim() ||
-          'Team Member';
-        const jobId = `reminder_sp_${appointment.id}_${staffUser.id}`;
-
-        await this.whatsAppService.sendNotificationAsync({
-          event: WhatsAppEvent.SERVICE_PROVIDER_APPOINTMENT_REMINDER,
-          recipient: staffPhone,
-          userId: staffUser.id,
-          relatedEntityId: appointment.id,
-          variables: {
-            provider_name: providerName,
-            service_name: appointment.serviceName,
-            appointment_time: appointmentTime,
-          },
-          delayMs,
-          idempotencyKey: jobId,
-          metadata: {
-            appointmentId: appointment.id,
-            type: 'PROVIDER_REMINDER',
-            scheduledFor: new Date(reminderTimeMs).toISOString(),
-          },
-        });
-      }
-    }
+  async scheduleAppointmentReminders(
+    appointment: NonNullable<
+      Awaited<ReturnType<AppointmentWhatsAppService['getAppointmentContext']>>
+    >,
+  ): Promise<void> {
+    // PostgreSQL AppointmentReminder/NotificationOutbox owns reminder timing.
+    // Keep this method as a compatibility no-op; legacy delayed jobs are not
+    // recreated during approval or rescheduling.
+    return;
   }
 
   /**
    * Cancels previously scheduled reminders from BullMQ queue.
    */
   async cancelScheduledReminders(appointmentId: string): Promise<void> {
-    const customerReminderJobId = `reminder_cust_${appointmentId}`;
-    await this.whatsAppService.cancelScheduledJob(customerReminderJobId);
-
-    // Cancel provider reminder (check if staffId assigned)
-    const appointment = await this.prisma.appointment.findUnique({
-      where: { id: appointmentId },
-      select: { staff: { select: { userId: true } } },
-    });
-    if (appointment?.staff?.userId) {
-      const providerReminderJobId = `reminder_sp_${appointmentId}_${appointment.staff.userId}`;
-      await this.whatsAppService.cancelScheduledJob(providerReminderJobId);
-    }
+    // Leave queued legacy jobs intact for explicit reconciliation. Their
+    // processors suppress them using appointment status and schedule version.
+    return;
   }
 
   /**

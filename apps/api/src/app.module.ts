@@ -31,6 +31,7 @@ import { CredentialsModule } from './modules/credentials/credentials.module';
 import { BusinessNameRequestsModule } from './modules/business-name-requests/business-name-requests.module';
 import { CustomerAddressesModule } from './modules/customer-addresses/customer-addresses.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { notificationBullOptions } from './modules/notifications/notification-process-mode';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 
@@ -42,6 +43,7 @@ import { SubscriptionsModule } from './modules/subscriptions/subscriptions.modul
     // 1. Configuration Module (Global)
     ConfigModule.forRoot({
       isGlobal: true,
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
       // We will plug Zod validation here later
     }),
 
@@ -66,19 +68,7 @@ import { SubscriptionsModule } from './modules/subscriptions/subscriptions.modul
     TerminusModule,
 
     // 4. Background Jobs (Redis required)
-    BullModule.forRoot({
-      connection: {
-        host: process.env.REDIS_HOST || 'localhost',
-        port: parseInt(process.env.REDIS_PORT || '6379', 10),
-        maxRetriesPerRequest: null,
-        retryStrategy: (times) => {
-          if (process.env.NODE_ENV === 'test' || times > 3) {
-            return null;
-          }
-          return Math.min(times * 200, 1000);
-        },
-      },
-    }),
+    BullModule.forRoot(notificationBullOptions()),
 
     // 5. Feature Modules
     LocationsModule,

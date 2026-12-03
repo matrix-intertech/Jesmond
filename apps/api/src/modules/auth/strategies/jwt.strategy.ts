@@ -113,7 +113,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
             deletedAt: null,
             organization: { deletedAt: null },
           },
-          include: { organization: true },
+          include: {
+            organization: true,
+            branches: { select: { branchId: true } },
+          },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -203,6 +206,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       orgRole,
       permissions,
       retailBranchId,
+      branchIds: activeRole?.branches?.map(({ branchId }) => branchId),
     };
   }
 }

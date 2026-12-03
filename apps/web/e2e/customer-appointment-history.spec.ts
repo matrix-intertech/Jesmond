@@ -92,8 +92,8 @@ test.describe('Customer Appointment History Module', () => {
       price: 24900,
       currency: 'AUD',
       status: 'CONFIRMED',
-      startTime: '2026-11-25T11:00:00.000Z',
-      endTime: '2026-11-25T11:45:00.000Z',
+      startTime: '2026-11-25T13:30:00.000Z',
+      endTime: '2026-11-25T14:15:00.000Z',
       timezone: 'Australia/Sydney',
       customerNotes: '[Offline Booking] Urgent roadside battery drop-in',
       createdAt: '2026-11-18T10:00:00.000Z',
@@ -149,6 +149,7 @@ test.describe('Customer Appointment History Module', () => {
     page: any,
     businessCategory: 'SERVICES' | 'MECHANICS' = 'SERVICES',
   ) => {
+    await page.clock.setFixedTime(new Date('2026-11-20T00:00:00Z'));
     const user = {
       id: 'user-biz-1',
       email:
@@ -160,6 +161,9 @@ test.describe('Customer Appointment History Module', () => {
       businessCategory,
       organizationId: 'org-1',
     };
+
+    await page.route('**/api/auth/session', (route: import('@playwright/test').Route) =>
+      route.fulfill({ json: { authenticated: true, user } }));
 
     const corsHeaders = {
       'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -222,6 +226,7 @@ test.describe('Customer Appointment History Module', () => {
               cancelled: 1,
             },
             appointments: mockAppointments,
+            filterTimezone: 'Australia/Brisbane',
           }),
         });
         return;
@@ -297,11 +302,11 @@ test.describe('Customer Appointment History Module', () => {
     await page.goto('/portal/business/customers');
 
     // Verify customers table loaded
-    await expect(page.getByText('Sarah Connor')).toBeVisible();
-    await expect(page.getByText('John Doe')).toBeVisible();
+    await expect(page.getByText('Sarah Connor', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText('John Doe', { exact: true }).filter({ visible: true })).toBeVisible();
 
     // Click History for Sarah Connor
-    const historyBtn = page.locator('[data-testid="customer-history-btn-cust-101"]');
+    const historyBtn = page.getByTestId(/^customer-history-btn-(?:mobile-)?cust-101$/).filter({ visible: true });
     await expect(historyBtn).toBeVisible();
     await historyBtn.click();
 
@@ -401,6 +406,21 @@ test.describe('Customer Appointment History Module', () => {
     await expect(page.locator('[data-testid="appointment-row-appt-hist-1"]')).toBeVisible();
     await expect(page.locator('[data-testid="appointment-row-appt-hist-2"]')).toBeVisible();
     await expect(page.locator('[data-testid="appointment-row-appt-hist-3"]')).toBeVisible();
+  });
+
+  test('date filters use the current organization timezone while appointment display keeps its booking timezone', async ({ page }) => {
+    await setupCustomerHistorySession(page, 'SERVICES');
+    await page.goto('/portal/business/customers/cust-101/history');
+    await expect(page.getByTestId('history-filter-timezone')).toHaveText('Australia/Brisbane');
+
+    await page.getByTestId('filter-start-date').fill('2026-11-25');
+    await page.getByTestId('filter-end-date').fill('2026-11-25');
+    await expect(page.getByTestId('appointment-row-appt-hist-2')).toBeVisible();
+    await expect(page.getByTestId('appointment-row-appt-hist-1')).not.toBeVisible();
+    await expect(page.getByTestId('appointment-row-appt-hist-3')).not.toBeVisible();
+
+    await page.getByTestId('view-details-btn-appt-hist-2').click();
+    await expect(page.getByTestId('appointment-details-modal')).toContainText('Thu, 26 Nov 2026');
   });
 
   test('6. Customer with no appointments displays empty state', async ({ page }) => {

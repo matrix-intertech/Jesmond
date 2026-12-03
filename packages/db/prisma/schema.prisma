@@ -103,6 +103,7 @@ model User {
   notificationPreferences  NotificationPreference[]
   appointmentReminders     AppointmentReminder[]
   dashboardOnboardings     DashboardOnboarding[]
+  offlineScheduleOverrides OfflineAppointmentScheduleOverride[] @relation("OfflineScheduleOverrideActor")
 
   @@index([email])
   @@index([phone])
@@ -1163,6 +1164,7 @@ model RetailBranch {
   // Appointments
   businessServices BusinessService[]
   appointments     Appointment[]
+  offlineScheduleOverrides OfflineAppointmentScheduleOverride[]
 
   @@index([organizationId])
 }
@@ -1684,6 +1686,10 @@ model NotificationDelivery {
   recipientAddress  String
   providerMessageId String?
   failureReason     String?
+  queueName         String?
+  bullJobId         String?
+  claimToken        String?
+  handedOffAt       DateTime?
 
   sentAt      DateTime?
   deliveredAt DateTime?
@@ -1694,6 +1700,26 @@ model NotificationDelivery {
   @@index([channel, status])
   @@index([providerMessageId])
   @@index([createdAt])
+}
+
+model NotificationQueueMigration {
+  id                String   @id @default(uuid())
+  sourceQueue       String
+  sourceJobId       String
+  sourceState       String
+  destinationQueue  String?
+  destinationJobId  String?
+  payloadDigest     String
+  classification    String
+  decision          String
+  reason            String?
+  discoveredAt      DateTime @default(now())
+  migratedAt        DateTime?
+  updatedAt         DateTime @updatedAt
+
+  @@unique([sourceQueue, sourceJobId])
+  @@index([decision, discoveredAt])
+  @@index([destinationQueue, destinationJobId], map: "NotificationQueueMigration_destinationQueue_destinationJobId_id")
 }
 
 model NotificationPreference {
@@ -1768,6 +1794,7 @@ model AppointmentReminder {
 enum NotificationChannel {
   IN_APP
   EMAIL
+  WHATSAPP
 }
 
 enum NotificationCategory {
@@ -1784,6 +1811,8 @@ enum DeliveryStatus {
   FAILED
   SKIPPED
   BOUNCED
+  IN_FLIGHT
+  UNCERTAIN
 }
 
 enum OutboxStatus {
@@ -2153,6 +2182,7 @@ model Appointment {
   startTime DateTime // UTC
   endTime   DateTime // UTC
   timezone  String // Business timezone at time of booking
+  scheduleVersion Int @default(1)
 
   customerNotes      String?
   rejectionReason    String?
@@ -2174,6 +2204,7 @@ model Appointment {
 
   statusHistory AppointmentStatusHistory[]
   reminders     AppointmentReminder[]
+  scheduleOverrides OfflineAppointmentScheduleOverride[]
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -2187,6 +2218,23 @@ model Appointment {
   @@index([status])
   @@index([startTime, endTime])
   @@index([customerAddressId])
+}
+
+model OfflineAppointmentScheduleOverride {
+  id            String      @id @default(uuid())
+  appointmentId String
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  branchId      String
+  branch        RetailBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  actorId       String
+  actor         User        @relation("OfflineScheduleOverrideActor", fields: [actorId], references: [id], onDelete: Restrict)
+  reason        String      @db.VarChar(500)
+  restrictions  String[]
+  createdAt     DateTime    @default(now())
+
+  @@index([appointmentId])
+  @@index([branchId, createdAt])
+  @@index([actorId, createdAt])
 }
 
 model CustomerAddress {
@@ -2251,6 +2299,8 @@ enum WhatsAppNotificationStatus {
   SENT
   DELIVERED
   FAILED
+  UNCERTAIN
+  SKIPPED
 }
 
 model WhatsAppNotificationLog {
@@ -2263,6 +2313,7 @@ model WhatsAppNotificationLog {
   relatedEntityId   String?
   providerMessageId String?
   status            WhatsAppNotificationStatus @default(PENDING)
+  claimToken        String?
   attemptCount      Int                        @default(1)
   failureReason     String?
   metadata          Json? // Sanitized non-sensitive metadata (never OTPs or passwords)
@@ -2288,6 +2339,7 @@ enum EmailNotificationStatus {
   SENT
   FAILED
   SKIPPED
+  UNCERTAIN
 }
 
 model EmailNotificationLog {
@@ -2300,6 +2352,7 @@ model EmailNotificationLog {
   subject         String
   relatedEntityId String?
   status          EmailNotificationStatus @default(PENDING)
+  claimToken      String?
   attemptCount    Int                     @default(1)
   failureReason   String?
   metadata        Json? // Sanitized non-sensitive metadata (never OTPs or passwords)
@@ -2372,7 +2425,7 @@ model CredentialType {
   credentials  BusinessCredential[]
 
   createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  updatedAt DateTime  @default(now()) @updatedAt
   deletedAt DateTime?
 
   @@index([category, jurisdiction])
@@ -2390,9 +2443,9 @@ model CredentialRequirement {
   isMandatory      Boolean          @default(true)
 
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @default(now()) @updatedAt
 
-  @@unique([credentialTypeId, businessCategory, serviceName, state])
+  @@unique([credentialTypeId, businessCategory, serviceName, state], map: "CredentialRequirement_credentialTypeId_businessCategory_service")
   @@index([businessCategory, state])
 }
 
@@ -2425,7 +2478,7 @@ model BusinessCredential {
   rejectionReason    String?
 
   createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  updatedAt DateTime  @default(now()) @updatedAt
   deletedAt DateTime?
 
   documents CredentialDocument[]
@@ -2472,7 +2525,7 @@ model BusinessProfileCompletion {
 
   currentStep           Int      @default(1)
   completedSteps        Json?
-  missingRequirementIds String[]
+  missingRequirementIds String[] @default([])
 
   overallStatus BusinessVerificationStatus @default(NOT_SUBMITTED)
 
@@ -2487,7 +2540,7 @@ model BusinessProfileCompletion {
   abnExemptionInternalNotes String?
 
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@index([organizationId])
   @@index([overallStatus])
@@ -2529,7 +2582,7 @@ model BusinessNameChangeRequest {
   documents BusinessNameChangeDocument[]
 
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@index([organizationId, status])
   @@index([status])

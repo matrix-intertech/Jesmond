@@ -1,9 +1,70 @@
 # Jesmond Phase 5: Production Deployment & Verification Runbook
 
+## Appointment-enabled release and rollback
+
+The general API and web sequence below requires the appointment-specific gates for any artifact that uses versioned reminders or signed slots. Validate the [isolated worker rehearsal](docs/DEVELOPMENT_GUIDE.md#isolated-notification-worker-rehearsal) before approving a release.
+
+1. Record immutable image IDs for the API image, web image, general worker, appointment worker, and a compatible rollback artifact. The three backend services share `jesmond-api:production`; web uses `jesmond-web:production`. Confirm every API instance uses the same `APPOINTMENT_SLOT_SECRET` (or the documented `JWT_SECRET` fallback if the slot secret is unset). Keep the exact historical baseline stopped and disconnected from shared appointment infrastructure. Review the complete migration set, confirm a recent database backup and a verified restore procedure, and review the queue/outbox reconciliation inventory.
+2. Close appointment writes with `APPOINTMENTS_ENABLED=false` and `APPOINTMENT_QUEUE_COMPATIBLE=false`. Verify the write routes return the feature-gate unavailable response and drain in-flight appointment calls. Stop legacy consumers, then run migration `preflight` and require a clear result for both legacy queues. Keep legacy consumers stopped through inventory and migration; the preflight is point-in-time and is not a deployment lock. Preserve Redis jobs and all PostgreSQL reminder, outbox, delivery, and provider records.
+3. Apply the reviewed migrations in timestamp order: `20261130000000_appointment_schedule_version`, `20261130130000_appointment_notification_queue_isolation`, `20261201140000_appointment_notification_log_claim_fencing`, then `20261202100000_offline_appointment_schedule_override`. The final migration creates restrictive audit evidence for offline schedule overrides. The override-capable application requires this table. Generate Prisma Client from the migrated schema before starting the candidate. Review and reconcile legacy deliveries; only migrate individually approved, safely linked, idle, queued jobs with a current schedule version. Quarantine active, uncertain, missing-linkage, unversioned, and unsupported work. Do not infer provider acceptance.
+3a. Confirm the existing `jesmond-redis` service is already healthy before starting application processes. Do not restart it as part of the application rollout. Verify the database separately using the approved operator procedure; Compose worker health checks require a successful Prisma `SELECT 1` and a registered BullMQ worker for every queue owned by that role.
+3b. Configure `BULLMQ_PREFIX` to the same value on the API, general worker, appointment worker, and any migration/readiness process that opens BullMQ queues. It defaults to `bull` for existing environments. For an isolated rehearsal on shared Redis, use a unique prefix; the four queues retain their approved names under that namespace. Prefixes must use 1-64 ASCII letters, digits, hyphens, or underscores and begin with a letter or digit. A process with a different prefix writes to and inspects a separate queue keyspace, so mismatched values are not compatible. Keep the prefix stable during normal operation: changing it does not move existing jobs, and old-prefix jobs remain until explicitly reconciled.
+4. Build the API image once and the web image once:
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.production.yml build jesmond-api jesmond-web
+   docker image inspect jesmond-api:production jesmond-web:production --format '{{.RepoTags}} {{.Id}}'
+   ```
+   Record both image IDs before updating services. These commands are for the authorized production operator; do not paste or print environment values.
+5. Start/update the API and web independently, leaving the appointment gates closed:
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps jesmond-api jesmond-web
+   docker compose --env-file .env.production -f docker-compose.production.yml ps jesmond-api jesmond-web
+   docker inspect --format '{{.Name}} state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} image={{.Image}}' jesmond-api
+   ```
+   API health requires PostgreSQL and Redis connectivity plus a successful HTTP root response. It does not depend on either worker. API-only mode is explicit and does not register consumers or run appointment reminder/outbox timers.
+6. Start/update general notification consumers independently:
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps jesmond-general-worker
+   docker inspect --format '{{.Name}} state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} image={{.Image}}' jesmond-general-worker
+   docker compose --env-file .env.production -f docker-compose.production.yml logs --tail=100 jesmond-general-worker
+   ```
+   Its health check queries PostgreSQL and confirms a registered consumer for `email-notifications` and `whatsapp-notifications`. It does not establish provider acceptance or successful delivery.
+7. Start/update the appointment worker independently:
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps jesmond-appointment-worker
+   docker inspect --format '{{.Name}} state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} image={{.Image}}' jesmond-appointment-worker
+   docker compose --env-file .env.production -f docker-compose.production.yml logs --tail=100 jesmond-appointment-worker
+   ```
+   Its health check queries PostgreSQL and confirms consumers for `appointment-email-notifications` and `appointment-whatsapp-notifications`. A healthy worker process also owns the reminder and outbox timers. A registered consumer is not proof that a job was processed: verify queue progress and durable outbox/delivery state through approved monitoring before opening writes. Do not use live customer notifications as a canary.
+8. Keep appointment writes disabled until the API is healthy, the appointment-worker health check is `healthy`, the general worker health check is `healthy`, queue health is reviewed, and migration/outbox reconciliation is complete. Reopen only by changing the approved feature-gate configuration and updating the API; verify the routes again. A running container alone is not process readiness; process readiness alone is not dependency readiness; readiness is not delivery verification.
+9. To view logs or restart a single worker without restarting API/web:
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.production.yml logs --since=15m jesmond-general-worker
+   docker compose --env-file .env.production -f docker-compose.production.yml logs --since=15m jesmond-appointment-worker
+   docker compose --env-file .env.production -f docker-compose.production.yml restart --timeout 60 jesmond-general-worker
+   docker compose --env-file .env.production -f docker-compose.production.yml restart --timeout 60 jesmond-appointment-worker
+   ```
+   Nest shutdown hooks close the worker application context; BullMQ consumers close through Nest lifecycle, and the appointment timer/outbox intervals are cleared on module destruction. Compose `init` forwards signals and the 60-second stop grace period allows graceful shutdown. Recheck the health status after restart.
+10. For rollback, first set both appointment gates false, verify appointment writes are closed, then stop the appointment worker gracefully while retaining queues and PostgreSQL state:
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.production.yml stop --timeout 60 jesmond-appointment-worker
+   ```
+   Restore only previously recorded, rehearsed compatible image IDs (never the historical baseline). Retag the API image and recreate all API/worker roles from that same artifact; restore the matching compatible web image separately:
+   ```bash
+   docker image tag sha256:<approved-compatible-api-image-id> jesmond-api:production
+   docker image tag sha256:<approved-compatible-web-image-id> jesmond-web:production
+   docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps --force-recreate jesmond-api jesmond-web jesmond-general-worker jesmond-appointment-worker
+   ```
+   Keep writes closed until worker compatibility and retained delivery state are checked. Do not drop the override audit table or restore a database dump as an application rollback. If a compatible artifact is unavailable, leave appointment writes closed and recover forward.
+
+`AppointmentReminder.status = SENT` means timer-to-outbox handoff, not provider delivery. Provider delivery state is recorded separately. A provider-accepted message cannot be recalled. Claim-token fencing prevents stale workers from overwriting newer delivery state; uncertain provider outcomes require reconciliation and must not be automatically replayed. Production-approved rollback remains a separate release requirement.
+
+A process with only an HTTP write gate can still dispatch notification jobs. A provider-accepted message cannot be recalled. Retain uncertain acknowledgements for review before any replay. A committed delivery claim is the ordering boundary: if cancellation/rescheduling wins the appointment lock first, delivery is suppressed; if the claim commits first, the worker may hand off after releasing the lock.
+
 ## Scope & Deployment Boundaries
 - **Project Root**: `/var/www/jesmond` on the production VPS.
 - **Compose Specification**: `docker-compose.production.yml`.
-- **Target Services**: `jesmond-api` and `jesmond-web` only.
+- **Target Services**: `jesmond-api`, `jesmond-web`, `jesmond-general-worker`, and `jesmond-appointment-worker`.
 - **Unmodified Services**:
   - `jesmond-redis`: Active cache and queues. **DO NOT RESTART OR TOUCH.**
   - **MatrixCRM**: Runs in isolated containers. **DO NOT TOUCH.**
@@ -166,7 +227,7 @@ docker run --rm --network jesmond-network \
      chmod 600 "$ARCHIVE_FILE"
      echo "Orphan records securely archived to: $ARCHIVE_FILE"
      ```
-  2. **Obtain explicit written stakeholder authorization** before allowing `20261010094510_enhance_staff_time_off` to delete these records. If authorization is not granted, abort the deployment.
+  2. This is a historical staff-time-off cleanup migration, separate from the appointment release. Do not treat it as an appointment migration or repeat its data cleanup as part of the queue cutover. Any historical orphan cleanup remains subject to its own explicit data approval.
 
 ---
 
@@ -289,7 +350,7 @@ Apply the migration and rebuild application services only after the backup passe
 cd /var/www/jesmond
 
 # 1. Apply database migration using repository script with isolated DATABASE_URL
-echo "Applying database migration 20261010094510_enhance_staff_time_off..."
+echo "Applying the reviewed Prisma migration history, including appointment additions through 20261202100000_offline_appointment_schedule_override..."
 if ! (set -a && . "$CRED_TMP" && set +a && pnpm --filter @jesmond/db run db:migrate:deploy); then
   echo "STOP: Migration failed. Do not start application services. Assess state." >&2
   exit 1

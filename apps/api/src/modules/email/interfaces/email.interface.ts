@@ -10,6 +10,8 @@ export interface SendEmailOptions {
   idempotencyKey?: string;
   metadata?: Record<string, any>;
   delayMs?: number;
+  appointmentReminder?: { id: string; scheduleVersion: number };
+  notificationDeliveryId?: string;
 }
 
 export interface RenderedEmail {
@@ -30,6 +32,7 @@ export interface SendEmailResult {
   status?: EmailNotificationStatus | string;
   error?: string;
   skippedReason?: string;
+  retryable?: boolean;
   messageId?: string;
 }
 

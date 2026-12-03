@@ -1,3 +1,5 @@
+import { DateTime } from 'luxon';
+
 /**
  * Canonical date and time helpers for Jesmond 2.0 Business Availability and Appointments.
  * Provides timezone-resilient date string formatting and parsing.
@@ -52,3 +54,36 @@ export const formatDisplayDate = (isoString: string): string => {
     year: "numeric",
   });
 };
+
+export const DEFAULT_APPOINTMENT_TIMEZONE = "Australia/Sydney";
+
+export function businessDate(value: string | Date, timezone = DEFAULT_APPOINTMENT_TIMEZONE): string {
+  const date = typeof value === "string" ? new Date(value) : value;
+  return DateTime.fromJSDate(date, { zone: timezone }).toISODate() ?? "";
+}
+
+export function businessTime(value: string, timezone = DEFAULT_APPOINTMENT_TIMEZONE): string {
+  return DateTime.fromISO(value, { zone: timezone }).toFormat("HH:mm");
+}
+
+export function businessWallTimeToIso(date: string, time: string, timezone: string): string {
+  const wall = date + "T" + time;
+  const format = time.length === 5 ? "yyyy-MM-dd'T'HH:mm" : "yyyy-MM-dd'T'HH:mm:ss";
+  const zoned = DateTime.fromISO(wall, { zone: timezone });
+  if (!zoned.isValid || zoned.toFormat(format) !== wall || zoned.getPossibleOffsets().length !== 1) {
+    throw new Error("Choose a valid, unambiguous time in " + timezone);
+  }
+  return zoned.toJSDate().toISOString();
+}
+
+export function formatAppointmentTime(
+  value: string | Date,
+  timezone: string | null | undefined,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const date = typeof value === "string" ? new Date(value) : value;
+  return date.toLocaleString("en-AU", {
+    ...options,
+    timeZone: timezone || DEFAULT_APPOINTMENT_TIMEZONE,
+  });
+}

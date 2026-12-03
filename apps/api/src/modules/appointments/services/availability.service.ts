@@ -1,13 +1,37 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
+import { DateTime } from 'luxon';
+import { signSlot } from './appointment-slot';
+import {
+  appointmentTimezone,
+  businessDate,
+  isUnambiguousScheduleInterval,
+  localScheduleWindow,
+  wallTimeCandidates,
+} from './appointment-time';
 import { PrismaService } from '../../prisma/prisma.service';
-import { AppointmentStatus, Prisma } from '@prisma/client';
+import { AccountStatus, Prisma } from '@prisma/client';
 
-export interface SlotInfo {
-  startTime: string; // "09:00"
-  endTime: string; // "10:00"
+interface SlotTime {
+  startTime: string;
+  endTime: string;
+  startsAt: string;
+  endsAt: string;
+  slotToken?: string;
+}
+
+export interface SlotInfo extends SlotTime {
   isAvailable: boolean;
   reason?: string;
   availableStaffCount?: number;
+}
+
+export interface AvailabilityResult {
+  serviceId: string;
+  date: string;
+  timezone: string;
+  isBranchOpen: boolean;
+  availableSlots: SlotTime[];
+  slots: SlotInfo[];
 }
 
 export interface BranchOperatingHoursDay {
@@ -18,29 +42,52 @@ export interface BranchOperatingHoursDay {
   periods?: Array<{ openTime: string; closeTime: string }>;
 }
 
+export function staffBelongsToBranch(
+  staff: { retailBranchId: string | null; branches: { branchId: string }[] },
+  branchId: string,
+): boolean {
+  return (
+    staff.retailBranchId === branchId ||
+    staff.branches.some((branch) => branch.branchId === branchId)
+  );
+}
+
+export function activeBranchStaff(
+  organizationId: string,
+  branchId: string,
+): Prisma.OrgStaffWhereInput {
+  return {
+    organizationId,
+    deletedAt: null,
+    user: { deletedAt: null, accountStatus: AccountStatus.ACTIVE },
+    OR: [{ retailBranchId: branchId }, { branches: { some: { branchId } } }],
+  };
+}
+
 @Injectable()
 export class AvailabilityService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getAvailability(serviceId: string, date: string, timezone: string) {
-    const queryDate = new Date(date);
-    if (isNaN(queryDate.getTime())) {
-      throw new BadRequestException('Invalid date format. Expected YYYY-MM-DD');
-    }
-    const dayOfWeek = queryDate.getUTCDay();
-
+  async getAvailability(
+    serviceId: string,
+    date: string,
+    _legacyTimezone?: string,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<AvailabilityResult> {
     // 1. Fetch the service with branch, organization and qualified staff assignments
-    const businessService = await this.prisma.businessService.findUnique({
+    const businessService = await tx.businessService.findUnique({
       where: { id: serviceId, isActive: true },
       include: {
         organization: {
-          select: { id: true, isPubliclyVisible: true, deletedAt: true },
+          select: {
+            id: true,
+            isPubliclyVisible: true,
+            deletedAt: true,
+            timezone: true,
+          },
         },
         branch: {
           select: { id: true, operatingHours: true },
-        },
-        staffAssignments: {
-          include: { staff: true },
         },
       },
     });
@@ -54,9 +101,24 @@ export class AvailabilityService {
       throw new BadRequestException('Service not found or inactive');
     }
 
-    const staffIds = businessService.staffAssignments.map((a) => a.staffId);
+    const timezone = appointmentTimezone(businessService.organization.timezone);
+    const queryDate = businessDate(date, timezone);
+    const dayOfWeek = queryDate.weekday % 7;
+    const staffIds = await this.qualifiedStaffIds(
+      tx,
+      businessService.organizationId,
+      businessService.branchId,
+      serviceId,
+    );
     if (staffIds.length === 0) {
-      return { serviceId, date, isBranchOpen: false, availableSlots: [], slots: [] };
+      return {
+        serviceId,
+        date,
+        timezone,
+        isBranchOpen: false,
+        availableSlots: [],
+        slots: [],
+      };
     }
 
     // 2. Resolve Branch Operating Hours for this weekday
@@ -70,6 +132,7 @@ export class AvailabilityService {
       return {
         serviceId,
         date,
+        timezone,
         isBranchOpen: false,
         availableSlots: [],
         slots: [],
@@ -77,7 +140,7 @@ export class AvailabilityService {
     }
 
     // 3. Fetch Working Hours for qualified staff for this day
-    const workingHours = await this.prisma.staffWorkingHours.findMany({
+    const workingHours = await tx.staffWorkingHours.findMany({
       where: {
         staffId: { in: staffIds },
         dayOfWeek: dayOfWeek,
@@ -88,7 +151,12 @@ export class AvailabilityService {
     let scheduleOpenMins: number;
     let scheduleCloseMins: number;
 
-    if (branchHoursConfig && branchHoursConfig.isOpen && branchHoursConfig.openTime && branchHoursConfig.closeTime) {
+    if (
+      branchHoursConfig &&
+      branchHoursConfig.isOpen &&
+      branchHoursConfig.openTime &&
+      branchHoursConfig.closeTime
+    ) {
       const [oH, oM] = branchHoursConfig.openTime.split(':').map(Number);
       const [cH, cM] = branchHoursConfig.closeTime.split(':').map(Number);
       scheduleOpenMins = oH * 60 + oM;
@@ -113,6 +181,7 @@ export class AvailabilityService {
         return {
           serviceId,
           date,
+          timezone,
           isBranchOpen: false,
           availableSlots: [],
           slots: [],
@@ -133,12 +202,15 @@ export class AvailabilityService {
     }
 
     // 5. Fetch Time Off for qualified staff on this date
-    const startOfDay = new Date(queryDate);
-    startOfDay.setUTCHours(0, 0, 0, 0);
-    const endOfDay = new Date(queryDate);
-    endOfDay.setUTCHours(23, 59, 59, 999);
+    const startOfDay = queryDate.toJSDate();
+    const endOfDay = queryDate.plus({ days: 1 }).startOf('day').toJSDate();
+    const wallDay = DateTime.utc(
+      queryDate.year,
+      queryDate.month,
+      queryDate.day,
+    );
 
-    const timeOffs = await this.prisma.staffTimeOff.findMany({
+    const timeOffs = await tx.staffTimeOff.findMany({
       where: {
         staffId: { in: staffIds },
         deletedAt: null,
@@ -160,25 +232,14 @@ export class AvailabilityService {
       },
     });
 
-    // 6. Fetch existing appointments for the service OR the staff OR the branch
-    const appointments = await this.prisma.appointment.findMany({
-      where: {
-        status: {
-          in: [
-            AppointmentStatus.PENDING_APPROVAL,
-            AppointmentStatus.CONFIRMED,
-            AppointmentStatus.IN_PROGRESS,
-          ],
-        },
-        startTime: { lt: endOfDay },
-        endTime: { gt: startOfDay },
-        OR: [
-          { serviceId: serviceId },
-          { staffId: { in: staffIds } },
-          { branchId: businessService.branchId },
-        ],
-      },
-    });
+    const appointments = await this.overlappingBookings(
+      tx,
+      businessService.branchId,
+      serviceId,
+      staffIds,
+      startOfDay,
+      endOfDay,
+    );
 
     // 7. Generate slots within the schedule window
     const totalSlotMins =
@@ -186,23 +247,45 @@ export class AvailabilityService {
       businessService.bufferBeforeMins +
       businessService.bufferAfterMins;
 
+    if (totalSlotMins <= 0)
+      throw new BadRequestException('Invalid service duration');
     const allSlots: SlotInfo[] = [];
-    const availableSlots: { startTime: string; endTime: string }[] = [];
+    const availableSlots: SlotTime[] = [];
 
     let currentMins = scheduleOpenMins;
 
     while (currentMins + totalSlotMins <= scheduleCloseMins) {
-      const slotStartMins = currentMins;
-      const slotEndMins = currentMins + totalSlotMins;
+      const wallStart = wallDay.plus({
+        minutes: currentMins + businessService.bufferBeforeMins,
+      });
+      const candidates = wallTimeCandidates(wallStart, timezone);
+      currentMins += totalSlotMins;
+      // The time-only labels cannot identify a repeated wall time. Exclude both instances.
+      if (candidates.length !== 1) continue;
 
-      const slotStart = new Date(startOfDay);
-      slotStart.setUTCMinutes(slotStartMins);
+      const bookedStart = candidates[0];
+      const bookedEnd = bookedStart.plus({
+        minutes: businessService.durationMins,
+      });
+      const endWall = bookedEnd.setZone('UTC', { keepLocalTime: true });
+      if (wallTimeCandidates(endWall, timezone).length !== 1) continue;
 
-      const slotEnd = new Date(startOfDay);
-      slotEnd.setUTCMinutes(slotEndMins);
-
-      const startStr = `${String(Math.floor(slotStartMins / 60)).padStart(2, '0')}:${String(slotStartMins % 60).padStart(2, '0')}`;
-      const endStr = `${String(Math.floor(slotEndMins / 60)).padStart(2, '0')}:${String(slotEndMins % 60).padStart(2, '0')}`;
+      const slotStart = bookedStart
+        .minus({ minutes: businessService.bufferBeforeMins })
+        .toJSDate();
+      const slotEnd = bookedEnd
+        .plus({ minutes: businessService.bufferAfterMins })
+        .toJSDate();
+      if (!isUnambiguousScheduleInterval(slotStart, slotEnd, timezone))
+        continue;
+      const { startMins: slotStartMins, endMins: slotEndMins } =
+        localScheduleWindow(slotStart, slotEnd, timezone);
+      const slot = {
+        startTime: bookedStart.toFormat('HH:mm'),
+        endTime: bookedEnd.toFormat('HH:mm'),
+        startsAt: bookedStart.toJSDate().toISOString(),
+        endsAt: bookedEnd.toJSDate().toISOString(),
+      };
 
       // Check if slot falls within branch operating hours
       const isWithinBranchHours = this.checkWithinBranchHours(
@@ -213,12 +296,10 @@ export class AvailabilityService {
 
       if (!isWithinBranchHours) {
         allSlots.push({
-          startTime: startStr,
-          endTime: endStr,
+          ...slot,
           isAvailable: false,
           reason: 'OUTSIDE_BRANCH_HOURS',
         });
-        currentMins += totalSlotMins;
         continue;
       }
 
@@ -243,7 +324,7 @@ export class AvailabilityService {
         // B. Staff Time Off / Offline Work / Break
         const hasTimeOff = timeOffs.some((to) => {
           if (to.staffId !== staffId) return false;
-          return this.checkTimeOffConflict(to, slotStart, slotEnd, totalSlotMins, timezone);
+          return this.checkTimeOffConflict(to, slotStart, slotEnd, timezone);
         });
 
         if (hasTimeOff) {
@@ -274,13 +355,23 @@ export class AvailabilityService {
         (a) => !a.staffId,
       ).length;
 
-      const effectiveCapacity = Math.max(0, freeStaffForSlot.length - pendingGeneric);
+      const effectiveCapacity = Math.max(
+        0,
+        freeStaffForSlot.length - pendingGeneric,
+      );
 
       if (effectiveCapacity >= 1) {
-        availableSlots.push({ startTime: startStr, endTime: endStr });
+        const slotToken = signSlot(
+          businessService,
+          timezone,
+          businessService.branch?.operatingHours ?? null,
+          slot.startsAt,
+          slot.endsAt,
+        );
+        availableSlots.push({ ...slot, slotToken });
         allSlots.push({
-          startTime: startStr,
-          endTime: endStr,
+          ...slot,
+          slotToken,
           isAvailable: true,
           availableStaffCount: effectiveCapacity,
         });
@@ -290,20 +381,18 @@ export class AvailabilityService {
             ? 'ALL_STAFF_UNAVAILABLE'
             : 'OVERBOOKED_PENDING_REQUESTS';
         allSlots.push({
-          startTime: startStr,
-          endTime: endStr,
+          ...slot,
           isAvailable: false,
           reason,
           availableStaffCount: 0,
         });
       }
-
-      currentMins += totalSlotMins;
     }
 
     return {
       serviceId,
       date,
+      timezone,
       isBranchOpen: true,
       availableSlots,
       slots: allSlots,
@@ -321,32 +410,64 @@ export class AvailabilityService {
       serviceId: string;
       startTime: Date;
       endTime: Date;
-      timezone: string;
+      timezone?: string;
+      requiredStaffId?: string;
+      excludeAppointmentId?: string;
+      existingPendingReservation?: boolean;
+      allowBranchHoursOverride?: boolean;
+      allowStaffHoursOverride?: boolean;
     },
-  ): Promise<{ isAvailable: boolean; reason?: string; effectiveCapacity?: number }> {
-    const { branchId, serviceId, startTime, endTime, timezone } = params;
+  ): Promise<{
+    isAvailable: boolean;
+    reason?: string;
+    effectiveCapacity?: number;
+    overriddenRestrictions?: string[];
+  }> {
+    const {
+      branchId,
+      serviceId,
+      startTime,
+      endTime,
+      requiredStaffId,
+      excludeAppointmentId,
+    } = params;
 
     // 1. Fetch Service & Branch with operating hours
     const service = await tx.businessService.findUnique({
       where: { id: serviceId },
       include: {
+        organization: { select: { timezone: true } },
         branch: {
           select: { id: true, operatingHours: true },
-        },
-        staffAssignments: {
-          include: { staff: true },
         },
       },
     });
 
-    if (!service || !service.isActive) {
+    if (!service || !service.isActive || service.branchId !== branchId) {
       return { isAvailable: false, reason: 'Service is not active or found' };
     }
 
-    const dayOfWeek = startTime.getUTCDay();
-    const startMins = startTime.getUTCHours() * 60 + startTime.getUTCMinutes();
-    const endMins = endTime.getUTCHours() * 60 + endTime.getUTCMinutes();
-    const durationMins = Math.round((endTime.getTime() - startTime.getTime()) / 60000);
+    const timezone = appointmentTimezone(service.organization.timezone);
+    const occupiedStart = new Date(
+      startTime.getTime() - service.bufferBeforeMins * 60000,
+    );
+    const occupiedEnd = new Date(
+      endTime.getTime() + service.bufferAfterMins * 60000,
+    );
+    if (
+      !isUnambiguousScheduleInterval(startTime, endTime, timezone) ||
+      !isUnambiguousScheduleInterval(occupiedStart, occupiedEnd, timezone)
+    ) {
+      return {
+        isAvailable: false,
+        reason: 'Slot falls within an ambiguous local time',
+      };
+    }
+    const { dayOfWeek, startMins, endMins } = localScheduleWindow(
+      occupiedStart,
+      occupiedEnd,
+      timezone,
+    );
 
     // 2. Check Branch Operating Hours
     const branchHoursConfig = this.resolveBranchHoursForDay(
@@ -354,23 +475,43 @@ export class AvailabilityService {
       dayOfWeek,
     );
 
+    const overriddenRestrictions: string[] = [];
     if (branchHoursConfig) {
       if (!branchHoursConfig.isOpen) {
-        return { isAvailable: false, reason: 'Business is closed on this day' };
-      }
-      const isWithinBranch = this.checkWithinBranchHours(branchHoursConfig, startMins, endMins);
-      if (!isWithinBranch) {
-        return {
-          isAvailable: false,
-          reason: 'Requested time is outside business operating hours',
-        };
+        if (params.allowBranchHoursOverride) {
+          overriddenRestrictions.push('BRANCH_CLOSED');
+        } else {
+          return {
+            isAvailable: false,
+            reason: 'Business is closed on this day',
+          };
+        }
+      } else if (
+        !this.checkWithinBranchHours(branchHoursConfig, startMins, endMins)
+      ) {
+        if (params.allowBranchHoursOverride) {
+          overriddenRestrictions.push('BRANCH_OPERATING_HOURS');
+        } else {
+          return {
+            isAvailable: false,
+            reason: 'Requested time is outside business operating hours',
+          };
+        }
       }
     }
 
     // 3. Resolve Qualified Staff
-    const staffIds = service.staffAssignments.map((a) => a.staffId);
+    const staffIds = await this.qualifiedStaffIds(
+      tx,
+      service.organizationId,
+      branchId,
+      serviceId,
+    );
     if (staffIds.length === 0) {
-      return { isAvailable: false, reason: 'No staff qualified for this service' };
+      return {
+        isAvailable: false,
+        reason: 'No staff qualified for this service',
+      };
     }
 
     // 4. Fetch Staff Working Hours for this weekday
@@ -389,40 +530,30 @@ export class AvailabilityService {
         OR: [
           {
             recurrence: 'NONE',
-            startTime: { lt: endTime },
-            endTime: { gt: startTime },
+            startTime: { lt: occupiedEnd },
+            endTime: { gt: occupiedStart },
           },
           {
             recurrence: { in: ['DAILY', 'WEEKLY', 'CUSTOM'] },
-            startTime: { lt: endTime },
+            startTime: { lt: occupiedEnd },
             OR: [
               { recurrenceEnd: null },
-              { recurrenceEnd: { gte: startTime } },
+              { recurrenceEnd: { gte: occupiedStart } },
             ],
           },
         ],
       },
     });
 
-    // 6. Fetch Existing Overlapping Appointments
-    const appointments = await tx.appointment.findMany({
-      where: {
-        status: {
-          in: [
-            AppointmentStatus.PENDING_APPROVAL,
-            AppointmentStatus.CONFIRMED,
-            AppointmentStatus.IN_PROGRESS,
-          ],
-        },
-        startTime: { lt: endTime },
-        endTime: { gt: startTime },
-        OR: [
-          { serviceId },
-          { staffId: { in: staffIds } },
-          { branchId },
-        ],
-      },
-    });
+    const appointments = await this.overlappingBookings(
+      tx,
+      branchId,
+      serviceId,
+      staffIds,
+      occupiedStart,
+      occupiedEnd,
+      excludeAppointmentId,
+    );
 
     // 7. Evaluate each qualified staff member
     const freeStaff: string[] = [];
@@ -439,13 +570,22 @@ export class AvailabilityService {
       });
 
       if (!coversDuration) {
-        continue; // Not working or requested time extends beyond availability
+        if (params.allowStaffHoursOverride && staffId === requiredStaffId) {
+          overriddenRestrictions.push('PROFESSIONAL_WORKING_HOURS');
+        } else {
+          continue; // Not working or requested time extends beyond availability
+        }
       }
 
       // Check conflicting time off
       const hasTimeOff = timeOffs.some((to) => {
         if (to.staffId !== staffId) return false;
-        return this.checkTimeOffConflict(to, startTime, endTime, durationMins, timezone);
+        return this.checkTimeOffConflict(
+          to,
+          occupiedStart,
+          occupiedEnd,
+          timezone,
+        );
       });
 
       if (hasTimeOff) {
@@ -454,7 +594,10 @@ export class AvailabilityService {
 
       // Check conflicting assigned appointment
       const hasAssignedConflict = appointments.some(
-        (a) => a.staffId === staffId && a.startTime < endTime && a.endTime > startTime,
+        (a) =>
+          a.staffId === staffId &&
+          a.startTime < occupiedEnd &&
+          a.endTime > occupiedStart,
       );
 
       if (hasAssignedConflict) {
@@ -464,8 +607,17 @@ export class AvailabilityService {
       freeStaff.push(staffId);
     }
 
+    if (requiredStaffId && !freeStaff.includes(requiredStaffId)) {
+      return {
+        isAvailable: false,
+        reason: 'Assigned professional is not eligible or available',
+      };
+    }
+
     // 8. Subtract unassigned pending appointments
-    const pendingGeneric = appointments.filter((a) => !a.staffId).length;
+    const pendingGeneric = params.existingPendingReservation
+      ? 0
+      : appointments.filter((a) => !a.staffId).length;
     const effectiveCapacity = Math.max(0, freeStaff.length - pendingGeneric);
 
     if (effectiveCapacity < 1) {
@@ -476,7 +628,11 @@ export class AvailabilityService {
       return { isAvailable: false, reason, effectiveCapacity: 0 };
     }
 
-    return { isAvailable: true, effectiveCapacity };
+    return {
+      isAvailable: true,
+      effectiveCapacity,
+      ...(overriddenRestrictions.length ? { overriddenRestrictions } : {}),
+    };
   }
 
   // ─── Internal Helper Methods ───────────────────────────────────────────────
@@ -522,72 +678,109 @@ export class AvailabilityService {
     return startMins >= openMins && endMins <= closeMins;
   }
 
-  private checkTimeOffConflict(
-    to: any,
-    slotStart: Date,
-    slotEnd: Date,
-    slotDurationMins: number,
-    timezone: string,
-  ): boolean {
-    if (to.recurrence === 'NONE') {
-      return to.startTime < slotEnd && to.endTime > slotStart;
-    }
-
-    // Recurring blocks (DAILY, WEEKLY, CUSTOM)
-    if (slotEnd <= to.startTime) return false;
-    if (to.recurrenceEnd && slotStart >= to.recurrenceEnd) return false;
-
-    const blockTz = to.timezone || timezone || 'Australia/Sydney';
-    const blockLocal = this.getLocalDayAndMins(to.startTime, blockTz);
-    const blockLocalEnd = this.getLocalDayAndMins(to.endTime, blockTz);
-    const slotLocal = this.getLocalDayAndMins(slotStart, blockTz);
-
-    if (to.recurrence === 'WEEKLY') {
-      if (blockLocal.dayOfWeek !== slotLocal.dayOfWeek) return false;
-    }
-
-    const bStartMins = blockLocal.mins;
-    let bEndMins = blockLocalEnd.mins;
-    if (bEndMins <= bStartMins && to.endTime.getTime() > to.startTime.getTime()) {
-      bEndMins += 1440;
-    }
-
-    const sStartMins = slotLocal.mins;
-    const sEndMins = sStartMins + slotDurationMins;
-
-    return sStartMins < bEndMins && sEndMins > bStartMins;
+  private overlappingBookings(
+    tx: Prisma.TransactionClient,
+    branchId: string,
+    serviceId: string,
+    staffIds: string[],
+    start: Date,
+    end: Date,
+    excludeAppointmentId?: string,
+  ) {
+    return tx.$queryRaw<
+      Array<{ staffId: string | null; startTime: Date; endTime: Date }>
+    >`
+      SELECT a."staffId",
+        a."startTime" - s."bufferBeforeMins" * interval '1 minute' AS "startTime",
+        a."endTime" + s."bufferAfterMins" * interval '1 minute' AS "endTime"
+      FROM "Appointment" a
+      JOIN "BusinessService" s ON s.id = a."serviceId"
+      WHERE a."deletedAt" IS NULL
+        AND a.status IN ('PENDING_APPROVAL', 'CONFIRMED', 'IN_PROGRESS')
+        AND (a."branchId" = ${branchId} OR a."serviceId" = ${serviceId}
+          OR a."staffId" IN (${Prisma.join(staffIds)}))
+        AND a."startTime" - s."bufferBeforeMins" * interval '1 minute' < ${end}
+        AND a."endTime" + s."bufferAfterMins" * interval '1 minute' > ${start}
+        ${excludeAppointmentId ? Prisma.sql`AND a.id <> ${excludeAppointmentId}` : Prisma.empty}
+    `;
   }
 
-  private getLocalDayAndMins(
-    date: Date,
-    tz: string,
-  ): { dayOfWeek: number; mins: number } {
-    try {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        hourCycle: 'h23',
-        weekday: 'short',
-        hour: 'numeric',
-        minute: 'numeric',
-      }).formatToParts(date);
-      const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-      const dayMap: Record<string, number> = {
-        Sun: 0,
-        Mon: 1,
-        Tue: 2,
-        Wed: 3,
-        Thu: 4,
-        Fri: 5,
-        Sat: 6,
-      };
-      const dayOfWeek = dayMap[map.weekday] ?? date.getUTCDay();
-      const mins = parseInt(map.hour, 10) * 60 + parseInt(map.minute, 10);
-      return { dayOfWeek, mins };
-    } catch {
-      return {
-        dayOfWeek: date.getUTCDay(),
-        mins: date.getUTCHours() * 60 + date.getUTCMinutes(),
-      };
+  private async qualifiedStaffIds(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    branchId: string,
+    serviceId: string,
+  ): Promise<string[]> {
+    const assignments = await tx.staffServiceAssignment.findMany({
+      where: { serviceId, staff: activeBranchStaff(organizationId, branchId) },
+      select: { staffId: true },
+    });
+    return assignments.map(({ staffId }) => staffId);
+  }
+
+  checkTimeOffConflict(
+    block: {
+      startTime: Date;
+      endTime: Date;
+      recurrence: string;
+      recurrenceEnd: Date | null;
+      timezone: string;
+    },
+    slotStart: Date,
+    slotEnd: Date,
+    timezone: string,
+  ): boolean {
+    if (block.recurrence === 'NONE') {
+      return block.startTime < slotEnd && block.endTime > slotStart;
     }
+
+    const until = block.recurrenceEnd?.getTime() ?? Infinity;
+    if (slotEnd <= block.startTime || slotStart.getTime() >= until)
+      return false;
+
+    const zone = appointmentTimezone(block.timezone || timezone);
+    const templateStart = DateTime.fromJSDate(block.startTime, { zone });
+    const templateEnd = DateTime.fromJSDate(block.endTime, { zone });
+    const daysSpanned = templateEnd
+      .startOf('day')
+      .diff(templateStart.startOf('day'), 'days').days;
+    const localSlotStart = DateTime.fromJSDate(slotStart, { zone });
+    const localSlotEnd = DateTime.fromJSDate(slotEnd, { zone });
+    const firstDay = localSlotStart.startOf('day').minus({ days: daysSpanned });
+    for (let day = firstDay; day <= localSlotEnd; day = day.plus({ days: 1 })) {
+      if (
+        block.recurrence === 'WEEKLY' &&
+        day.weekday !== templateStart.weekday
+      )
+        continue;
+
+      const wall = DateTime.utc(day.year, day.month, day.day);
+      const startWall = wall.set({
+        hour: templateStart.hour,
+        minute: templateStart.minute,
+        second: templateStart.second,
+      });
+      const endWall = wall.plus({ days: daysSpanned }).set({
+        hour: templateEnd.hour,
+        minute: templateEnd.minute,
+        second: templateEnd.second,
+      });
+      // A repeated leave window covers both occurrences. A gap advances the missing boundary
+      // by the offset change, using Luxon's calendar conversion.
+      const occurrenceStart =
+        wallTimeCandidates(startWall, zone)[0] ??
+        startWall.setZone(zone, { keepLocalTime: true });
+      const occurrenceEnd =
+        wallTimeCandidates(endWall, zone).at(-1) ??
+        endWall.setZone(zone, { keepLocalTime: true });
+      const start = Math.max(
+        occurrenceStart.toMillis(),
+        block.startTime.getTime(),
+      );
+      const end = Math.min(occurrenceEnd.toMillis(), until);
+      if (start < end && start < slotEnd.getTime() && end > slotStart.getTime())
+        return true;
+    }
+    return false;
   }
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { formatAppointmentTime } from '@/utils/datetime';
+
 import { useState, useEffect } from 'react';
 import { getApiUrl } from '@/utils/api';
 import { getAccessToken, isAuthenticated } from '@/utils/auth';
@@ -134,9 +136,9 @@ export default function AppointmentDetailPage() {
               <p className="text-lg text-text-secondary font-medium mt-1">{appointment.branch?.name || appointment.organization?.name || 'Business Partner'}</p>
             </div>
             <div className="bg-white p-5 rounded-2xl border border-border-strong shadow-sm text-center min-w-[140px]">
-              <div className="text-text-secondary font-bold text-sm uppercase tracking-wider mb-1">{date.toLocaleString(undefined, { month: 'short' })}</div>
-              <div className="text-4xl font-extrabold text-brand-navy">{date.getDate()}</div>
-              <div className="text-primary font-semibold mt-1">{date.toLocaleString(undefined, { weekday: 'short' })}</div>
+              <div className="text-text-secondary font-bold text-sm uppercase tracking-wider mb-1">{formatAppointmentTime(date, appointment.timezone, { month: 'short' })}</div>
+              <div className="text-4xl font-extrabold text-brand-navy">{formatAppointmentTime(date, appointment.timezone, { day: 'numeric' })}</div>
+              <div className="text-primary font-semibold mt-1">{formatAppointmentTime(date, appointment.timezone, { weekday: 'short' })}</div>
             </div>
           </div>
         </div>
@@ -149,7 +151,7 @@ export default function AppointmentDetailPage() {
               <h3 className="text-sm font-bold text-text-secondary uppercase tracking-wider mb-2">Time</h3>
               <div className="flex items-center gap-2 font-semibold text-primary text-lg">
                 <Clock size={20} className="text-accent" />
-                {date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                {formatAppointmentTime(date, appointment.timezone, { hour: '2-digit', minute: '2-digit' })}
               </div>
             </div>
             

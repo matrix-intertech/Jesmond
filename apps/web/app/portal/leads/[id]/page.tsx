@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
+import React, { use, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { getAccessToken, getCurrentUser, clearAuth, buildAuthHeaders, hasBrowserAuth } from '@/utils/auth';
 import { getApiUrl, handleApiError } from '@/utils/api';
@@ -9,7 +9,8 @@ import StatusBadge from '@/components/ui/StatusBadge';
 import { ArrowLeft, User, Building, Clock, Activity, Users } from 'lucide-react';
 import Link from 'next/link';
 
-export default function LeadDetailPage({ params }: { params: { id: string } }) {
+export default function LeadDetailPage({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = use(params);
  const router = useRouter();
  const [lead, setLead] = useState<any>(null);
  const [teamMembers, setTeamMembers] = useState<any[]>([]);
@@ -26,7 +27,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
 
  const fetchLead = async (token: string) => {
  try {
- const res = await fetch(`${getApiUrl()}/api/v1/leads/my/${params.id}`, {
+ const res = await fetch(`${getApiUrl()}/api/v1/leads/my/${id}`, {
  headers: buildAuthHeaders()
  });
  const resStatus = await handleApiError(res, () => { clearAuth(); router.replace('/login'); });
@@ -68,7 +69,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
  setLoading(true);
  Promise.all([fetchLead(token), fetchTeamMembers(token)]).finally(() => setLoading(false));
  }
- }, [params.id, router]);
+ }, [id, router]);
 
  const handleUpdate = async () => {
  const token = getAccessToken();
@@ -78,7 +79,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
  setAssignError('');
  try {
  // Update status/temp
- const res = await fetch(`${getApiUrl()}/api/v1/leads/my/${params.id}`, {
+ const res = await fetch(`${getApiUrl()}/api/v1/leads/my/${id}`, {
  method: 'PATCH',
  headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
  body: JSON.stringify({ status, temperature })
@@ -91,7 +92,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
  // If user is admin and changed assignment
  const isAdmin = currentUser?.role === 'ADMIN' || currentUser?.role === 'SUPER_ADMIN' || currentUser?.orgRole === 'ADMIN' || currentUser?.agencyRole === 'AGENCY_ADMIN';
  if (isAdmin) {
- const assignRes = await fetch(`${getApiUrl()}/api/v1/leads/my/${params.id}/assign`, {
+ const assignRes = await fetch(`${getApiUrl()}/api/v1/leads/my/${id}/assign`, {
  method: 'POST',
  headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
  body: JSON.stringify({ targetStaffId: assignedTo || null })

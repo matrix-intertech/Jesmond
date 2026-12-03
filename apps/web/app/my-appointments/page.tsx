@@ -1,5 +1,7 @@
 'use client';
 
+import { formatAppointmentTime } from '@/utils/datetime';
+
 import { useState, useEffect } from 'react';
 import { getApiUrl } from '@/utils/api';
 import { getAccessToken, isAuthenticated } from '@/utils/auth';
@@ -122,7 +124,7 @@ export default function MyAppointmentsPage() {
                     <div className="flex flex-wrap gap-4 mt-3 text-sm text-text-secondary">
                       <div className="flex items-center gap-1.5 font-semibold text-primary">
                         <Clock size={16} className="text-accent" />
-                        {date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at {date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                        {formatAppointmentTime(date, appt.timezone, { weekday: 'short', month: 'short', day: 'numeric' })} at {formatAppointmentTime(date, appt.timezone, { hour: '2-digit', minute: '2-digit' })}
                       </div>
                     </div>
                   </div>

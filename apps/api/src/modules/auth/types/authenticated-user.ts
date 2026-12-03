@@ -9,4 +9,5 @@ export interface AuthenticatedUser {
   orgRole?: UserRole;
   permissions: string[];
   retailBranchId?: string | null;
+  branchIds?: string[];
 }

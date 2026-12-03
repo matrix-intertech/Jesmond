@@ -23,6 +23,8 @@ export interface SendWhatsAppOptions {
   idempotencyKey?: string;
   metadata?: Record<string, any>;
   delayMs?: number;
+  appointmentReminder?: { appointmentId: string; scheduleVersion: number };
+  notificationDeliveryId?: string;
 }
 
 export interface Msg91ComponentValue {

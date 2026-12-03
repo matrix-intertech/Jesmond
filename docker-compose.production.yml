@@ -1,3 +1,20 @@
+x-jesmond-runtime: &jesmond-runtime
+  image: jesmond-api:production
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 60s
+  env_file:
+    - .env.production
+  environment: &jesmond-runtime-environment
+    NODE_ENV: production
+    REDIS_HOST: jesmond-redis
+    REDIS_PORT: "6379"
+  depends_on:
+    jesmond-redis:
+      condition: service_healthy
+  networks:
+    - jesmond-network
+
 services:
 
   jesmond-redis:
@@ -5,32 +22,77 @@ services:
     container_name: jesmond-redis
     restart: unless-stopped
     command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
     volumes:
       - jesmond-redis-data:/data
     networks:
       - jesmond-network
 
   jesmond-api:
+    <<: *jesmond-runtime
     build:
       context: .
       dockerfile: apps/api/Dockerfile
     container_name: jesmond-api
-    restart: unless-stopped
     ports:
       - "127.0.0.1:3301:3001"
-    env_file:
-      - .env.production
     environment:
-      NODE_ENV: production
-      REDIS_HOST: jesmond-redis
-      REDIS_PORT: 6379
+      <<: *jesmond-runtime-environment
+      NOTIFICATION_PROCESS_MODE: api
       ENABLE_AUTOMATED_ABR: ${ENABLE_AUTOMATED_ABR:-false}
-    depends_on:
-      - jesmond-redis
-    networks:
-      - jesmond-network
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          node apps/api/dist/modules/notifications/worker-readiness.js &&
+          node -e "fetch('http://127.0.0.1:3001/api/v1').then(r =>
+          process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  jesmond-general-worker:
+    <<: *jesmond-runtime
+    container_name: jesmond-general-worker
+    command: ["node", "apps/api/dist/main"]
+    environment:
+      <<: *jesmond-runtime-environment
+      NOTIFICATION_PROCESS_MODE: general-worker
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - apps/api/dist/modules/notifications/worker-readiness.js
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
+
+  jesmond-appointment-worker:
+    <<: *jesmond-runtime
+    container_name: jesmond-appointment-worker
+    command: ["node", "apps/api/dist/main"]
+    environment:
+      <<: *jesmond-runtime-environment
+      NOTIFICATION_PROCESS_MODE: appointment-worker
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - apps/api/dist/modules/notifications/worker-readiness.js
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
 
   jesmond-web:
+    image: jesmond-web:production
     build:
       context: .
       dockerfile: apps/web/Dockerfile
@@ -50,7 +112,8 @@ services:
     environment:
       NODE_ENV: production
     depends_on:
-      - jesmond-api
+      jesmond-api:
+        condition: service_healthy
     networks:
       - jesmond-network
 

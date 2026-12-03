@@ -1,5 +1,3 @@
-import * as dotenv from 'dotenv';
-dotenv.config();
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
@@ -425,15 +423,20 @@ describe('Demo Businesses End-to-End Feature Verification (e2e)', () => {
       // Schedule for a future date (next Thursday) during business hours
       const targetDate = new Date();
       targetDate.setDate(targetDate.getDate() + ((4 - targetDate.getDay() + 7) % 7 || 7));
-      targetDate.setHours(10, 0, 0, 0);
-      const startTime = targetDate.toISOString();
-      const endTime = new Date(targetDate.getTime() + 45 * 60 * 1000).toISOString();
+      const availability = await request(app.getHttpServer())
+        .get('/api/v1/appointments/availability')
+        .query({ serviceId: inspection!.id, date: targetDate.toISOString().slice(0, 10) })
+        .expect(200);
+      const slots = availability.body.availableSlots as Array<{ startsAt: string; endsAt: string; slotToken: string }>;
+      expect(slots.length).toBeGreaterThan(0);
+      const slot = slots[0];
 
       const bookingPayload = {
         branchId: mechanicsBranch.id,
         serviceId: inspection!.id,
-        startTime,
-        endTime,
+        startTime: slot.startsAt,
+        endTime: slot.endsAt,
+        slotToken: slot.slotToken,
         timezone: 'Australia/Sydney',
         customerNotes: 'Automated E2E booking price persistence test',
       };

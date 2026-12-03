@@ -1,8 +1,21 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import type { TestingModule } from '@nestjs/testing';
+import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { AppModule } from './app.module';
-import { PrismaService } from './modules/prisma/prisma.service';
+import type { PrismaService } from './modules/prisma/prisma.service';
+
+const { configureDisposableTestDatabase } = require('../scripts/disposable-test-database.cjs') as {
+  configureDisposableTestDatabase: (
+    env: NodeJS.ProcessEnv,
+    options?: { allowLegacyMutation?: boolean },
+  ) => unknown;
+};
+
+configureDisposableTestDatabase(process.env, { allowLegacyMutation: true });
+
+// Load the database-backed application only after the disposable target guard passes.
+const { AppModule } = require('./app.module') as typeof import('./app.module');
+const { PrismaService } = require('./modules/prisma/prisma.service') as typeof import('./modules/prisma/prisma.service');
 
 describe('API Tests', () => {
   let app: INestApplication;
@@ -33,7 +46,6 @@ describe('API Tests', () => {
       .send({ email: 'student@jesmond.demo', password: 'Jesmond@Demo2026!' });
 
     const token = resLogin.body.accessToken || resLogin.body.access_token;
-    console.log(resLogin.body);
     expect(token).toBeDefined();
 
     let appRecord = await prisma.application.findFirst({
@@ -53,12 +65,10 @@ describe('API Tests', () => {
       });
     }
 
-    console.log('AppRecord:', appRecord);
     const res = await request(app.getHttpServer())
       .post(`/api/v1/applications/${appRecord.id}/withdraw`)
       .set('Authorization', `Bearer ${token}`);
 
-    console.log(res.body);
     expect(res.status).toBe(201); // Created or 200 OK
   });
 });

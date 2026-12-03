@@ -7,7 +7,7 @@ import { getApiUrl } from "@/utils/api";
 import { getAccessToken, getCurrentUser, getDashboardRouteForUser, buildAuthHeaders } from "@/utils/auth";
 import { canUseBusinessCapability } from "@/utils/capabilities";
 import { formatAudPrice } from "@/utils/pricing";
-import { getItemDateString, getItemTimeString, formatDisplayDate } from "@/utils/datetime";
+import { businessDate, businessTime, formatAppointmentTime } from "@/utils/datetime";
 import PageHeader from "@/components/ui/PageHeader";
 import {
   Loader2,
@@ -101,6 +101,7 @@ export default function CustomerAppointmentHistoryPage() {
 
   const [customer, setCustomer] = useState<CustomerProfile | null>(null);
   const [appointments, setAppointments] = useState<BusinessAppointment[]>([]);
+  const [filterTimezone, setFilterTimezone] = useState("Australia/Sydney");
   const [selectedAppointment, setSelectedAppointment] = useState<BusinessAppointment | null>(null);
 
   // Filters & Search State
@@ -137,6 +138,7 @@ export default function CustomerAppointmentHistoryPage() {
       const data = await res.json();
       setCustomer(data.customer);
       setAppointments(data.appointments || []);
+      setFilterTimezone(data.filterTimezone || "Australia/Sydney");
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred.");
     } finally {
@@ -201,15 +203,12 @@ export default function CustomerAppointmentHistoryPage() {
 
     // Start date filter
     if (startDateFilter) {
-      const start = new Date(startDateFilter);
-      result = result.filter((a) => new Date(a.startTime) >= start);
+      result = result.filter((a) => businessDate(a.startTime, filterTimezone) >= startDateFilter);
     }
 
     // End date filter
     if (endDateFilter) {
-      const end = new Date(endDateFilter);
-      end.setHours(23, 59, 59, 999);
-      result = result.filter((a) => new Date(a.startTime) <= end);
+      result = result.filter((a) => businessDate(a.startTime, filterTimezone) <= endDateFilter);
     }
 
     // Sort order
@@ -220,7 +219,7 @@ export default function CustomerAppointmentHistoryPage() {
     });
 
     return result;
-  }, [appointments, searchQuery, statusFilter, startDateFilter, endDateFilter, sortOrder]);
+  }, [appointments, filterTimezone, searchQuery, statusFilter, startDateFilter, endDateFilter, sortOrder]);
 
   const hasActiveFilters =
     searchQuery.trim() !== "" ||
@@ -510,6 +509,9 @@ export default function CustomerAppointmentHistoryPage() {
 
               {/* Date Range Filters */}
               <div className="flex items-center gap-2">
+                <span data-testid="history-filter-timezone" className="text-[10px] text-text-muted">
+                  {filterTimezone}
+                </span>
                 <input
                   type="date"
                   data-testid="filter-start-date"
@@ -641,7 +643,7 @@ export default function CustomerAppointmentHistoryPage() {
                           <td className="px-5 py-4 whitespace-nowrap text-text-secondary text-xs">
                             <div className="flex items-center gap-1.5 font-medium">
                               <Calendar size={13} className="text-text-muted" />
-                              {formatDisplayDate(appt.startTime)}
+                              {formatAppointmentTime(appt.startTime, appt.timezone, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
                             </div>
                           </td>
 
@@ -650,7 +652,7 @@ export default function CustomerAppointmentHistoryPage() {
                             <div className="flex items-center gap-1.5">
                               <Clock size={13} className="text-text-muted" />
                               <span>
-                                {getItemTimeString(appt.startTime)} - {getItemTimeString(appt.endTime)}
+                                {businessTime(appt.startTime, appt.timezone)} - {businessTime(appt.endTime, appt.timezone)}
                               </span>
                             </div>
                           </td>
@@ -829,14 +831,14 @@ export default function CustomerAppointmentHistoryPage() {
                       <div>
                         <div className="text-[11px] text-text-muted">Date</div>
                         <div className="font-semibold text-primary mt-0.5">
-                          {formatDisplayDate(selectedAppointment.startTime)}
+                          {formatAppointmentTime(selectedAppointment.startTime, selectedAppointment.timezone, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
                         </div>
                       </div>
                       <div>
                         <div className="text-[11px] text-text-muted">Time Slot</div>
                         <div className="font-semibold text-primary mt-0.5">
-                          {getItemTimeString(selectedAppointment.startTime)} -{" "}
-                          {getItemTimeString(selectedAppointment.endTime)}
+                          {businessTime(selectedAppointment.startTime, selectedAppointment.timezone)} -{" "}
+                          {businessTime(selectedAppointment.endTime, selectedAppointment.timezone)}
                         </div>
                       </div>
                       <div>

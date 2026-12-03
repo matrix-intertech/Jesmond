@@ -36,10 +36,6 @@ describe('Retail Backend QA Integration (e2e)', () => {
   let terminalsService: TerminalsService;
 
   beforeAll(async () => {
-    // Explicitly set the test DB url
-    process.env.DATABASE_URL =
-      'postgresql://postgres:Jesmond@localhost:5432/jesmond_test?schema=public';
-
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [PrismaModule, RetailModule],
     }).compile();

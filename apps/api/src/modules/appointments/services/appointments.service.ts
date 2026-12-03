@@ -1,6 +1,7 @@
 import {
   Injectable,
   BadRequestException,
+  ConflictException,
   NotFoundException,
   ForbiddenException,
   Optional,
@@ -8,6 +9,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsageCounterService } from '../../subscriptions/services/usage-counter.service';
 import {
+  AccountStatus,
   AppointmentStatus,
   Prisma,
   UserRole,
@@ -23,9 +25,33 @@ import { CreateCustomerAddressDto } from '../../customer-addresses/dtos/customer
 import { NotificationsService } from '../../notifications/notifications.service';
 import { AppointmentWhatsAppService } from './appointment-whatsapp.service';
 import { AppointmentEmailService } from './appointment-email.service';
-import { AvailabilityService } from './availability.service';
+import {
+  activeBranchStaff,
+  AvailabilityService,
+  staffBelongsToBranch,
+} from './availability.service';
+import { assertSlot, staleSlot } from './appointment-slot';
+import { lockAppointmentSchedule } from './appointment-reminder-lock';
+import {
+  appointmentTimezone,
+  businessDate,
+  isUnambiguousScheduleInterval,
+} from './appointment-time';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
+import { DateTime } from 'luxon';
+
+export interface AppointmentBusinessScope {
+  organizationId: string;
+  branchIds?: readonly string[];
+  permissions?: readonly string[];
+  organizationRole?: UserRole;
+}
+
+export interface AppointmentBusinessActor extends AppointmentBusinessScope {
+  userId: string;
+  permissions?: readonly string[];
+}
 
 @Injectable()
 export class AppointmentsService {
@@ -36,7 +62,18 @@ export class AppointmentsService {
     private readonly appointmentEmailService: AppointmentEmailService,
     private readonly availabilityService: AvailabilityService,
     @Optional() private readonly usageCounterService?: UsageCounterService,
-  ) { }
+  ) {}
+
+  async getOrganizationTimezone(
+    organizationId: string,
+    tx: Pick<Prisma.TransactionClient, 'organization'> = this.prisma,
+  ): Promise<string> {
+    const organization = await tx.organization.findUniqueOrThrow({
+      where: { id: organizationId },
+      select: { timezone: true },
+    });
+    return appointmentTimezone(organization.timezone);
+  }
 
   // 1. List active services for an eligible business/branch
   async getServicesForBranch(branchId: string) {
@@ -99,6 +136,7 @@ export class AppointmentsService {
     startTime: Date;
     endTime: Date;
     timezone: string;
+    slotToken?: string;
     customerNotes?: string;
     locationType?: ServiceLocationType;
     customerAddressId?: string;
@@ -143,6 +181,36 @@ export class AppointmentsService {
         );
       }
 
+      const timezone = appointmentTimezone(org.timezone);
+      if (data.slotToken) {
+        assertSlot(
+          data.slotToken,
+          service,
+          timezone,
+          branch.operatingHours,
+          data.startTime,
+          data.endTime,
+        );
+        const date = DateTime.fromJSDate(data.startTime, {
+          zone: timezone,
+        }).toISODate();
+        if (!date || data.startTime.getTime() <= Date.now()) throw staleSlot();
+        const availability = await this.availabilityService.getAvailability(
+          service.id,
+          date,
+          undefined,
+          tx,
+        );
+        const start = data.startTime.toISOString();
+        const end = data.endTime.toISOString();
+        if (
+          !availability.availableSlots.some(
+            ({ startsAt, endsAt }) => startsAt === start && endsAt === end,
+          )
+        ) {
+          throw staleSlot();
+        }
+      }
       if (data.startTime < new Date()) {
         throw new BadRequestException('Appointment cannot be in the past');
       }
@@ -255,21 +323,23 @@ export class AppointmentsService {
       }
 
       // 3. Validate capacity and availability for requested time using the unified availability engine
-      const validation = await this.availabilityService.validateBookingSlot(
-        tx,
-        {
-          branchId: data.branchId,
-          serviceId: data.serviceId,
-          startTime: data.startTime,
-          endTime: data.endTime,
-          timezone: data.timezone,
-        },
-      );
-
-      if (!validation.isAvailable) {
-        throw new BadRequestException(
-          validation.reason || 'Time slot is no longer available',
+      if (!data.slotToken) {
+        const validation = await this.availabilityService.validateBookingSlot(
+          tx,
+          {
+            branchId: data.branchId,
+            serviceId: data.serviceId,
+            startTime: data.startTime,
+            endTime: data.endTime,
+            timezone,
+          },
         );
+
+        if (!validation.isAvailable) {
+          throw new BadRequestException(
+            validation.reason || 'Time slot is no longer available',
+          );
+        }
       }
 
       // 4. Create appointment atomically
@@ -281,7 +351,7 @@ export class AppointmentsService {
           serviceId: data.serviceId,
           startTime: data.startTime,
           endTime: data.endTime,
-          timezone: data.timezone,
+          timezone,
           customerNotes: data.customerNotes,
           status: AppointmentStatus.PENDING_APPROVAL,
           serviceName: service.name,
@@ -312,9 +382,16 @@ export class AppointmentsService {
             branchId: appointment.branchId,
             customerId: appointment.customerId,
             serviceName: appointment.serviceName,
-            startTime: (appointment.startTime ? new Date(appointment.startTime) : new Date(data.startTime)).toISOString(),
-            endTime: (appointment.endTime ? new Date(appointment.endTime) : new Date(data.endTime)).toISOString(),
+            startTime: (appointment.startTime
+              ? new Date(appointment.startTime)
+              : new Date(data.startTime)
+            ).toISOString(),
+            endTime: (appointment.endTime
+              ? new Date(appointment.endTime)
+              : new Date(data.endTime)
+            ).toISOString(),
             timezone: appointment.timezone,
+            scheduleVersion: appointment.scheduleVersion,
             price: appointment.price,
             currency: appointment.currency,
           },
@@ -334,22 +411,43 @@ export class AppointmentsService {
   }
 
   // 5. Customer Cancel
+  private async lockAppointmentForMutation(
+    tx: Prisma.TransactionClient,
+    where: Prisma.AppointmentWhereUniqueInput,
+    message: string,
+  ) {
+    const before = await tx.appointment.findUnique({ where });
+    if (!before) throw new ForbiddenException(message);
+    await lockAppointmentSchedule(tx, before.id);
+    const current = await tx.appointment.findUnique({ where });
+    if (
+      !current ||
+      current.status !== before.status ||
+      current.startTime.getTime() !== before.startTime.getTime() ||
+      current.endTime.getTime() !== before.endTime.getTime()
+    ) {
+      throw new ConflictException(
+        'Appointment changed while the request was in progress',
+      );
+    }
+    return current;
+  }
+
   async cancelCustomerAppointment(
     appointmentId: string,
     customerId: string,
     reason: string,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
-      const appointment = await tx.appointment.findUnique({
-        where: { id: appointmentId },
-      });
-
-      if (!appointment || appointment.customerId !== customerId) {
-        throw new ForbiddenException('Cannot cancel this appointment');
-      }
+      const appointment = await this.lockAppointmentForMutation(
+        tx,
+        { id: appointmentId, customerId },
+        'Cannot cancel this appointment',
+      );
       if (
-        appointment.status === AppointmentStatus.CANCELLED ||
-        appointment.status === AppointmentStatus.COMPLETED
+        appointment.status !== AppointmentStatus.PENDING_APPROVAL &&
+        appointment.status !== AppointmentStatus.CONFIRMED &&
+        appointment.status !== AppointmentStatus.IN_PROGRESS
       ) {
         throw new BadRequestException('Invalid status transition');
       }
@@ -384,6 +482,7 @@ export class AppointmentsService {
                 )?.userId || null
               : null,
             serviceName: appointment.serviceName,
+            scheduleVersion: appointment.scheduleVersion,
             cancellationReason: reason || 'Customer cancelled appointment',
           },
           status: OutboxStatus.PENDING,
@@ -414,10 +513,29 @@ export class AppointmentsService {
     return result;
   }
 
+  private businessAppointmentScope(
+    scope: AppointmentBusinessScope,
+    branchId?: string,
+  ): { organizationId: string; branchId?: string | { in: string[] } } {
+    if (!scope.organizationId) {
+      throw new ForbiddenException('Organization required');
+    }
+    if (branchId && scope.branchIds && !scope.branchIds.includes(branchId)) {
+      throw new ForbiddenException(
+        'Cannot manage appointments for this branch',
+      );
+    }
+    const branchFilter =
+      branchId ?? (scope.branchIds && { in: [...scope.branchIds] });
+    return { organizationId: scope.organizationId, branchId: branchFilter };
+  }
+
   // 6. Business List Appointments
-  async getBusinessAppointments(organizationId: string, branchId?: string) {
-    const where: Prisma.AppointmentWhereInput = { organizationId };
-    if (branchId) where.branchId = branchId;
+  async getBusinessAppointments(
+    scope: AppointmentBusinessScope,
+    branchId?: string,
+  ) {
+    const where = this.businessAppointmentScope(scope, branchId);
 
     return this.prisma.appointment.findMany({
       where,
@@ -445,19 +563,20 @@ export class AppointmentsService {
           },
         },
         service: true,
-        branch: { select: { id: true, name: true, address: true, phone: true } },
+        branch: {
+          select: { id: true, name: true, address: true, phone: true },
+        },
         customerAddress: true,
       },
     });
   }
 
   // 7. Business List Pending
-  async getPendingRequests(organizationId: string, branchId?: string) {
-    const where: Prisma.AppointmentWhereInput = {
-      organizationId,
+  async getPendingRequests(scope: AppointmentBusinessScope, branchId?: string) {
+    const where = {
+      ...this.businessAppointmentScope(scope, branchId),
       status: AppointmentStatus.PENDING_APPROVAL,
     };
-    if (branchId) where.branchId = branchId;
 
     return this.prisma.appointment.findMany({
       where,
@@ -473,37 +592,57 @@ export class AppointmentsService {
           },
         },
         service: true,
-        branch: { select: { id: true, name: true, address: true, phone: true } },
+        branch: {
+          select: { id: true, name: true, address: true, phone: true },
+        },
         customerAddress: true,
       },
     });
   }
 
+  private assertActiveProfessional(staff: {
+    deletedAt: Date | null;
+    user: { deletedAt: Date | null; accountStatus: AccountStatus };
+  }) {
+    if (
+      staff.deletedAt ||
+      staff.user.deletedAt ||
+      staff.user.accountStatus !== AccountStatus.ACTIVE
+    ) {
+      throw new BadRequestException('Staff member is not active');
+    }
+  }
+
   // 8. Business Approve (Concurrency-safe)
   async approveAppointment(
     appointmentId: string,
-    organizationId: string,
+    actor: AppointmentBusinessActor,
     staffId: string,
-    managerId: string,
   ) {
+    const { organizationId, userId: managerId } = actor;
+    if (!staffId) throw new BadRequestException('A professional is required');
     const result = await this.prisma.$transaction(async (tx) => {
-      // 1. Lock the staff member to prevent double booking the same professional concurrently
+      const appointment = await this.lockAppointmentForMutation(
+        tx,
+        { id: appointmentId, ...this.businessAppointmentScope(actor) },
+        'Cannot manage this appointment',
+      );
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${appointment.branchId}))`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${staffId}))`;
-
-      // 2. Get and lock appointment
-      const appointment = await tx.appointment.findUnique({
-        where: { id: appointmentId },
-      });
-
-      if (!appointment || appointment.organizationId !== organizationId) {
-        throw new ForbiddenException('Cannot manage this appointment');
-      }
 
       if (appointment.status !== AppointmentStatus.PENDING_APPROVAL) {
         throw new BadRequestException(
           'Appointment is not in PENDING_APPROVAL state',
         );
       }
+
+      await this.lockProfessionalEligibility(
+        tx,
+        organizationId,
+        appointment.branchId,
+        appointment.serviceId,
+        staffId,
+      );
 
       // Verify staff qualification
       const assignment = await tx.staffServiceAssignment.findUnique({
@@ -520,110 +659,48 @@ export class AppointmentsService {
       // Verify staff member belongs to the organization and branch
       const staff = await tx.orgStaff.findUnique({
         where: { id: staffId },
-        include: { branches: true },
+        include: { branches: true, user: true },
       });
       if (!staff || staff.organizationId !== organizationId) {
         throw new ForbiddenException(
           'Staff member does not belong to this organization',
         );
       }
-      const isAssigned =
-        staff.retailBranchId === appointment.branchId ||
-        staff.branches.some((b) => b.branchId === appointment.branchId);
-      if (!isAssigned) {
+      if (!staffBelongsToBranch(staff, appointment.branchId)) {
         throw new ForbiddenException(
           'Staff member is not assigned to this branch',
         );
       }
 
-      // 3. Re-check working hours, time off, and conflicts
-      const dayOfWeek = appointment.startTime.getUTCDay();
-      const startMins =
-        appointment.startTime.getUTCHours() * 60 +
-        appointment.startTime.getUTCMinutes();
-      const endMins =
-        appointment.endTime.getUTCHours() * 60 +
-        appointment.endTime.getUTCMinutes();
+      this.assertActiveProfessional(staff);
 
-      const workingHours = await tx.staffWorkingHours.findMany({
-        where: { staffId, dayOfWeek },
-      });
-      let isWorking = false;
-      for (const w of workingHours) {
-        const [sH, sM] = w.startTime.split(':').map(Number);
-        const [eH, eM] = w.endTime.split(':').map(Number);
-        if (startMins >= sH * 60 + sM && endMins <= eH * 60 + eM) {
-          isWorking = true;
-          break;
-        }
-      }
-      if (!isWorking)
-        throw new BadRequestException('Staff member is outside working hours');
-
-      const activeTimeOffs = await tx.staffTimeOff.findMany({
-        where: {
-          staffId,
-          deletedAt: null,
-          OR: [
-            {
-              recurrence: 'NONE',
-              startTime: { lt: appointment.endTime },
-              endTime: { gt: appointment.startTime },
-            },
-            {
-              recurrence: { in: ['DAILY', 'WEEKLY', 'CUSTOM'] },
-              startTime: { lt: appointment.endTime },
-              OR: [
-                { recurrenceEnd: null },
-                { recurrenceEnd: { gte: appointment.startTime } },
-              ],
-            },
-          ],
-        },
-      });
-
-      const conflictingTimeOff = activeTimeOffs.find((to) => {
-        if (to.recurrence === 'NONE') return true;
-
-        if (appointment.endTime <= to.startTime) return false;
-        if (to.recurrenceEnd && appointment.startTime >= to.recurrenceEnd)
-          return false;
-
-        if (to.recurrence === 'WEEKLY') {
-          if (to.startTime.getUTCDay() !== appointment.startTime.getUTCDay())
-            return false;
-        }
-
-        const bStartMins =
-          to.startTime.getUTCHours() * 60 + to.startTime.getUTCMinutes();
-        const bEndMins =
-          to.endTime.getUTCHours() * 60 + to.endTime.getUTCMinutes();
-
-        if (bStartMins < bEndMins) {
-          return startMins < bEndMins && endMins > bStartMins;
-        } else {
-          return startMins < bEndMins || endMins > bStartMins;
-        }
-      });
-
-      if (conflictingTimeOff) {
+      if (appointment.startTime.getTime() <= Date.now()) {
         throw new BadRequestException(
-          `Staff member is on unavailable block (${conflictingTimeOff.type}${conflictingTimeOff.reason ? `: ${conflictingTimeOff.reason}` : ''})`,
+          'Appointment cannot be approved after its start time',
         );
       }
-
-      const staffConflict = await tx.appointment.findFirst({
-        where: {
-          staffId,
-          status: { in: ['CONFIRMED', 'IN_PROGRESS'] },
-          startTime: { lt: appointment.endTime },
-          endTime: { gt: appointment.startTime },
+      if (
+        appointment.durationMins <= 0 ||
+        appointment.endTime.getTime() - appointment.startTime.getTime() !==
+          appointment.durationMins * 60000
+      ) {
+        throw new BadRequestException('Appointment duration is invalid');
+      }
+      const validation = await this.availabilityService.validateBookingSlot(
+        tx,
+        {
+          branchId: appointment.branchId,
+          serviceId: appointment.serviceId,
+          startTime: appointment.startTime,
+          endTime: appointment.endTime,
+          requiredStaffId: staffId,
+          excludeAppointmentId: appointment.id,
+          existingPendingReservation: true,
         },
-      });
-
-      if (staffConflict) {
+      );
+      if (!validation.isAvailable) {
         throw new BadRequestException(
-          'Staff member is not available for this time',
+          'Staff member is not available for this time: ' + validation.reason,
         );
       }
 
@@ -665,7 +742,7 @@ export class AppointmentsService {
             recipientUserId: confirmed.customerId,
             scheduledFor: time24h,
             timezone: confirmed.timezone,
-            scheduleVersion: 1,
+            scheduleVersion: confirmed.scheduleVersion,
             status: ReminderStatus.SCHEDULED,
           },
         });
@@ -679,7 +756,7 @@ export class AppointmentsService {
             recipientUserId: confirmed.customerId,
             scheduledFor: time1h,
             timezone: confirmed.timezone,
-            scheduleVersion: 1,
+            scheduleVersion: confirmed.scheduleVersion,
             status: ReminderStatus.SCHEDULED,
           },
         });
@@ -696,7 +773,7 @@ export class AppointmentsService {
               recipientUserId: staffUser.userId,
               scheduledFor: time24h,
               timezone: confirmed.timezone,
-              scheduleVersion: 1,
+              scheduleVersion: confirmed.scheduleVersion,
               status: ReminderStatus.SCHEDULED,
             },
           });
@@ -710,7 +787,7 @@ export class AppointmentsService {
               recipientUserId: staffUser.userId,
               scheduledFor: time1h,
               timezone: confirmed.timezone,
-              scheduleVersion: 1,
+              scheduleVersion: confirmed.scheduleVersion,
               status: ReminderStatus.SCHEDULED,
             },
           });
@@ -751,18 +828,16 @@ export class AppointmentsService {
   // 9. Business Reject
   async rejectAppointment(
     appointmentId: string,
-    organizationId: string,
-    managerId: string,
+    actor: AppointmentBusinessActor,
     reason?: string,
   ) {
+    const { organizationId, userId: managerId } = actor;
     const result = await this.prisma.$transaction(async (tx) => {
-      const appointment = await tx.appointment.findUnique({
-        where: { id: appointmentId },
-      });
-
-      if (!appointment || appointment.organizationId !== organizationId) {
-        throw new ForbiddenException('Cannot manage this appointment');
-      }
+      const appointment = await this.lockAppointmentForMutation(
+        tx,
+        { id: appointmentId, ...this.businessAppointmentScope(actor) },
+        'Cannot manage this appointment',
+      );
       if (appointment.status !== AppointmentStatus.PENDING_APPROVAL) {
         throw new BadRequestException(
           'Appointment is not in PENDING_APPROVAL state',
@@ -790,6 +865,7 @@ export class AppointmentsService {
             organizationId,
             customerId: appointment.customerId,
             serviceName: appointment.serviceName,
+            scheduleVersion: appointment.scheduleVersion,
             rejectionReason: reason || 'Appointment declined',
           },
           status: OutboxStatus.PENDING,
@@ -819,17 +895,16 @@ export class AppointmentsService {
   // 10. General status update (with transition matrix enforcement)
   async updateAppointmentStatus(
     appointmentId: string,
-    organizationId: string,
+    actor: AppointmentBusinessActor,
     status: AppointmentStatus,
-    managerId: string,
     reason?: string,
   ) {
+    const { organizationId, userId: managerId } = actor;
     // Formal transition matrix: only permit logically valid state changes
     const ALLOWED_TRANSITIONS: Partial<
       Record<AppointmentStatus, AppointmentStatus[]>
     > = {
       [AppointmentStatus.PENDING_APPROVAL]: [
-        AppointmentStatus.CONFIRMED,
         AppointmentStatus.REJECTED,
         AppointmentStatus.CANCELLED,
       ],
@@ -850,13 +925,11 @@ export class AppointmentsService {
     };
 
     const result = await this.prisma.$transaction(async (tx) => {
-      const appointment = await tx.appointment.findUnique({
-        where: { id: appointmentId },
-      });
-
-      if (!appointment || appointment.organizationId !== organizationId) {
-        throw new ForbiddenException('Cannot manage this appointment');
-      }
+      const appointment = await this.lockAppointmentForMutation(
+        tx,
+        { id: appointmentId, ...this.businessAppointmentScope(actor) },
+        'Cannot manage this appointment',
+      );
 
       const allowedNext = ALLOWED_TRANSITIONS[appointment.status] ?? [];
       if (!allowedNext.includes(status)) {
@@ -865,7 +938,10 @@ export class AppointmentsService {
         );
       }
 
-      if (status === AppointmentStatus.CANCELLED || status === AppointmentStatus.REJECTED) {
+      if (
+        status === AppointmentStatus.CANCELLED ||
+        status === AppointmentStatus.REJECTED
+      ) {
         await tx.appointmentReminder.updateMany({
           where: { appointmentId, status: ReminderStatus.SCHEDULED },
           data: {
@@ -896,36 +972,9 @@ export class AppointmentsService {
                   )?.userId || null
                 : null,
               serviceName: appointment.serviceName,
+              scheduleVersion: appointment.scheduleVersion,
               cancellationReason: reason || `Appointment marked as ${status}`,
               rejectionReason: reason || `Appointment marked as ${status}`,
-            },
-            status: OutboxStatus.PENDING,
-          },
-        });
-      }
-
-      if (status === AppointmentStatus.CONFIRMED) {
-        await tx.notificationOutbox.create({
-          data: {
-            eventType: NotificationEventType.APPOINTMENT_CONFIRMED,
-            aggregateType: 'APPOINTMENT',
-            aggregateId: appointmentId,
-            payload: {
-              appointmentId,
-              organizationId,
-              customerId: appointment.customerId,
-              staffUserId: appointment.staffId
-                ? (
-                    await tx.orgStaff.findUnique({
-                      where: { id: appointment.staffId },
-                      select: { userId: true },
-                    })
-                  )?.userId || null
-                : null,
-              serviceName: appointment.serviceName,
-              startTime: appointment.startTime.toISOString(),
-              endTime: appointment.endTime.toISOString(),
-              timezone: appointment.timezone,
             },
             status: OutboxStatus.PENDING,
           },
@@ -956,8 +1005,7 @@ export class AppointmentsService {
     // Non-outbox statuses (IN_PROGRESS, COMPLETED, NO_SHOW) still emit status notification
     if (
       status !== AppointmentStatus.CANCELLED &&
-      status !== AppointmentStatus.REJECTED &&
-      status !== AppointmentStatus.CONFIRMED
+      status !== AppointmentStatus.REJECTED
     ) {
       this.notificationsService
         .createNotification({
@@ -975,10 +1023,6 @@ export class AppointmentsService {
       this.appointmentWhatsAppService
         .notifyAppointmentCancelled(appointmentId, reason)
         .catch((err) => console.error('Failed WA appt cancelled', err));
-    } else if (status === AppointmentStatus.CONFIRMED) {
-      this.appointmentWhatsAppService
-        .notifyAppointmentConfirmed(appointmentId)
-        .catch((err) => console.error('Failed WA appt confirmed', err));
     }
 
     return result;
@@ -987,44 +1031,85 @@ export class AppointmentsService {
   // 11. Reschedule Appointment
   async rescheduleAppointment(params: {
     appointmentId: string;
-    userId: string;
-    isBusiness: boolean;
+    actor:
+      | ({ kind: 'business' } & AppointmentBusinessActor)
+      | { kind: 'customer'; userId: string };
     newStartTime: Date;
     newEndTime: Date;
-    timezone?: string;
     reason?: string;
   }) {
-    const { appointmentId, userId, isBusiness, newStartTime, newEndTime, timezone, reason } = params;
+    const { appointmentId, actor, newStartTime, newEndTime, reason } = params;
 
+    const scope =
+      actor.kind === 'business'
+        ? this.businessAppointmentScope(actor)
+        : { customerId: actor.userId };
     const result = await this.prisma.$transaction(async (tx) => {
-      const appointment = await tx.appointment.findUnique({
-        where: { id: appointmentId },
-      });
-
-      if (!appointment) {
-        throw new NotFoundException('Appointment not found');
-      }
-
+      const appointment = await this.lockAppointmentForMutation(
+        tx,
+        { id: appointmentId, ...scope },
+        'Cannot reschedule this appointment',
+      );
       if (
-        appointment.status === AppointmentStatus.CANCELLED ||
-        appointment.status === AppointmentStatus.REJECTED ||
-        appointment.status === AppointmentStatus.COMPLETED
+        appointment.status !== AppointmentStatus.PENDING_APPROVAL &&
+        appointment.status !== AppointmentStatus.CONFIRMED
       ) {
         throw new BadRequestException(
-          `Cannot reschedule appointment in status ${appointment.status}`,
+          'Cannot reschedule appointment in status ' + appointment.status,
+        );
+      }
+      const start = newStartTime.getTime();
+      const end = newEndTime.getTime();
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start >= end ||
+        start <= Date.now()
+      ) {
+        throw new BadRequestException(
+          'Reschedule requires a valid future time range',
+        );
+      }
+      if (end - start !== appointment.durationMins * 60000) {
+        throw new BadRequestException(
+          'Reschedule must preserve the appointment duration',
+        );
+      }
+      if (
+        appointment.status === AppointmentStatus.CONFIRMED &&
+        !appointment.staffId
+      ) {
+        throw new BadRequestException(
+          'Confirmed appointment must have an assigned professional',
         );
       }
 
-      if (!isBusiness && appointment.customerId !== userId) {
-        throw new ForbiddenException('Cannot reschedule this appointment');
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${appointment.branchId}))`;
+      if (appointment.staffId) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${appointment.staffId}))`;
       }
-
-      // Check current max scheduleVersion
-      const latestReminder = await tx.appointmentReminder.findFirst({
-        where: { appointmentId },
-        orderBy: { scheduleVersion: 'desc' },
-      });
-      const newVersion = (latestReminder?.scheduleVersion || 1) + 1;
+      const validation = await this.availabilityService.validateBookingSlot(
+        tx,
+        {
+          branchId: appointment.branchId,
+          serviceId: appointment.serviceId,
+          startTime: newStartTime,
+          endTime: newEndTime,
+          requiredStaffId: appointment.staffId ?? undefined,
+          excludeAppointmentId: appointment.id,
+        },
+      );
+      if (!validation.isAvailable) {
+        throw new BadRequestException(
+          validation.reason || 'Time slot is no longer available',
+        );
+      }
+      if (
+        start === appointment.startTime.getTime() &&
+        end === appointment.endTime.getTime()
+      ) {
+        return { appointment, oldStartTime: null };
+      }
 
       // Cancel existing active reminders
       await tx.appointmentReminder.updateMany({
@@ -1041,11 +1126,11 @@ export class AppointmentsService {
         data: {
           startTime: newStartTime,
           endTime: newEndTime,
-          timezone: timezone || appointment.timezone,
+          scheduleVersion: { increment: 1 },
           statusHistory: {
             create: {
               status: appointment.status,
-              changedById: userId,
+              changedById: actor.userId,
               reason: reason || 'Appointment rescheduled',
             },
           },
@@ -1068,7 +1153,7 @@ export class AppointmentsService {
               recipientUserId: updated.customerId,
               scheduledFor: time24h,
               timezone: updated.timezone,
-              scheduleVersion: newVersion,
+              scheduleVersion: updated.scheduleVersion,
               status: ReminderStatus.SCHEDULED,
             },
           });
@@ -1082,7 +1167,7 @@ export class AppointmentsService {
               recipientUserId: updated.customerId,
               scheduledFor: time1h,
               timezone: updated.timezone,
-              scheduleVersion: newVersion,
+              scheduleVersion: updated.scheduleVersion,
               status: ReminderStatus.SCHEDULED,
             },
           });
@@ -1103,7 +1188,7 @@ export class AppointmentsService {
                   recipientUserId: staffUser.userId,
                   scheduledFor: time24h,
                   timezone: updated.timezone,
-                  scheduleVersion: newVersion,
+                  scheduleVersion: updated.scheduleVersion,
                   status: ReminderStatus.SCHEDULED,
                 },
               });
@@ -1117,7 +1202,7 @@ export class AppointmentsService {
                   recipientUserId: staffUser.userId,
                   scheduledFor: time1h,
                   timezone: updated.timezone,
-                  scheduleVersion: newVersion,
+                  scheduleVersion: updated.scheduleVersion,
                   status: ReminderStatus.SCHEDULED,
                 },
               });
@@ -1148,36 +1233,54 @@ export class AppointmentsService {
             newStartTime: newStartTime.toISOString(),
             serviceName: updated.serviceName,
             timezone: updated.timezone,
-            scheduleVersion: newVersion,
+            scheduleVersion: updated.scheduleVersion,
             reason,
           },
           status: OutboxStatus.PENDING,
         },
       });
 
-      return updated;
+      return { appointment: updated, oldStartTime: appointment.startTime };
     });
 
-    return result;
+    if (result.oldStartTime) {
+      void this.appointmentWhatsAppService
+        .notifyAppointmentRescheduled({
+          appointmentId,
+          oldStartTime: result.oldStartTime,
+          newStartTime: result.appointment.startTime,
+          timezone: result.appointment.timezone,
+        })
+        .catch((error: unknown) =>
+          console.error('Failed WA appointment reschedule', error),
+        );
+    }
+    return result.appointment;
   }
 
   // 12. Get Eligible Staff for Appointment
   async getEligibleStaffForAppointment(
     appointmentId: string,
-    organizationId: string,
+    scope: AppointmentBusinessScope,
   ) {
     const appointment = await this.prisma.appointment.findUnique({
-      where: { id: appointmentId },
+      where: { id: appointmentId, ...this.businessAppointmentScope(scope) },
       include: { service: true },
     });
 
-    if (!appointment || appointment.organizationId !== organizationId) {
+    if (!appointment) {
       throw new ForbiddenException('Cannot access this appointment');
     }
 
     // 1. Get staff assigned to this service
     const assignments = await this.prisma.staffServiceAssignment.findMany({
-      where: { serviceId: appointment.serviceId },
+      where: {
+        serviceId: appointment.serviceId,
+        staff: activeBranchStaff(
+          appointment.organizationId,
+          appointment.branchId,
+        ),
+      },
       include: {
         staff: {
           include: {
@@ -1187,74 +1290,29 @@ export class AppointmentsService {
       },
     });
 
-    const staffIds = assignments.map((a) => a.staffId);
-    if (staffIds.length === 0) return [];
-
-    const startTime = appointment.startTime;
-    const endTime = appointment.endTime;
-    const dayOfWeek = startTime.getUTCDay(); // Approximation, actual should use timezone if strictly required
-    const startMins = startTime.getUTCHours() * 60 + startTime.getUTCMinutes();
-    const endMins = endTime.getUTCHours() * 60 + endTime.getUTCMinutes();
-
-    // 2. Fetch Working Hours
-    const workingHours = await this.prisma.staffWorkingHours.findMany({
-      where: { staffId: { in: staffIds }, dayOfWeek },
-    });
-
-    // 3. Fetch Time Off
-    const timeOffs = await this.prisma.staffTimeOff.findMany({
-      where: {
-        staffId: { in: staffIds },
-        deletedAt: null,
-        startTime: { lt: endTime },
-        endTime: { gt: startTime },
-      },
-    });
-
-    // 4. Fetch Conflicts
-    const conflicts = await this.prisma.appointment.findMany({
-      where: {
-        id: { not: appointmentId },
-        staffId: { in: staffIds },
-        status: { in: ['CONFIRMED', 'IN_PROGRESS'] },
-        startTime: { lt: endTime },
-        endTime: { gt: startTime },
-      },
-    });
-
-    const results: any[] = [];
-    for (const assignment of assignments) {
-      const staff = assignment.staff;
-      const wh = workingHours.filter((w) => w.staffId === staff.id);
-
-      let isWorking = false;
-      for (const w of wh) {
-        const [sH, sM] = w.startTime.split(':').map(Number);
-        const [eH, eM] = w.endTime.split(':').map(Number);
-        if (startMins >= sH * 60 + sM && endMins <= eH * 60 + eM) {
-          isWorking = true;
-          break;
-        }
-      }
-
-      const hasTimeOff = timeOffs.some((t) => t.staffId === staff.id);
-      const hasConflict = conflicts.some((c) => c.staffId === staff.id);
-
-      results.push({
-        staffId: staff.id,
-        user: staff.user,
-        isAvailable: isWorking && !hasTimeOff && !hasConflict,
-        reason: !isWorking
-          ? 'Outside working hours'
-          : hasTimeOff
-            ? 'On time off'
-            : hasConflict
-              ? 'Has conflicting appointment'
-              : null,
-      });
-    }
-
-    return results;
+    return Promise.all(
+      assignments.map(async ({ staff }) => {
+        const validation =
+          appointment.startTime.getTime() <= Date.now()
+            ? { isAvailable: false, reason: 'Appointment has already started' }
+            : await this.availabilityService.validateBookingSlot(this.prisma, {
+                branchId: appointment.branchId,
+                serviceId: appointment.serviceId,
+                startTime: appointment.startTime,
+                endTime: appointment.endTime,
+                requiredStaffId: staff.id,
+                excludeAppointmentId: appointment.id,
+                existingPendingReservation:
+                  appointment.status === AppointmentStatus.PENDING_APPROVAL,
+              });
+        return {
+          staffId: staff.id,
+          user: staff.user,
+          isAvailable: validation.isAvailable,
+          reason: validation.reason ?? null,
+        };
+      }),
+    );
   }
 
   // 12. Business Services Management
@@ -1319,11 +1377,16 @@ export class AppointmentsService {
       locationType?: ServiceLocationType;
       staffIds?: string[];
     },
+    branchIds?: readonly string[],
   ) {
     let resolvedBranchId = data.branchId;
     if (!resolvedBranchId) {
       const defaultBranch = await this.prisma.retailBranch.findFirst({
-        where: { organizationId, isActive: true },
+        where: {
+          organizationId,
+          isActive: true,
+          id: branchIds ? { in: [...branchIds] } : undefined,
+        },
         orderBy: { createdAt: 'asc' },
       });
       if (!defaultBranch) {
@@ -1340,6 +1403,11 @@ export class AppointmentsService {
         throw new ForbiddenException('Invalid branch for this organization');
       }
     }
+
+    this.businessAppointmentScope(
+      { organizationId, branchIds },
+      resolvedBranchId,
+    );
 
     let resolvedCategoryId: string | null = null;
     if (data.categoryId) {
@@ -1388,9 +1456,19 @@ export class AppointmentsService {
       if (data.staffIds && data.staffIds.length > 0) {
         // Verify staff belong to the org
         const validStaff = await tx.orgStaff.findMany({
-          where: { id: { in: data.staffIds }, organizationId },
+          where: {
+            id: { in: data.staffIds },
+            ...(branchIds
+              ? activeBranchStaff(organizationId, resolvedBranchId)
+              : { organizationId }),
+          },
         });
 
+        if (branchIds && validStaff.length !== new Set(data.staffIds).size) {
+          throw new ForbiddenException(
+            'Cannot assign a professional outside the service branch',
+          );
+        }
         for (const staff of validStaff) {
           await tx.staffServiceAssignment.create({
             data: {
@@ -1445,6 +1523,7 @@ export class AppointmentsService {
       locationType?: ServiceLocationType;
       staffIds?: string[];
     },
+    branchIds?: readonly string[],
   ) {
     const existing = await this.prisma.businessService.findUnique({
       where: { id: serviceId },
@@ -1452,6 +1531,10 @@ export class AppointmentsService {
     if (!existing || existing.organizationId !== organizationId) {
       throw new NotFoundException('Service not found for this organization');
     }
+    this.businessAppointmentScope(
+      { organizationId, branchIds },
+      existing.branchId,
+    );
 
     const categoryUpdate: { categoryId?: string | null } = {};
     if (data.categoryId !== undefined) {
@@ -1539,9 +1622,19 @@ export class AppointmentsService {
 
         if (data.staffIds.length > 0) {
           const validStaff = await tx.orgStaff.findMany({
-            where: { id: { in: data.staffIds }, organizationId },
+            where: {
+              id: { in: data.staffIds },
+              ...(branchIds
+                ? activeBranchStaff(organizationId, existing.branchId)
+                : { organizationId }),
+            },
           });
 
+          if (branchIds && validStaff.length !== new Set(data.staffIds).size) {
+            throw new ForbiddenException(
+              'Cannot assign a professional outside the service branch',
+            );
+          }
           for (const staff of validStaff) {
             await tx.staffServiceAssignment.create({
               data: {
@@ -1581,13 +1674,21 @@ export class AppointmentsService {
     });
   }
 
-  async deleteBusinessService(organizationId: string, serviceId: string) {
+  async deleteBusinessService(
+    organizationId: string,
+    serviceId: string,
+    branchIds?: readonly string[],
+  ) {
     const existing = await this.prisma.businessService.findUnique({
       where: { id: serviceId },
     });
     if (!existing || existing.organizationId !== organizationId) {
       throw new NotFoundException('Service not found');
     }
+    this.businessAppointmentScope(
+      { organizationId, branchIds },
+      existing.branchId,
+    );
 
     const wasActive = existing.isActive && !existing.deletedAt;
 
@@ -1867,9 +1968,24 @@ export class AppointmentsService {
   }
 
   // 13. Business Staff & Availability Overview
-  async getBusinessStaff(organizationId: string) {
+  private staffDirectoryScope(
+    scope: AppointmentBusinessScope,
+  ): Prisma.OrgStaffWhereInput {
+    return {
+      organizationId: scope.organizationId,
+      deletedAt: null,
+      ...(scope.branchIds && {
+        OR: [
+          { retailBranchId: { in: [...scope.branchIds] } },
+          { branches: { some: { branchId: { in: [...scope.branchIds] } } } },
+        ],
+      }),
+    };
+  }
+
+  async getBusinessStaff(scope: AppointmentBusinessScope) {
     return this.prisma.orgStaff.findMany({
-      where: { organizationId, deletedAt: null },
+      where: this.staffDirectoryScope(scope),
       include: {
         user: {
           select: {
@@ -1912,7 +2028,13 @@ export class AppointmentsService {
         isWorking: boolean;
       }>;
     },
+    branchIds?: readonly string[],
   ) {
+    if (branchIds) {
+      throw new ForbiddenException(
+        'Organization-wide access is required to add or reactivate staff',
+      );
+    }
     const normalizedEmail = data.email.trim().toLowerCase();
 
     // Validate supplied serviceIds belong to this organization
@@ -2077,9 +2199,9 @@ export class AppointmentsService {
   }
 
   // 14. Business Customers List (Customers who booked appointments)
-  async getBusinessCustomers(organizationId: string) {
+  async getBusinessCustomers(scope: AppointmentBusinessScope) {
     const appointments = await this.prisma.appointment.findMany({
-      where: { organizationId },
+      where: this.businessAppointmentScope(scope),
       orderBy: { createdAt: 'desc' },
       include: {
         customer: {
@@ -2124,7 +2246,7 @@ export class AppointmentsService {
 
   // 14b. Customer Appointment History (Business View)
   async getCustomerAppointmentHistory(
-    organizationId: string,
+    scope: AppointmentBusinessScope,
     customerId: string,
     filters?: {
       status?: AppointmentStatus;
@@ -2133,27 +2255,10 @@ export class AppointmentsService {
       search?: string;
     },
   ) {
-    // 1. Verify customer exists
-    const customer = await this.prisma.user.findUnique({
-      where: { id: customerId },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        email: true,
-        phone: true,
-        createdAt: true,
-      },
-    });
-
-    if (!customer) {
-      throw new NotFoundException('Customer not found');
-    }
-
     // 2. Fetch all appointments for this customer in this organization
     const orgAppointments = await this.prisma.appointment.findMany({
       where: {
-        organizationId,
+        ...this.businessAppointmentScope(scope),
         customerId,
         deletedAt: null,
       },
@@ -2190,22 +2295,24 @@ export class AppointmentsService {
       },
     });
 
-    // 3. Organization isolation: if customer has no appointments in this org,
-    // verify whether customer belongs exclusively to another organization.
-    if (orgAppointments.length === 0) {
-      const otherOrgAppointmentsCount = await this.prisma.appointment.count({
-        where: {
-          customerId,
-          organizationId: { not: organizationId },
-          deletedAt: null,
-        },
-      });
+    if (!orgAppointments.length) {
+      throw new NotFoundException('Customer history not found');
+    }
 
-      if (otherOrgAppointmentsCount > 0) {
-        throw new ForbiddenException(
-          'Customer does not belong to this business organization',
-        );
-      }
+    const customer = await this.prisma.user.findUnique({
+      where: { id: customerId },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        createdAt: true,
+      },
+    });
+
+    if (!customer) {
+      throw new NotFoundException('Customer history not found');
     }
 
     // 4. Calculate summary metrics from actual appointments
@@ -2230,6 +2337,12 @@ export class AppointmentsService {
       ).length,
     };
 
+    // Business-history filters use today's organization calendar. Appointment
+    // display remains tied to each record's immutable booking timezone.
+    const filterTimezone = await this.getOrganizationTimezone(
+      scope.organizationId,
+    );
+
     // 5. Apply filters if provided
     let filteredAppointments = orgAppointments;
 
@@ -2239,18 +2352,17 @@ export class AppointmentsService {
       );
     }
 
-    if (filters?.startDate) {
-      const start = new Date(filters.startDate);
+    if (filters?.startDate || filters?.endDate) {
+      const from = filters.startDate
+        ? businessDate(filters.startDate, filterTimezone).toMillis()
+        : -Infinity;
+      const until = filters.endDate
+        ? businessDate(filters.endDate, filterTimezone)
+            .plus({ days: 1 })
+            .toMillis()
+        : Infinity;
       filteredAppointments = filteredAppointments.filter(
-        (a) => new Date(a.startTime) >= start,
-      );
-    }
-
-    if (filters?.endDate) {
-      const end = new Date(filters.endDate);
-      end.setHours(23, 59, 59, 999);
-      filteredAppointments = filteredAppointments.filter(
-        (a) => new Date(a.startTime) <= end,
+        (a) => a.startTime.getTime() >= from && a.startTime.getTime() < until,
       );
     }
 
@@ -2271,17 +2383,19 @@ export class AppointmentsService {
       customer,
       summary,
       appointments: filteredAppointments,
+      filterTimezone,
     };
   }
 
   // 15. Time Off / Availability Blocks Management (Phase 5)
   async getTimeOffBlocks(
-    organizationId: string,
+    scope: AppointmentBusinessScope,
     filters?: { staffId?: string; startDate?: string; endDate?: string },
   ) {
     const where: Prisma.StaffTimeOffWhereInput = {
-      organizationId,
+      organizationId: scope.organizationId,
       deletedAt: null,
+      ...(scope.branchIds && { staff: this.staffDirectoryScope(scope) }),
     };
 
     if (filters?.staffId) {
@@ -2298,29 +2412,156 @@ export class AppointmentsService {
       }
     }
 
-    return this.prisma.staffTimeOff.findMany({
+    const blocks = await this.prisma.staffTimeOff.findMany({
       where,
       orderBy: { startTime: 'asc' },
       include: {
         staff: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                email: true,
-              },
-            },
+          select: {
+            id: true,
+            retailBranchId: true,
+            branches: { select: { branchId: true } },
+            user: { select: { id: true, firstName: true, lastName: true } },
           },
         },
       },
     });
+    const canViewDetails =
+      scope.organizationRole === UserRole.ADMIN ||
+      scope.permissions?.includes('appointments.time_off.view_details') ===
+        true;
+    return blocks.flatMap((block) => {
+      const staffBranchIds = new Set(
+        block.staff.branches.map(({ branchId }) => branchId),
+      );
+      if (block.staff.retailBranchId)
+        staffBranchIds.add(block.staff.retailBranchId);
+      const visibleBranchIds = scope.branchIds
+        ? [...staffBranchIds].filter((branchId) =>
+            scope.branchIds?.includes(branchId),
+          )
+        : [...staffBranchIds];
+      if (scope.branchIds && visibleBranchIds.length === 0) return [];
+      const detailsAuthorized =
+        canViewDetails && (!scope.branchIds || visibleBranchIds.length > 0);
+      return [
+        {
+          id: block.id,
+          organizationId: block.organizationId,
+          staffId: block.staffId,
+          branchIds: visibleBranchIds,
+          startTime: block.startTime,
+          endTime: block.endTime,
+          timezone: block.timezone,
+          recurrence: block.recurrence,
+          recurrenceEnd: block.recurrenceEnd,
+          staff: {
+            id: block.staff.id,
+            user: {
+              id: block.staff.user.id,
+              firstName: block.staff.user.firstName,
+              lastName: block.staff.user.lastName,
+            },
+          },
+          ...(detailsAuthorized
+            ? {
+                type: block.type,
+                reason: block.reason,
+                createdById: block.createdById,
+              }
+            : {}),
+        },
+      ];
+    });
+  }
+
+  private async assertStaffScheduleScope(
+    tx: Prisma.TransactionClient,
+    scope: AppointmentBusinessScope,
+    staffId: string,
+  ): Promise<void> {
+    if (scope.branchIds) {
+      await tx.$executeRaw`
+        SELECT id FROM "OrgStaff"
+        WHERE id = ${staffId} AND "organizationId" = ${scope.organizationId} FOR UPDATE
+      `;
+      await tx.$executeRaw`
+        SELECT "staffId" FROM "OrgStaffBranch" WHERE "staffId" = ${staffId} FOR SHARE
+      `;
+    }
+    const staff = await tx.orgStaff.findUnique({
+      where: {
+        id: staffId,
+        organizationId: scope.organizationId,
+        deletedAt: null,
+      },
+      select: {
+        retailBranchId: true,
+        branches: { select: { branchId: true } },
+      },
+    });
+    if (!staff) {
+      throw new ForbiddenException(
+        'Staff member does not belong to this organization',
+      );
+    }
+    if (scope.branchIds) {
+      const staffBranches = staff.branches.map(({ branchId }) => branchId);
+      if (staff.retailBranchId) staffBranches.push(staff.retailBranchId);
+      if (
+        !staffBranches.length ||
+        staffBranches.some((branchId) => !scope.branchIds?.includes(branchId))
+      ) {
+        throw new ForbiddenException(
+          'Cannot manage the schedule for this professional',
+        );
+      }
+    }
+  }
+
+  private async assertNoTimeOffConflict(
+    tx: Prisma.TransactionClient,
+    staffId: string,
+    block: {
+      startTime: Date;
+      endTime: Date;
+      timezone: string;
+      recurrence: 'NONE' | 'DAILY' | 'WEEKLY' | 'CUSTOM';
+      recurrenceEnd: Date | null;
+    },
+  ): Promise<void> {
+    const limit =
+      block.recurrence === 'NONE' ? block.endTime : block.recurrenceEnd;
+    const appointments = await tx.appointment.findMany({
+      where: {
+        staffId,
+        deletedAt: null,
+        status: {
+          in: [AppointmentStatus.CONFIRMED, AppointmentStatus.IN_PROGRESS],
+        },
+        endTime: { gt: block.startTime },
+        ...(limit && { startTime: { lt: limit } }),
+      },
+      select: { startTime: true, endTime: true },
+    });
+    if (
+      appointments.some(({ startTime, endTime }) =>
+        this.availabilityService.checkTimeOffConflict(
+          block,
+          startTime,
+          endTime,
+          block.timezone,
+        ),
+      )
+    ) {
+      throw new BadRequestException(
+        'Cannot block time: conflicting appointment exists',
+      );
+    }
   }
 
   async createTimeOffBlock(
-    organizationId: string,
-    createdById: string,
+    actor: AppointmentBusinessActor,
     data: {
       staffId: string;
       startTime: string;
@@ -2332,6 +2573,7 @@ export class AppointmentsService {
       recurrenceEnd?: string;
     },
   ) {
+    const { organizationId, userId: createdById } = actor;
     const start = new Date(data.startTime);
     const end = new Date(data.endTime);
 
@@ -2351,60 +2593,29 @@ export class AppointmentsService {
       );
     }
 
-    // Verify staff belongs to this organization
-    const staff = await this.prisma.orgStaff.findUnique({
-      where: { id: data.staffId },
-      include: {
-        user: { select: { firstName: true, lastName: true } },
-      },
-    });
-
-    if (!staff || staff.organizationId !== organizationId || staff.deletedAt) {
-      throw new ForbiddenException(
-        'Staff member does not belong to this organization',
-      );
-    }
-
     return this.prisma.$transaction(async (tx) => {
       // Concurrency lock on staff member
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${data.staffId}))`;
+      await this.assertStaffScheduleScope(tx, actor, data.staffId);
 
-      // Conflict Check: Check for overlapping CONFIRMED or IN_PROGRESS appointments
-      const conflictingAppt = await tx.appointment.findFirst({
-        where: {
-          staffId: data.staffId,
-          status: { in: ['CONFIRMED', 'IN_PROGRESS'] },
-          startTime: { lt: end },
-          endTime: { gt: start },
-        },
-        include: {
-          customer: { select: { firstName: true, lastName: true } },
-        },
-      });
-
-      if (conflictingAppt) {
-        const custName = conflictingAppt.customer
-          ? `${conflictingAppt.customer.firstName} ${conflictingAppt.customer.lastName}`
-          : 'Customer';
-        throw new BadRequestException(
-          `Cannot block time: conflicting appointment "${conflictingAppt.serviceName}" for ${custName} exists between ${conflictingAppt.startTime.toISOString()} and ${conflictingAppt.endTime.toISOString()}`,
-        );
-      }
+      const timezone = await this.getOrganizationTimezone(organizationId, tx);
+      const block = {
+        startTime: start,
+        endTime: end,
+        timezone,
+        recurrence: data.recurrence ?? 'NONE',
+        recurrenceEnd: data.recurrenceEnd ? new Date(data.recurrenceEnd) : null,
+      };
+      await this.assertNoTimeOffConflict(tx, data.staffId, block);
 
       // Create the time off block
       return tx.staffTimeOff.create({
         data: {
           organizationId,
           staffId: data.staffId,
-          startTime: start,
-          endTime: end,
-          timezone: data.timezone || 'Australia/Sydney',
+          ...block,
           type: data.type || 'LEAVE',
           reason: data.reason?.trim() || null,
-          recurrence: data.recurrence || 'NONE',
-          recurrenceEnd: data.recurrenceEnd
-            ? new Date(data.recurrenceEnd)
-            : null,
           createdById,
         },
         include: {
@@ -2426,7 +2637,7 @@ export class AppointmentsService {
   }
 
   async updateTimeOffBlock(
-    organizationId: string,
+    scope: AppointmentBusinessScope,
     id: string,
     data: {
       startTime?: string;
@@ -2438,28 +2649,11 @@ export class AppointmentsService {
       recurrenceEnd?: string;
     },
   ) {
-    const existing = await this.prisma.staffTimeOff.findUnique({
-      where: { id },
-    });
+    const { organizationId } = scope;
+    const where = { id, organizationId, deletedAt: null };
+    const before = await this.prisma.staffTimeOff.findUnique({ where });
 
-    if (
-      !existing ||
-      existing.organizationId !== organizationId ||
-      existing.deletedAt
-    ) {
-      throw new NotFoundException('Time off block not found');
-    }
-
-    const start = data.startTime
-      ? new Date(data.startTime)
-      : existing.startTime;
-    const end = data.endTime ? new Date(data.endTime) : existing.endTime;
-
-    if (start >= end) {
-      throw new BadRequestException(
-        'Start time must be strictly before end time',
-      );
-    }
+    if (!before) throw new NotFoundException('Time off block not found');
 
     if (data.recurrence === 'CUSTOM') {
       throw new BadRequestException(
@@ -2468,44 +2662,46 @@ export class AppointmentsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      // Concurrency lock on staff member
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${existing.staffId}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${before.staffId}))`;
+      const existing = await tx.staffTimeOff.findUnique({ where });
+      if (!existing) throw new NotFoundException('Time off block not found');
+      await this.assertStaffScheduleScope(tx, scope, existing.staffId);
 
-      // Revalidate conflicts if time window changed
-      if (data.startTime || data.endTime) {
-        const conflict = await tx.appointment.findFirst({
-          where: {
-            staffId: existing.staffId,
-            status: { in: ['CONFIRMED', 'IN_PROGRESS'] },
-            startTime: { lt: end },
-            endTime: { gt: start },
-          },
-        });
-
-        if (conflict) {
-          throw new BadRequestException(
-            `Cannot update time off: conflicting appointment exists between ${conflict.startTime.toISOString()} and ${conflict.endTime.toISOString()}`,
-          );
-        }
+      const block = {
+        startTime: data.startTime
+          ? new Date(data.startTime)
+          : existing.startTime,
+        endTime: data.endTime ? new Date(data.endTime) : existing.endTime,
+        timezone: existing.timezone,
+        recurrence: data.recurrence ?? existing.recurrence,
+        recurrenceEnd:
+          data.recurrenceEnd === undefined
+            ? existing.recurrenceEnd
+            : data.recurrenceEnd
+              ? new Date(data.recurrenceEnd)
+              : null,
+      };
+      if (!(block.startTime < block.endTime)) {
+        throw new BadRequestException(
+          'Start time must be strictly before end time',
+        );
+      }
+      if (
+        data.startTime ||
+        data.endTime ||
+        data.recurrence ||
+        data.recurrenceEnd !== undefined
+      ) {
+        await this.assertNoTimeOffConflict(tx, existing.staffId, block);
       }
 
       return tx.staffTimeOff.update({
-        where: { id },
+        where,
         data: {
-          ...(data.startTime ? { startTime: start } : {}),
-          ...(data.endTime ? { endTime: end } : {}),
-          ...(data.timezone ? { timezone: data.timezone } : {}),
+          ...block,
           ...(data.type ? { type: data.type } : {}),
           ...(data.reason !== undefined
             ? { reason: data.reason?.trim() || null }
-            : {}),
-          ...(data.recurrence ? { recurrence: data.recurrence } : {}),
-          ...(data.recurrenceEnd !== undefined
-            ? {
-              recurrenceEnd: data.recurrenceEnd
-                ? new Date(data.recurrenceEnd)
-                : null,
-            }
             : {}),
         },
         include: {
@@ -2526,10 +2722,10 @@ export class AppointmentsService {
     });
   }
 
-  async deleteTimeOffBlock(organizationId: string, id: string) {
-    const existing = await this.prisma.staffTimeOff.findUnique({
-      where: { id },
-    });
+  async deleteTimeOffBlock(scope: AppointmentBusinessScope, id: string) {
+    const { organizationId } = scope;
+    const where = { id, organizationId, deletedAt: null };
+    const existing = await this.prisma.staffTimeOff.findUnique({ where });
 
     if (
       !existing ||
@@ -2542,8 +2738,12 @@ export class AppointmentsService {
     // Soft delete inside transaction with advisory lock
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${existing.staffId}))`;
+      await this.assertStaffScheduleScope(tx, scope, existing.staffId);
+      if (!(await tx.staffTimeOff.findUnique({ where }))) {
+        throw new NotFoundException('Time off block not found');
+      }
       await tx.staffTimeOff.update({
-        where: { id },
+        where,
         data: {
           deletedAt: new Date(),
         },
@@ -2554,9 +2754,30 @@ export class AppointmentsService {
   }
 
   // 16. Offline Appointment Booking (Workflow B)
-  async createOfflineAppointment(
+  private async lockProfessionalEligibility(
+    tx: Prisma.TransactionClient,
     organizationId: string,
-    createdById: string,
+    branchId: string,
+    serviceId: string,
+    staffId: string,
+  ): Promise<void> {
+    // Keep eligibility stable even when these rows are edited outside Appointments.
+    await tx.$executeRaw`SELECT id FROM "BusinessService" WHERE id = ${serviceId} FOR SHARE`;
+    await tx.$executeRaw`
+      SELECT staff.id FROM "OrgStaff" staff JOIN "User" account ON account.id = staff."userId"
+      WHERE staff.id = ${staffId} AND staff."organizationId" = ${organizationId} FOR SHARE
+    `;
+    await tx.$executeRaw`
+      SELECT "staffId" FROM "OrgStaffBranch" WHERE "staffId" = ${staffId} AND "branchId" = ${branchId} FOR SHARE
+    `;
+    await tx.$executeRaw`
+      SELECT "staffId" FROM "StaffServiceAssignment"
+      WHERE "staffId" = ${staffId} AND "serviceId" = ${serviceId} FOR SHARE
+    `;
+  }
+
+  async createOfflineAppointment(
+    actor: AppointmentBusinessActor,
     data: {
       branchId: string;
       serviceId: string;
@@ -2564,12 +2785,16 @@ export class AppointmentsService {
       startTime: string;
       endTime: string;
       timezone?: string;
+      overrideSchedule?: boolean;
+      overrideReason?: string;
       customerName?: string;
       customerPhone?: string;
       customerEmail?: string;
       notes?: string;
     },
   ) {
+    const { organizationId, userId: createdById } = actor;
+    this.businessAppointmentScope(actor, data.branchId);
     const start = new Date(data.startTime);
     const end = new Date(data.endTime);
 
@@ -2583,68 +2808,119 @@ export class AppointmentsService {
       );
     }
 
-    // 1. Verify service belongs to organization
-    const service = await this.prisma.businessService.findUnique({
-      where: { id: data.serviceId },
-    });
+    const overridePermission = 'appointments.offline.override_schedule';
     if (
-      !service ||
-      service.organizationId !== organizationId ||
-      service.deletedAt
+      data.overrideSchedule &&
+      !actor.permissions?.includes(overridePermission)
     ) {
-      throw new BadRequestException('Invalid service for this organization');
-    }
-
-    // 2. Verify branch belongs to organization
-    const branch = await this.prisma.retailBranch.findUnique({
-      where: { id: data.branchId },
-    });
-    if (!branch || branch.organizationId !== organizationId) {
-      throw new BadRequestException('Invalid branch for this organization');
-    }
-
-    // 3. Verify staff belongs to organization and is assigned to service
-    const staff = await this.prisma.orgStaff.findUnique({
-      where: { id: data.staffId },
-      include: { user: true },
-    });
-    if (!staff || staff.organizationId !== organizationId || staff.deletedAt) {
       throw new ForbiddenException(
-        'Staff member does not belong to this organization',
+        'Explicit offline schedule override permission is required',
       );
     }
-
-    const assignment = await this.prisma.staffServiceAssignment.findUnique({
-      where: {
-        staffId_serviceId: {
-          staffId: data.staffId,
-          serviceId: data.serviceId,
-        },
-      },
-    });
-    if (!assignment) {
+    if (!data.overrideSchedule && data.overrideReason?.trim()) {
       throw new BadRequestException(
-        'Staff member is not assigned to this service',
+        'An override reason requires an explicit schedule override',
       );
     }
+    if (data.overrideSchedule && !data.overrideReason?.trim()) {
+      throw new BadRequestException(
+        'A reason is required for an offline schedule override',
+      );
+    }
+    const scheduleOverrideReason = data.overrideReason?.trim();
 
-    // 4. Concurrency lock on staff schedule using advisory lock
     return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${data.branchId}))`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${data.staffId}))`;
+      await this.lockProfessionalEligibility(
+        tx,
+        organizationId,
+        data.branchId,
+        data.serviceId,
+        data.staffId,
+      );
 
-      // Check conflict with confirmed appointments
-      const apptConflict = await tx.appointment.findFirst({
+      // 1. Verify service belongs to organization
+      const service = await tx.businessService.findUnique({
+        where: { id: data.serviceId },
+      });
+      if (
+        !service ||
+        service.organizationId !== organizationId ||
+        service.branchId !== data.branchId ||
+        service.deletedAt
+      ) {
+        throw new BadRequestException('Invalid service for this organization');
+      }
+      if (end.getTime() - start.getTime() !== service.durationMins * 60_000) {
+        throw new BadRequestException(
+          'Offline appointment duration must match the service duration',
+        );
+      }
+
+      // 2. Verify branch belongs to organization
+      const branch = await tx.retailBranch.findUnique({
+        where: { id: data.branchId },
+      });
+      if (!branch || branch.organizationId !== organizationId) {
+        throw new BadRequestException('Invalid branch for this organization');
+      }
+
+      // 3. Verify staff belongs to organization and is assigned to service
+      const staff = await tx.orgStaff.findUnique({
+        where: { id: data.staffId },
+        include: { user: true, branches: true },
+      });
+      if (!staff || staff.organizationId !== organizationId) {
+        throw new ForbiddenException(
+          'Staff member does not belong to this organization',
+        );
+      }
+
+      if (!staffBelongsToBranch(staff, data.branchId)) {
+        throw new ForbiddenException(
+          'Staff member is not assigned to this branch',
+        );
+      }
+      this.assertActiveProfessional(staff);
+
+      const assignment = await tx.staffServiceAssignment.findUnique({
         where: {
-          staffId: data.staffId,
-          status: { in: ['CONFIRMED', 'IN_PROGRESS'] },
-          startTime: { lt: end },
-          endTime: { gt: start },
+          staffId_serviceId: {
+            staffId: data.staffId,
+            serviceId: data.serviceId,
+          },
         },
       });
-
-      if (apptConflict) {
+      if (!assignment) {
         throw new BadRequestException(
-          `Staff member already has a confirmed appointment between ${apptConflict.startTime.toISOString()} and ${apptConflict.endTime.toISOString()}`,
+          'Staff member is not assigned to this service',
+        );
+      }
+
+      const timezone = await this.getOrganizationTimezone(organizationId, tx);
+      if (!isUnambiguousScheduleInterval(start, end, timezone)) {
+        throw new BadRequestException(
+          'Appointment falls within an ambiguous local time',
+        );
+      }
+
+      const slotValidation = await this.availabilityService.validateBookingSlot(
+        tx,
+        {
+          branchId: data.branchId,
+          serviceId: data.serviceId,
+          startTime: start,
+          endTime: end,
+          timezone,
+          requiredStaffId: data.staffId,
+          allowBranchHoursOverride: Boolean(data.overrideSchedule),
+          allowStaffHoursOverride: Boolean(data.overrideSchedule),
+        },
+      );
+      if (!slotValidation.isAvailable) {
+        throw new BadRequestException(
+          slotValidation.reason || 'Offline appointment slot is unavailable',
         );
       }
 
@@ -2668,30 +2944,14 @@ export class AppointmentsService {
         },
       });
 
-      const offStartMins = start.getUTCHours() * 60 + start.getUTCMinutes();
-      const offEndMins = end.getUTCHours() * 60 + end.getUTCMinutes();
-
-      const timeOffConflict = activeTimeOffs.find((to) => {
-        if (to.recurrence === 'NONE') return true;
-
-        if (end <= to.startTime) return false;
-        if (to.recurrenceEnd && start >= to.recurrenceEnd) return false;
-
-        if (to.recurrence === 'WEEKLY') {
-          if (to.startTime.getUTCDay() !== start.getUTCDay()) return false;
-        }
-
-        const bStartMins =
-          to.startTime.getUTCHours() * 60 + to.startTime.getUTCMinutes();
-        const bEndMins =
-          to.endTime.getUTCHours() * 60 + to.endTime.getUTCMinutes();
-
-        if (bStartMins < bEndMins) {
-          return offStartMins < bEndMins && offEndMins > bStartMins;
-        } else {
-          return offStartMins < bEndMins || offEndMins > bStartMins;
-        }
-      });
+      const timeOffConflict = activeTimeOffs.find((block) =>
+        this.availabilityService.checkTimeOffConflict(
+          block,
+          start,
+          end,
+          timezone,
+        ),
+      );
 
       if (timeOffConflict) {
         throw new BadRequestException(
@@ -2733,7 +2993,7 @@ export class AppointmentsService {
           customerId,
           startTime: start,
           endTime: end,
-          timezone: data.timezone || 'Australia/Sydney',
+          timezone,
           customerNotes: data.notes
             ? `[Offline Booking] ${data.notes} (Customer: ${data.customerName || 'Walk-in'})`
             : `[Offline Booking] Customer: ${data.customerName || 'Walk-in'}${data.customerPhone ? `, Phone: ${data.customerPhone}` : ''}`,
@@ -2764,19 +3024,41 @@ export class AppointmentsService {
         },
       });
 
+      if (slotValidation.overriddenRestrictions?.length) {
+        if (!scheduleOverrideReason) {
+          throw new BadRequestException(
+            'A reason is required for an offline schedule override',
+          );
+        }
+        await tx.offlineAppointmentScheduleOverride.create({
+          data: {
+            appointmentId: offlineAppt.id,
+            branchId: data.branchId,
+            actorId: createdById,
+            reason: scheduleOverrideReason,
+            restrictions: slotValidation.overriddenRestrictions,
+          },
+        });
+      }
+
       return offlineAppt;
     });
   }
 
   // 17. Branch Operating Hours Management
-  async getBranchOperatingHours(organizationId: string, branchId: string) {
+  async getBranchOperatingHours(
+    scope: AppointmentBusinessScope,
+    branchId: string,
+  ) {
+    // Apply the same tenant and branch rules as the corresponding write route.
+    this.businessAppointmentScope(scope, branchId);
     const branch = await this.prisma.retailBranch.findUnique({
       where: { id: branchId },
     });
     if (!branch) {
       throw new NotFoundException('Branch not found');
     }
-    if (branch.organizationId !== organizationId) {
+    if (branch.organizationId !== scope.organizationId) {
       throw new ForbiddenException(
         'Branch does not belong to this organization',
       );
@@ -2788,21 +3070,11 @@ export class AppointmentsService {
   }
 
   async updateBranchOperatingHours(
-    organizationId: string,
+    scope: AppointmentBusinessScope,
     branchId: string,
     operatingHours: any[],
   ) {
-    const branch = await this.prisma.retailBranch.findUnique({
-      where: { id: branchId },
-    });
-    if (!branch) {
-      throw new NotFoundException('Branch not found');
-    }
-    if (branch.organizationId !== organizationId) {
-      throw new ForbiddenException(
-        'Branch does not belong to this organization',
-      );
-    }
+    this.businessAppointmentScope(scope, branchId);
 
     if (Array.isArray(operatingHours)) {
       for (const entry of operatingHours) {
@@ -2831,20 +3103,27 @@ export class AppointmentsService {
       }
     }
 
-    const updated = await this.prisma.retailBranch.update({
-      where: { id: branchId },
-      data: { operatingHours: operatingHours as any },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${branchId}))`;
+      const where = { id: branchId, organizationId: scope.organizationId };
+      if (!(await tx.retailBranch.findUnique({ where }))) {
+        throw new NotFoundException('Branch not found in this organization');
+      }
+      const updated = await tx.retailBranch.update({
+        where,
+        data: { operatingHours },
+      });
 
-    return {
-      branchId: updated.id,
-      operatingHours: updated.operatingHours,
-    };
+      return {
+        branchId: updated.id,
+        operatingHours: updated.operatingHours,
+      };
+    });
   }
 
   // 18. Employee Working Hours Management
   async updateStaffWorkingHours(
-    organizationId: string,
+    scope: AppointmentBusinessScope,
     staffId: string,
     dto: {
       workingHours: Array<{
@@ -2856,18 +3135,6 @@ export class AppointmentsService {
       serviceIds?: string[];
     },
   ) {
-    const staff = await this.prisma.orgStaff.findUnique({
-      where: { id: staffId },
-    });
-    if (!staff) {
-      throw new NotFoundException('Staff member not found');
-    }
-    if (staff.organizationId !== organizationId) {
-      throw new ForbiddenException(
-        'Staff member does not belong to this organization',
-      );
-    }
-
     for (const wh of dto.workingHours) {
       if (wh.isWorking) {
         const [sH, sM] = wh.startTime.split(':').map(Number);
@@ -2881,18 +3148,33 @@ export class AppointmentsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${staffId}))`;
+      await this.assertStaffScheduleScope(tx, scope, staffId);
       // 1. Update service assignments if provided, scoped strictly to this organization
       if (dto.serviceIds !== undefined) {
         await tx.staffServiceAssignment.deleteMany({
-          where: { staffId },
+          where: {
+            staffId,
+            ...(scope.branchIds && {
+              service: { branchId: { in: [...scope.branchIds] } },
+            }),
+          },
         });
 
         if (dto.serviceIds.length > 0) {
           const validServices = await tx.businessService.findMany({
-            where: { id: { in: dto.serviceIds }, organizationId },
+            where: {
+              ...this.businessAppointmentScope(scope),
+              id: { in: dto.serviceIds },
+            },
             select: { id: true },
           });
 
+          if (validServices.length !== new Set(dto.serviceIds).size) {
+            throw new ForbiddenException(
+              'Cannot manage qualifications for these services',
+            );
+          }
           for (const s of validServices) {
             await tx.staffServiceAssignment.create({
               data: {

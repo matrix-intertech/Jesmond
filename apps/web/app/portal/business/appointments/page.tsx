@@ -24,6 +24,7 @@ import {
   Home,
 } from "lucide-react";
 import { canUseBusinessCapability } from "@/utils/capabilities";
+import { businessDate, DEFAULT_APPOINTMENT_TIMEZONE, formatAppointmentTime } from "@/utils/datetime";
 import { formatAudPrice } from "@/utils/pricing";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -34,6 +35,7 @@ export default function BusinessAppointmentsDashboard() {
 
   const [loading, setLoading] = useState(true);
   const [appointments, setAppointments] = useState<any[]>([]);
+  const [timezone, setTimezone] = useState(DEFAULT_APPOINTMENT_TIMEZONE);
   const [error, setError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<
@@ -68,11 +70,15 @@ export default function BusinessAppointmentsDashboard() {
       setLoading(true);
       setError(null);
       const token = getAccessToken();
-      const res = await fetch(`${getApiUrl()}/api/v1/business-appointments`, {
-        headers: buildAuthHeaders(),
-      });
+      const [res, timezoneRes] = await Promise.all([
+        fetch("/api/v1/business-appointments", { headers: buildAuthHeaders() }),
+        fetch("/api/v1/business-appointments/timezone", { headers: buildAuthHeaders() }),
+      ]);
       if (!res.ok) throw new Error("Failed to fetch appointments");
+      if (!timezoneRes.ok) throw new Error("Failed to load the business timezone");
       const data = await res.json();
+      const settings = await timezoneRes.json() as { timezone: string };
+      setTimezone(settings.timezone);
       setAppointments(data);
     } catch (err: any) {
       setError(err.message || "An error occurred fetching appointments");
@@ -226,22 +232,13 @@ export default function BusinessAppointmentsDashboard() {
   );
 
   const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-
-  const todayAppointments = appointments.filter((a) => {
-    const d = new Date(a.startTime);
-    return (
-      d.getDate() === now.getDate() &&
-      d.getMonth() === now.getMonth() &&
-      d.getFullYear() === now.getFullYear()
-    );
-  });
+  const todayAppointments = appointments.filter((item) => businessDate(item.startTime, item.timezone || timezone) === businessDate(now, item.timezone || timezone));
 
   // Filtered appointments for List view
   const filteredAppointments = appointments.filter((a) => {
     if (statusFilter !== "ALL" && a.status !== statusFilter) return false;
     if (dateFilter) {
-      const aDate = new Date(a.startTime).toISOString().split("T")[0];
+      const aDate = businessDate(a.startTime, a.timezone || timezone);
       if (aDate !== dateFilter) return false;
     }
     if (searchQuery.trim()) {
@@ -360,7 +357,7 @@ export default function BusinessAppointmentsDashboard() {
                   Today's Schedule ({todayAppointments.length})
                 </h3>
                 <span className="text-xs font-semibold text-text-secondary">
-                  {new Date().toLocaleDateString(undefined, {
+                  {formatAppointmentTime(now, timezone, {
                     weekday: "short",
                     month: "short",
                     day: "numeric",
@@ -387,9 +384,7 @@ export default function BusinessAppointmentsDashboard() {
                         <div>
                           <div className="flex items-center gap-2 mb-1">
                             <span className="font-bold text-primary text-sm">
-                              {new Date(appt.startTime).toLocaleTimeString(
-                                undefined,
-                                {
+                              {formatAppointmentTime(appt.startTime, appt.timezone || timezone, {
                                   hour: "2-digit",
                                   minute: "2-digit",
                                 },
@@ -515,7 +510,7 @@ export default function BusinessAppointmentsDashboard() {
                           )}
                         </div>
                         <div className="text-xs text-text-secondary mt-0.5">
-                          {new Date(req.startTime).toLocaleString(undefined, {
+                          {formatAppointmentTime(req.startTime, req.timezone || timezone, {
                             weekday: "short",
                             month: "short",
                             day: "numeric",
@@ -662,9 +657,7 @@ export default function BusinessAppointmentsDashboard() {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="font-medium text-primary">
-                            {new Date(appt.startTime).toLocaleDateString(
-                              undefined,
-                              {
+                            {formatAppointmentTime(appt.startTime, appt.timezone || timezone, {
                                 month: "short",
                                 day: "numeric",
                                 year: "numeric",
@@ -672,9 +665,7 @@ export default function BusinessAppointmentsDashboard() {
                             )}
                           </div>
                           <div className="text-xs text-text-secondary">
-                            {new Date(appt.startTime).toLocaleTimeString(
-                              undefined,
-                              {
+                            {formatAppointmentTime(appt.startTime, appt.timezone || timezone, {
                                 hour: "2-digit",
                                 minute: "2-digit",
                               },
@@ -821,7 +812,7 @@ export default function BusinessAppointmentsDashboard() {
                     <div className="flex flex-wrap items-center gap-4 mt-2 text-sm text-text-secondary font-medium">
                       <span className="flex items-center gap-1.5 text-primary font-semibold">
                         <CalendarIcon size={14} className="text-accent" />
-                        {new Date(req.startTime).toLocaleString(undefined, {
+                        {formatAppointmentTime(req.startTime, req.timezone || timezone, {
                           weekday: "short",
                           month: "short",
                           day: "numeric",
@@ -936,13 +927,13 @@ export default function BusinessAppointmentsDashboard() {
                     <div className="flex items-center gap-4">
                       <div className="bg-surface-muted p-3 rounded-lg text-center min-w-[64px]">
                         <div className="text-xs font-bold text-text-secondary uppercase">
-                          {d.toLocaleString(undefined, { month: "short" })}
+                          {formatAppointmentTime(d, appt.timezone || timezone, { month: "short" })}
                         </div>
                         <div className="text-xl font-extrabold text-primary">
-                          {d.getDate()}
+                          {formatAppointmentTime(d, appt.timezone || timezone, { day: "numeric" })}
                         </div>
                         <div className="text-[10px] text-text-muted">
-                          {d.toLocaleString(undefined, { weekday: "short" })}
+                          {formatAppointmentTime(d, appt.timezone || timezone, { weekday: "short" })}
                         </div>
                       </div>
                       <div>
@@ -956,7 +947,7 @@ export default function BusinessAppointmentsDashboard() {
                         </div>
                         <div className="text-xs text-text-secondary flex items-center gap-2 mt-1">
                           <Clock size={12} />{" "}
-                          {d.toLocaleTimeString(undefined, {
+                          {formatAppointmentTime(d, appt.timezone || timezone, {
                             hour: "2-digit",
                             minute: "2-digit",
                           })}
@@ -1060,9 +1051,7 @@ export default function BusinessAppointmentsDashboard() {
               </div>
               <div className="text-sm font-medium text-primary">
                 Time:{" "}
-                {new Date(selectedAppointment.startTime).toLocaleString(
-                  undefined,
-                  {
+                {formatAppointmentTime(selectedAppointment.startTime, selectedAppointment.timezone || timezone, {
                     weekday: "short",
                     month: "short",
                     day: "numeric",
@@ -1242,7 +1231,7 @@ export default function BusinessAppointmentsDashboard() {
                     Date & Time
                   </div>
                   <div className="font-semibold text-primary mt-0.5">
-                    {new Date(viewingAppointment.startTime).toLocaleString()}
+                    {formatAppointmentTime(viewingAppointment.startTime, viewingAppointment.timezone || timezone, { dateStyle: "medium", timeStyle: "short" })}
                   </div>
                 </div>
                 <div>

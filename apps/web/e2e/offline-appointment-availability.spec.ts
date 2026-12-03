@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { formatLocalDate, getItemDateString, getItemTimeString, formatDisplayDate } from '../utils/datetime';
+import { businessDate, businessWallTimeToIso, formatAppointmentTime, formatLocalDate, getItemDateString, getItemTimeString, formatDisplayDate } from '../utils/datetime';
 
 test.describe('Business Availability & Offline Appointments Module', () => {
   test.describe('1. Date and Time Formatting Unit Logic', () => {
@@ -23,7 +23,19 @@ test.describe('Business Availability & Offline Appointments Module', () => {
     });
   });
 
+  test('converts Sydney and Brisbane business times independently of the system timezone', () => {
+    expect(businessWallTimeToIso('2026-12-07', '09:00', 'Australia/Sydney')).toBe('2026-12-06T22:00:00.000Z');
+    expect(businessWallTimeToIso('2027-07-05', '09:00', 'Australia/Sydney')).toBe('2027-07-04T23:00:00.000Z');
+    expect(businessWallTimeToIso('2026-12-07', '09:00', 'Australia/Brisbane')).toBe('2026-12-06T23:00:00.000Z');
+    expect(businessDate('2026-12-06T22:00:00Z', 'Australia/Sydney')).toBe('2026-12-07');
+    expect(formatAppointmentTime('2026-12-06T22:00:00Z', 'Australia/Sydney', { hour: 'numeric', minute: '2-digit' }))
+      .toMatch(/9:00/);
+    expect(() => businessWallTimeToIso('2027-10-03', '02:30', 'Australia/Sydney')).toThrow(/unambiguous/);
+    expect(() => businessWallTimeToIso('2027-04-04', '02:30', 'Australia/Sydney')).toThrow(/unambiguous/);
+  });
+
   test.describe('2. Browser E2E: Record Offline Appointment Modal & Calendar Visibility', () => {
+    test.use({ timezoneId: 'America/Los_Angeles' });
     const mockStaff = [
       {
         id: 'staff-1',
@@ -107,6 +119,9 @@ test.describe('Business Availability & Offline Appointments Module', () => {
         organizationId: 'org-1',
       };
 
+      await page.route('**/api/auth/session', (route: import('@playwright/test').Route) =>
+        route.fulfill({ json: { authenticated: true, user } }));
+
       const corsHeaders = {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
         'Access-Control-Allow-Origin': '*',
@@ -140,6 +155,11 @@ test.describe('Business Availability & Offline Appointments Module', () => {
             headers: corsHeaders,
             body: JSON.stringify(mockStaff),
           });
+          return;
+        }
+
+        if (url.endsWith('/business-appointments/timezone')) {
+          await route.fulfill({ json: { timezone: 'Australia/Sydney' } });
           return;
         }
 
@@ -311,9 +331,7 @@ test.describe('Business Availability & Offline Appointments Module', () => {
       const modal = page.locator('[data-testid="record-offline-appointment-modal"]');
       await expect(modal).toBeVisible();
 
-      // Today's date string YYYY-MM-DD
-      const today = new Date();
-      const todayStr = formatLocalDate(today);
+      const todayStr = '2026-12-07';
 
       // Select service
       await modal.locator('[data-testid="offline-service-select"]').selectOption('svc-1');
@@ -350,8 +368,8 @@ test.describe('Business Availability & Offline Appointments Module', () => {
       expect(lastOfflinePayload.customerPhone).toBe('0412 888 999');
       expect(lastOfflinePayload.customerEmail).toBe('michael@example.com');
       expect(lastOfflinePayload.notes).toBe('Emergency brake check');
-      expect(lastOfflinePayload.startTime).toBe(`${todayStr}T10:00:00.000Z`);
-      expect(lastOfflinePayload.endTime).toBe(`${todayStr}T11:00:00.000Z`);
+      expect(lastOfflinePayload.startTime).toBe('2026-12-06T23:00:00.000Z');
+      expect(lastOfflinePayload.endTime).toBe('2026-12-07T00:00:00.000Z');
 
       // Verify success notification is rendered
       await expect(page.getByText('Offline appointment recorded and added to calendar successfully!')).toBeVisible();
@@ -452,6 +470,24 @@ test.describe('Business Availability & Offline Appointments Module', () => {
       await page.locator('[data-testid="filter-all-staff"]').click();
       await expect(dayCol.getByText('Dave Tradie')).toBeVisible();
       await expect(dayCol.getByText('Sarah Technician')).toBeVisible();
+    });
+
+    test('business dashboard preserves the recorded timezone after the organization changes it', async ({ page }) => {
+      await setupAvailabilitySession(page);
+      await page.route('**/api/v1/business-appointments/timezone', (route) =>
+        route.fulfill({ json: { timezone: 'Australia/Brisbane' } }));
+      recordedAppointments.push({
+        id: 'tz-appointment',
+        status: 'CONFIRMED',
+        startTime: '2026-12-06T22:00:00.000Z',
+        endTime: '2026-12-06T23:00:00.000Z',
+        timezone: 'Australia/Sydney',
+        serviceName: 'Recorded timezone consultation',
+        customer: { firstName: 'Sydney', lastName: 'Customer' },
+      });
+      await page.goto('/portal/business/appointments?tab=list');
+      await expect(page.getByText(/\b0?9:00\b/).filter({ visible: true }).first()).toBeVisible();
+      await expect(page.getByText(/\b0?8:00\b/).filter({ visible: true })).toHaveCount(0);
     });
 
     test('5. Mechanics business compatibility on /portal/business/availability', async ({

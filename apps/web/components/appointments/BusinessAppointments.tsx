@@ -1,5 +1,7 @@
 'use client';
 
+import { businessDate } from '@/utils/datetime';
+
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { getApiUrl } from '@/utils/api';
 import { getAccessToken, isAuthenticated, buildAuthHeaders } from '@/utils/auth';
@@ -77,6 +79,9 @@ interface CustomerAddressItem {
 interface SlotItem {
   startTime: string;
   endTime: string;
+  startsAt?: string;
+  endsAt?: string;
+  slotToken?: string;
   isAvailable: boolean;
   reason?: string;
 }
@@ -131,20 +136,19 @@ export default function BusinessAppointments({
 
   // Calendar & Date State
   const today = useMemo(() => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  }, []);
+    return new Date(businessDate(new Date(), timezone) + 'T00:00:00Z');
+  }, [timezone]);
 
   const todayStr = useMemo(() => {
-    const y = today.getFullYear();
-    const m = String(today.getMonth() + 1).padStart(2, '0');
-    const d = String(today.getDate()).padStart(2, '0');
+    const y = today.getUTCFullYear();
+    const m = String(today.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(today.getUTCDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
   }, [today]);
 
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [calendarMonth, setCalendarMonth] = useState<Date>(
-    new Date(today.getFullYear(), today.getMonth(), 1),
+    new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)),
   );
 
   // Time Slots State
@@ -155,6 +159,7 @@ export default function BusinessAppointments({
   const [isBranchOpenToday, setIsBranchOpenToday] = useState(true);
 
   // Selection & Booking Submission
+  const [availabilityRefresh, setAvailabilityRefresh] = useState(0);
   const [selectedSlot, setSelectedSlot] = useState<SlotItem | null>(null);
   const [customerNotes, setCustomerNotes] = useState('');
   const [bookingStatus, setBookingStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
@@ -412,7 +417,7 @@ export default function BusinessAppointments({
   const isDateClosedByHours = useCallback(
     (dateObj: Date): boolean => {
       if (!branchOperatingHours || !Array.isArray(branchOperatingHours)) return false;
-      const dayOfWeek = dateObj.getDay(); // 0 is Sunday
+      const dayOfWeek = dateObj.getUTCDay(); // 0 is Sunday
       const config = branchOperatingHours.find((h: any) => h.dayOfWeek === dayOfWeek);
       if (config && config.isOpen === false) {
         return true;
@@ -440,6 +445,7 @@ export default function BusinessAppointments({
           `${getApiUrl()}/api/v1/appointments/availability?serviceId=${selectedServiceId}&date=${selectedDate}&timezone=${encodeURIComponent(
             timezone,
           )}`,
+          { cache: 'no-store' },
         );
         if (!res.ok) throw new Error('Failed to fetch availability');
         const data = await res.json();
@@ -462,7 +468,7 @@ export default function BusinessAppointments({
     }
 
     fetchAvailability();
-  }, [selectedServiceId, selectedDate, timezone, currentStep]);
+  }, [selectedServiceId, selectedDate, timezone, currentStep, availabilityRefresh]);
 
   // Step Navigation Handlers
   const handleSelectService = (id: string) => {
@@ -507,9 +513,12 @@ export default function BusinessAppointments({
     setBookingStatus('submitting');
     setBookingError(null);
 
-    const token = getAccessToken();
-    const startTimeUtc = new Date(`${selectedDate}T${selectedSlot.startTime}:00Z`).toISOString();
-    const endTimeUtc = new Date(`${selectedDate}T${selectedSlot.endTime}:00Z`).toISOString();
+    const { startsAt, endsAt, slotToken } = selectedSlot;
+    if (!startsAt || !endsAt || !slotToken) {
+      setBookingStatus('error');
+      setBookingError('Please reload the available booking times and select a slot again.');
+      return;
+    }
 
     try {
       const res = await fetch(`${getApiUrl()}/api/v1/appointments/request`, {
@@ -518,8 +527,9 @@ export default function BusinessAppointments({
         body: JSON.stringify({
           branchId,
           serviceId: selectedServiceId,
-          startTime: startTimeUtc,
-          endTime: endTimeUtc,
+          startTime: startsAt,
+          endTime: endsAt,
+          slotToken,
           timezone,
           customerNotes: customerNotes.trim() || undefined,
           locationType: effectiveLocationType,
@@ -529,6 +539,13 @@ export default function BusinessAppointments({
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
+        if (res.status === 409 && errData.code === 'REFRESH_APPOINTMENT_SLOT') {
+          setSelectedSlot(null);
+          setBookingStatus('error');
+          setBookingError('Your booking time changed or expired. Reload times and select a slot again.');
+          setAvailabilityRefresh((revision) => revision + 1);
+          return;
+        }
         throw new Error(errData.message || 'Failed to submit appointment request');
       }
 
@@ -545,10 +562,10 @@ export default function BusinessAppointments({
   const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
   const calendarDays = useMemo(() => {
-    const year = calendarMonth.getFullYear();
-    const month = calendarMonth.getMonth();
-    const firstDayIndex = new Date(year, month, 1).getDay();
-    const daysInCurrentMonth = new Date(year, month + 1, 0).getDate();
+    const year = calendarMonth.getUTCFullYear();
+    const month = calendarMonth.getUTCMonth();
+    const firstDayIndex = new Date(Date.UTC(year, month, 1)).getUTCDay();
+    const daysInCurrentMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 
     const days: Array<{
       dateString: string;
@@ -575,9 +592,9 @@ export default function BusinessAppointments({
 
     // Days in current month
     for (let d = 1; d <= daysInCurrentMonth; d++) {
-      const dObj = new Date(year, month, d);
-      const yStr = dObj.getFullYear();
-      const mStr = String(dObj.getMonth() + 1).padStart(2, '0');
+      const dObj = new Date(Date.UTC(year, month, d));
+      const yStr = dObj.getUTCFullYear();
+      const mStr = String(dObj.getUTCMonth() + 1).padStart(2, '0');
       const dStr = String(d).padStart(2, '0');
       const dateString = `${yStr}-${mStr}-${dStr}`;
 
@@ -601,18 +618,18 @@ export default function BusinessAppointments({
   }, [calendarMonth, today, selectedDate, todayStr, isDateClosedByHours]);
 
   const canNavigatePrevMonth = useMemo(() => {
-    const prev = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1);
-    const curStart = new Date(today.getFullYear(), today.getMonth(), 1);
+    const prev = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() - 1, 1));
+    const curStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
     return prev >= curStart;
   }, [calendarMonth, today]);
 
   const handlePrevMonth = () => {
     if (!canNavigatePrevMonth) return;
-    setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1));
+    setCalendarMonth(new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() - 1, 1)));
   };
 
   const handleNextMonth = () => {
-    setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1));
+    setCalendarMonth(new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 1)));
   };
 
   const handleSelectDate = (dateString: string) => {
@@ -671,7 +688,7 @@ export default function BusinessAppointments({
   // Render Success Screen
   if (bookingStatus === 'success') {
     const formattedDate = selectedDate
-      ? new Date(selectedDate + 'T00:00:00').toLocaleDateString(undefined, {
+      ? new Date(selectedDate + 'T00:00:00Z').toLocaleDateString('en-AU', { timeZone: 'UTC',
           weekday: 'long',
           month: 'long',
           day: 'numeric',
@@ -1533,7 +1550,7 @@ export default function BusinessAppointments({
                       <ChevronLeft size={16} />
                     </button>
                     <span className="text-xs font-bold text-primary min-w-[110px] text-center">
-                      {calendarMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+                      {calendarMonth.toLocaleDateString('en-AU', { timeZone: 'UTC', month: 'long', year: 'numeric' })}
                     </span>
                     <button
                       type="button"
@@ -1630,7 +1647,7 @@ export default function BusinessAppointments({
 
                   {selectedDate && (
                     <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-surface-muted text-text-secondary border border-border-subtle">
-                      {new Date(selectedDate + 'T00:00:00').toLocaleDateString(undefined, {
+                      {new Date(selectedDate + 'T00:00:00Z').toLocaleDateString('en-AU', { timeZone: 'UTC',
                         weekday: 'short',
                         month: 'short',
                         day: 'numeric',
@@ -1671,12 +1688,12 @@ export default function BusinessAppointments({
 
                     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
                       {allSlots.map((slot, sIdx) => {
-                        const isAvailable = slot.isAvailable !== false;
-                        const isSelected = selectedSlot?.startTime === slot.startTime;
+                        const isAvailable = slot.isAvailable !== false && Boolean(slot.startsAt && slot.endsAt && slot.slotToken);
+                        const isSelected = isAvailable && selectedSlot?.startsAt === slot.startsAt;
 
                         return (
                           <button
-                            key={sIdx}
+                            key={slot.startsAt ?? sIdx}
                             type="button"
                             disabled={!isAvailable}
                             onClick={() => isAvailable && setSelectedSlot(slot)}
@@ -1763,7 +1780,7 @@ export default function BusinessAppointments({
                     <span className="text-text-secondary text-xs font-medium">Date</span>
                     <span className="font-semibold text-primary text-right">
                       {selectedDate
-                        ? new Date(selectedDate + 'T00:00:00').toLocaleDateString(undefined, {
+                        ? new Date(selectedDate + 'T00:00:00Z').toLocaleDateString('en-AU', { timeZone: 'UTC',
                             weekday: 'short',
                             month: 'short',
                             day: 'numeric',

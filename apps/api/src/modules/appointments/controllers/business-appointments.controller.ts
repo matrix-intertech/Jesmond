@@ -7,11 +7,14 @@ import {
   UseGuards,
   Request,
   Query,
-  BadRequestException,
   ForbiddenException,
   Put,
 } from '@nestjs/common';
-import { AppointmentsService } from '../services/appointments.service';
+import {
+  AppointmentBusinessActor,
+  AppointmentsService,
+} from '../services/appointments.service';
+import { AuthenticatedUser } from '../../auth/types/authenticated-user';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
@@ -19,6 +22,7 @@ import { UserRole, AppointmentStatus } from '@prisma/client';
 import {
   ApproveAppointmentDto,
   RejectAppointmentDto,
+  RescheduleAppointmentDto,
   UpdateAppointmentStatusDto,
   CreateBusinessServiceDto,
   UpdateBusinessServiceDto,
@@ -35,29 +39,44 @@ import {
 import { BusinessCapabilityGuard } from '../../auth/guards/business-capability.guard';
 import { RequireCapability } from '../../auth/decorators/require-capability.decorator';
 import { BusinessCapability } from '../../auth/business-capabilities';
-import { OrgType } from '@prisma/client';
 import { SubscriptionGuard } from '../../subscriptions/guards/subscription.guard';
+import { AppointmentFeatureGateGuard } from '../guards/appointment-feature-gate.guard';
 import { RequireSubscriptionFeature } from '../../subscriptions/decorators/subscription.decorators';
 
 @Controller('business-appointments')
+@UseGuards(AppointmentFeatureGateGuard)
 export class BusinessAppointmentsController {
   constructor(private readonly appointmentsService: AppointmentsService) {}
+
+  private appointmentActor(user: AuthenticatedUser): AppointmentBusinessActor {
+    if (!user.organizationId) {
+      throw new ForbiddenException(
+        'User is not associated with an organization',
+      );
+    }
+    const branchIds = new Set(user.branchIds);
+    if (user.retailBranchId) branchIds.add(user.retailBranchId);
+    const organizationWide =
+      user.orgRole === UserRole.ADMIN || user.permissions.includes('*');
+    return {
+      userId: user.id,
+      organizationId: user.organizationId,
+      branchIds: organizationWide ? undefined : [...branchIds],
+      permissions: user.permissions,
+      organizationRole: user.orgRole ?? user.role,
+    };
+  }
 
   @UseGuards(JwtAuthGuard, RolesGuard, BusinessCapabilityGuard)
   @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Get()
   async getBusinessAppointments(
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Query('branchId') branchId?: string,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
     return this.appointmentsService.getBusinessAppointments(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       branchId,
     );
   }
@@ -67,16 +86,11 @@ export class BusinessAppointmentsController {
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Get('pending')
   async getPendingRequests(
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Query('branchId') branchId?: string,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
     return this.appointmentsService.getPendingRequests(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       branchId,
     );
   }
@@ -89,13 +103,12 @@ export class BusinessAppointmentsController {
   async approveAppointment(
     @Param('id') id: string,
     @Body() dto: ApproveAppointmentDto,
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
   ) {
     return this.appointmentsService.approveAppointment(
       id,
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       dto.staffId,
-      req.user.id,
     );
   }
 
@@ -107,12 +120,11 @@ export class BusinessAppointmentsController {
   async rejectAppointment(
     @Param('id') id: string,
     @Body() dto: RejectAppointmentDto,
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
   ) {
     return this.appointmentsService.rejectAppointment(
       id,
-      req.user.organizationId,
-      req.user.id,
+      this.appointmentActor(req.user),
       dto.reason,
     );
   }
@@ -124,13 +136,12 @@ export class BusinessAppointmentsController {
   async updateStatus(
     @Param('id') id: string,
     @Body() dto: UpdateAppointmentStatusDto,
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
   ) {
     return this.appointmentsService.updateAppointmentStatus(
       id,
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       dto.status,
-      req.user.id,
       dto.reason,
     );
   }
@@ -141,23 +152,15 @@ export class BusinessAppointmentsController {
   @Post(':id/reschedule')
   async rescheduleAppointment(
     @Param('id') id: string,
-    @Body('newStartTime') newStartTime: string,
-    @Body('newEndTime') newEndTime: string,
-    @Body('timezone') timezone: string,
-    @Body('reason') reason: string,
-    @Request() req: any,
+    @Body() dto: RescheduleAppointmentDto,
+    @Request() req: { user: AuthenticatedUser },
   ) {
-    if (!newStartTime || !newEndTime) {
-      throw new BadRequestException('newStartTime and newEndTime are required');
-    }
     return this.appointmentsService.rescheduleAppointment({
       appointmentId: id,
-      userId: req.user.id,
-      isBusiness: true,
-      newStartTime: new Date(newStartTime),
-      newEndTime: new Date(newEndTime),
-      timezone,
-      reason,
+      actor: { kind: 'business', ...this.appointmentActor(req.user) },
+      newStartTime: new Date(dto.newStartTime),
+      newEndTime: new Date(dto.newEndTime),
+      reason: dto.reason,
     });
   }
 
@@ -165,11 +168,26 @@ export class BusinessAppointmentsController {
   @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Get(':id/eligible-staff')
-  async getEligibleStaff(@Param('id') id: string, @Request() req: any) {
+  async getEligibleStaff(
+    @Param('id') id: string,
+    @Request() req: { user: AuthenticatedUser },
+  ) {
     return this.appointmentsService.getEligibleStaffForAppointment(
       id,
-      req.user.organizationId,
+      this.appointmentActor(req.user),
     );
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, BusinessCapabilityGuard)
+  @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @RequireCapability(BusinessCapability.APPOINTMENTS)
+  @Get('timezone')
+  async getTimezone(@Request() req: { user: AuthenticatedUser }) {
+    const { organizationId } = this.appointmentActor(req.user);
+    return {
+      timezone:
+        await this.appointmentsService.getOrganizationTimezone(organizationId),
+    };
   }
 
   // Services Management
@@ -200,17 +218,14 @@ export class BusinessAppointmentsController {
   @RequireSubscriptionFeature('APPOINTMENT_SERVICES', { checkUsage: true })
   @Post('services')
   async createService(
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Body() dto: CreateBusinessServiceDto,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
+    const { organizationId, branchIds } = this.appointmentActor(req.user);
     return this.appointmentsService.createBusinessService(
-      req.user.organizationId,
+      organizationId,
       dto,
+      branchIds,
     );
   }
 
@@ -220,18 +235,15 @@ export class BusinessAppointmentsController {
   @Put('services/:id')
   async updateService(
     @Param('id') id: string,
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Body() dto: UpdateBusinessServiceDto,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
+    const { organizationId, branchIds } = this.appointmentActor(req.user);
     return this.appointmentsService.updateBusinessService(
-      req.user.organizationId,
+      organizationId,
       id,
       dto,
+      branchIds,
     );
   }
 
@@ -239,15 +251,15 @@ export class BusinessAppointmentsController {
   @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Post('services/:id/delete')
-  async deleteService(@Param('id') id: string, @Request() req: any) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
+  async deleteService(
+    @Param('id') id: string,
+    @Request() req: { user: AuthenticatedUser },
+  ) {
+    const { organizationId, branchIds } = this.appointmentActor(req.user);
     return this.appointmentsService.deleteBusinessService(
-      req.user.organizationId,
+      organizationId,
       id,
+      branchIds,
     );
   }
 
@@ -353,13 +365,10 @@ export class BusinessAppointmentsController {
   @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Get('staff')
-  async getStaff(@Request() req: any) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
-    return this.appointmentsService.getBusinessStaff(req.user.organizationId);
+  async getStaff(@Request() req: { user: AuthenticatedUser }) {
+    return this.appointmentsService.getBusinessStaff(
+      this.appointmentActor(req.user),
+    );
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, BusinessCapabilityGuard, SubscriptionGuard)
@@ -367,15 +376,15 @@ export class BusinessAppointmentsController {
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @RequireSubscriptionFeature('APPOINTMENT_STAFF', { checkUsage: true })
   @Post('staff')
-  async addStaff(@Request() req: any, @Body() dto: AddBusinessStaffDto) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
+  async addStaff(
+    @Request() req: { user: AuthenticatedUser },
+    @Body() dto: AddBusinessStaffDto,
+  ) {
+    const { organizationId, branchIds } = this.appointmentActor(req.user);
     return this.appointmentsService.addBusinessStaff(
-      req.user.organizationId,
+      organizationId,
       dto,
+      branchIds,
     );
   }
 
@@ -384,14 +393,9 @@ export class BusinessAppointmentsController {
   @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Get('customers')
-  async getCustomers(@Request() req: any) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
+  async getCustomers(@Request() req: { user: AuthenticatedUser }) {
     return this.appointmentsService.getBusinessCustomers(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
     );
   }
 
@@ -402,19 +406,14 @@ export class BusinessAppointmentsController {
   @Get('customers/:customerId/history')
   async getCustomerAppointmentHistory(
     @Param('customerId') customerId: string,
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Query('status') status?: AppointmentStatus,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('search') search?: string,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
     return this.appointmentsService.getCustomerAppointmentHistory(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       customerId,
       { status, startDate, endDate, search },
     );
@@ -426,19 +425,14 @@ export class BusinessAppointmentsController {
   @Get('customers/:customerId/appointments')
   async getCustomerAppointments(
     @Param('customerId') customerId: string,
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Query('status') status?: AppointmentStatus,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('search') search?: string,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
     return this.appointmentsService.getCustomerAppointmentHistory(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       customerId,
       { status, startDate, endDate, search },
     );
@@ -450,36 +444,31 @@ export class BusinessAppointmentsController {
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Get('time-off')
   async getTimeOffBlocks(
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Query('staffId') staffId?: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
-    return this.appointmentsService.getTimeOffBlocks(req.user.organizationId, {
-      staffId,
-      startDate,
-      endDate,
-    });
+    return this.appointmentsService.getTimeOffBlocks(
+      this.appointmentActor(req.user),
+      {
+        staffId,
+        startDate,
+        endDate,
+      },
+    );
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard, BusinessCapabilityGuard)
   @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Post('time-off')
-  async createTimeOffBlock(@Request() req: any, @Body() dto: CreateTimeOffDto) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
+  async createTimeOffBlock(
+    @Request() req: { user: AuthenticatedUser },
+    @Body() dto: CreateTimeOffDto,
+  ) {
     return this.appointmentsService.createTimeOffBlock(
-      req.user.organizationId,
-      req.user.id,
+      this.appointmentActor(req.user),
       dto,
     );
   }
@@ -490,16 +479,11 @@ export class BusinessAppointmentsController {
   @Put('time-off/:id')
   async updateTimeOffBlock(
     @Param('id') id: string,
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Body() dto: UpdateTimeOffDto,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
     return this.appointmentsService.updateTimeOffBlock(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       id,
       dto,
     );
@@ -509,14 +493,12 @@ export class BusinessAppointmentsController {
   @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Post('time-off/:id/delete')
-  async deleteTimeOffBlock(@Param('id') id: string, @Request() req: any) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
+  async deleteTimeOffBlock(
+    @Param('id') id: string,
+    @Request() req: { user: AuthenticatedUser },
+  ) {
     return this.appointmentsService.deleteTimeOffBlock(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       id,
     );
   }
@@ -527,17 +509,11 @@ export class BusinessAppointmentsController {
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Post('offline')
   async createOfflineAppointment(
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Body() dto: CreateOfflineAppointmentDto,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
     return this.appointmentsService.createOfflineAppointment(
-      req.user.organizationId,
-      req.user.id,
+      this.appointmentActor(req.user),
       dto,
     );
   }
@@ -548,16 +524,12 @@ export class BusinessAppointmentsController {
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Get('branches/:branchId/operating-hours')
   async getBranchOperatingHours(
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Param('branchId') branchId: string,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
+    const actor = this.appointmentActor(req.user);
     return this.appointmentsService.getBranchOperatingHours(
-      req.user.organizationId,
+      actor,
       branchId,
     );
   }
@@ -567,17 +539,12 @@ export class BusinessAppointmentsController {
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Put('branches/:branchId/operating-hours')
   async updateBranchOperatingHours(
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Param('branchId') branchId: string,
     @Body() dto: UpdateBranchOperatingHoursDto,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
     return this.appointmentsService.updateBranchOperatingHours(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       branchId,
       dto.operatingHours,
     );
@@ -589,17 +556,12 @@ export class BusinessAppointmentsController {
   @RequireCapability(BusinessCapability.APPOINTMENTS)
   @Put('staff/:staffId/working-hours')
   async updateStaffWorkingHours(
-    @Request() req: any,
+    @Request() req: { user: AuthenticatedUser },
     @Param('staffId') staffId: string,
     @Body() dto: UpdateStaffWorkingHoursDto,
   ) {
-    if (!req.user.organizationId) {
-      throw new ForbiddenException(
-        'User is not associated with an organization',
-      );
-    }
     return this.appointmentsService.updateStaffWorkingHours(
-      req.user.organizationId,
+      this.appointmentActor(req.user),
       staffId,
       dto,
     );

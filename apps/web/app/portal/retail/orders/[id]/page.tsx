@@ -1,7 +1,7 @@
 "use client";
 import { getApiUrl } from '@/utils/api';
 
-import { useEffect, useState, useCallback } from "react";
+import { use, useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { getAccessToken, buildAuthHeaders, hasBrowserAuth } from "@/utils/auth";
 import PageHeader from "@/components/ui/PageHeader";
@@ -9,7 +9,8 @@ import RetailGuard from "@/components/retail/RetailGuard";
 import Link from "next/link";
 import { ArrowLeft, RefreshCw, Truck, ShoppingBag, Store, Globe, CheckCircle2, AlertCircle } from "lucide-react";
 
-export default function OrderDetailsPage({ params }: { params: { id: string } }) {
+export default function OrderDetailsPage({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = use(params);
  const router = useRouter();
  const [order, setOrder] = useState<any>(null);
  const [loading, setLoading] = useState(true);
@@ -23,7 +24,7 @@ export default function OrderDetailsPage({ params }: { params: { id: string } })
  const token = getAccessToken();
  if (!hasBrowserAuth()) return router.replace('/login');
  try {
- const res = await fetch(`${getApiUrl()}/api/v1/retail/orders/${params.id}`, {
+ const res = await fetch(`${getApiUrl()}/api/v1/retail/orders/${id}`, {
  headers: buildAuthHeaders()
  });
  if (res.ok) {
@@ -37,7 +38,7 @@ export default function OrderDetailsPage({ params }: { params: { id: string } })
  } finally {
  setLoading(false);
  }
- }, [params.id, router]);
+ }, [id, router]);
 
  useEffect(() => {
  fetchOrder();
@@ -48,7 +49,7 @@ export default function OrderDetailsPage({ params }: { params: { id: string } })
  setStatusFeedback(null);
  const token = getAccessToken();
  try {
- const res = await fetch(`${getApiUrl()}/api/v1/retail/orders/${params.id}/status`, {
+ const res = await fetch(`${getApiUrl()}/api/v1/retail/orders/${id}/status`, {
  method: 'PATCH',
  headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
  body: JSON.stringify({ status: newStatus })

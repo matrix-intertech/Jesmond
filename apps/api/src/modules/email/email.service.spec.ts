@@ -1,10 +1,11 @@
+import { EmailJobData } from './interfaces/email.interface';
 import { Test, TestingModule } from '@nestjs/testing';
 import { EmailService } from './email.service';
 import { EmailTemplateService } from './services/email-template.service';
 import { EmailLogService } from './services/email-log.service';
 import { NodemailerProvider } from './providers/nodemailer.provider';
 import { PrismaService } from '../prisma/prisma.service';
-import { EmailEvent, EMAIL_QUEUE_NAME } from './constants/email.constants';
+import { APPOINTMENT_EMAIL_QUEUE_NAME, EmailEvent, EMAIL_QUEUE_NAME } from './constants/email.constants';
 import { EmailNotificationStatus } from '@prisma/client';
 
 describe('EmailService', () => {
@@ -13,12 +14,23 @@ describe('EmailService', () => {
   let logService: any;
   let mailerProvider: any;
   let emailQueue: any;
+  let appointmentEmailQueue: any;
 
   beforeEach(async () => {
     prisma = {
       user: {
         findUnique: jest.fn(),
       },
+      appointmentReminder: { findUnique: jest.fn() },
+      appointment: { findUnique: jest.fn() },
+      orgStaff: { findFirst: jest.fn() },
+      notificationDelivery: {
+        findUnique: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      emailNotificationLog: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $executeRaw: jest.fn(),
+      $transaction: jest.fn((callback) => callback(prisma)),
     };
 
     logService = {
@@ -43,6 +55,7 @@ describe('EmailService', () => {
       add: jest.fn().mockResolvedValue({ id: 'job-789' }),
       getJob: jest.fn().mockResolvedValue({ remove: jest.fn().mockResolvedValue(true) }),
     };
+    appointmentEmailQueue = { add: jest.fn().mockResolvedValue({ id: 'appointment-job' }) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -52,6 +65,7 @@ describe('EmailService', () => {
         { provide: EmailLogService, useValue: logService },
         { provide: NodemailerProvider, useValue: mailerProvider },
         { provide: `BullQueue_${EMAIL_QUEUE_NAME}`, useValue: emailQueue },
+        { provide: `BullQueue_${APPOINTMENT_EMAIL_QUEUE_NAME}`, useValue: appointmentEmailQueue },
       ],
     }).compile();
 
@@ -174,6 +188,61 @@ describe('EmailService', () => {
     });
   });
 
+  describe('appointment delivery ordering at the durable claim', () => {
+    const currentAppointment = {
+      id: 'appointment-1',
+      status: 'CONFIRMED',
+      scheduleVersion: 3,
+      deletedAt: null,
+      customer: { id: 'customer-1', email: 'customer@example.com' },
+      staff: null,
+    };
+    const job: EmailJobData = {
+      options: {
+        event: EmailEvent.APPOINTMENT_CONFIRMED,
+        recipient: 'customer@example.com',
+        userId: 'customer-1',
+        relatedEntityId: 'appointment-1',
+        notificationDeliveryId: 'delivery-1',
+        idempotencyKey: 'appointment-confirmed-1',
+        metadata: { scheduleVersion: 3 },
+        variables: { customer_name: 'Customer', service_name: 'Consultation', appointment_time: '9:00 am' },
+      },
+      logId: 'log-123',
+      attempt: 1,
+    };
+
+    it('suppresses delivery when cancellation wins before the locked claim', async () => {
+      prisma.appointment.findUnique
+        .mockResolvedValueOnce(currentAppointment)
+        .mockResolvedValueOnce({ ...currentAppointment, status: 'CANCELLED' });
+      const result = await service.executeAppointmentQueuedEmail(job);
+      expect(result).toMatchObject({ success: false, status: EmailNotificationStatus.SKIPPED });
+      expect(prisma.notificationDelivery.updateMany).not.toHaveBeenCalled();
+      expect(mailerProvider.sendMail).not.toHaveBeenCalled();
+    });
+
+    it('permits handoff when the durable claim wins before cancellation', async () => {
+      prisma.appointment.findUnique
+        .mockResolvedValueOnce(currentAppointment)
+        .mockResolvedValueOnce(currentAppointment);
+      prisma.$transaction.mockImplementationOnce(async (callback: (tx: unknown) => Promise<unknown>) => {
+        const result = await callback(prisma);
+        // Model the cancelling transaction obtaining the shared lock after
+        // the claim transaction commits and before provider I/O starts.
+        currentAppointment.status = 'CANCELLED';
+        return result;
+      });
+      const result = await service.executeAppointmentQueuedEmail(job);
+      expect(prisma.notificationDelivery.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: 'delivery-1', status: 'QUEUED' }),
+        data: expect.objectContaining({ status: 'IN_FLIGHT', claimToken: expect.any(String) }),
+      }));
+      expect(mailerProvider.sendMail).toHaveBeenCalledTimes(1);
+      expect(result.success).toBe(true);
+    });
+  });
+
   describe('sendEmailAsync (Queue integration)', () => {
     it('should add job to BullMQ queue without blocking caller', async () => {
       const result = await service.sendEmailAsync({
@@ -185,7 +254,12 @@ describe('EmailService', () => {
 
       expect(result.success).toBe(true);
       expect(result.status).toBe(EmailNotificationStatus.QUEUED);
-      expect(emailQueue.add).toHaveBeenCalled();
+      expect(emailQueue.add).toHaveBeenCalledWith(
+        'send-email',
+        expect.anything(),
+        expect.objectContaining({ jobId: 'prop_list_123' }),
+      );
+      expect(appointmentEmailQueue.add).not.toHaveBeenCalled();
     });
 
     it('should support delayed reminder scheduling with delayMs', async () => {
@@ -201,7 +275,7 @@ describe('EmailService', () => {
         delayMs: 3600000,
       });
 
-      expect(emailQueue.add).toHaveBeenCalledWith(
+      expect(appointmentEmailQueue.add).toHaveBeenCalledWith(
         'send-email',
         expect.anything(),
         expect.objectContaining({
@@ -209,6 +283,42 @@ describe('EmailService', () => {
           delay: 3600000,
         }),
       );
+    });
+
+    it('fails closed when an appointment delivery record is missing', async () => {
+      prisma.notificationDelivery.findUnique.mockResolvedValue(null);
+
+      const result = await service.sendEmailAsync({
+        event: EmailEvent.APPOINTMENT_CONFIRMED,
+        recipient: 'customer@example.com',
+        notificationDeliveryId: 'missing-delivery',
+        idempotencyKey: 'missing-delivery-key',
+      });
+
+      expect(result).toMatchObject({
+        success: false,
+        status: EmailNotificationStatus.FAILED,
+        skippedReason: 'APPOINTMENT_DELIVERY_NOT_FOUND',
+      });
+      expect(appointmentEmailQueue.add).not.toHaveBeenCalled();
+      expect(emailQueue.add).not.toHaveBeenCalled();
+    });
+
+    it('does not enqueue appointment mail if durable log creation fails', async () => {
+      logService.createLog.mockRejectedValueOnce(new Error('database unavailable'));
+
+      const result = await service.sendEmailAsync({
+        event: EmailEvent.APPOINTMENT_CONFIRMED,
+        recipient: 'customer@example.com',
+        idempotencyKey: 'appointment-log-failure',
+      });
+
+      expect(result).toMatchObject({
+        success: false,
+        status: EmailNotificationStatus.FAILED,
+      });
+      expect(appointmentEmailQueue.add).not.toHaveBeenCalled();
+      expect(emailQueue.add).not.toHaveBeenCalled();
     });
 
     it('should cancel scheduled jobs when cancelScheduledJob is called', async () => {
@@ -244,135 +354,64 @@ describe('EmailService', () => {
     });
   });
 
-  describe('executeQueuedEmail (Appointment status verification)', () => {
-    it('should send appointment reminder if appointment is still CONFIRMED', async () => {
-      prisma.appointment = {
-        findUnique: jest.fn().mockResolvedValue({ id: 'appt-1', status: 'CONFIRMED' }),
-      };
+  describe('executeQueuedEmail (legacy appointment traffic)', () => {
+    const job: EmailJobData = {
+      options: {
+        event: EmailEvent.APPOINTMENT_REMINDER,
+        recipient: 'customer@example.test',
+        userId: 'customer-1',
+        relatedEntityId: 'appt-1',
+        appointmentReminder: { id: 'reminder-1', scheduleVersion: 2 },
+        variables: { appointment_time: 'Old wall time' },
+      },
+      logId: 'legacy-log',
+      attempt: 1,
+    };
 
-      const result = await service.executeQueuedEmail({
-        options: {
-          event: EmailEvent.APPOINTMENT_REMINDER,
-          recipient: 'customer@example.com',
-          relatedEntityId: 'appt-1',
-          variables: {
-            customer_name: 'John',
-            service_name: 'Haircut',
-            appointment_time: 'Tomorrow 10am',
-          },
-        },
-        logId: 'log-rem-1',
-        attempt: 1,
-      });
-
-      expect(result.success).toBe(true);
-      expect(result.status).toBe(EmailNotificationStatus.SENT);
-      expect(mailerProvider.sendMail).toHaveBeenCalled();
-      expect(logService.updateSuccess).toHaveBeenCalled();
+    const record = () => ({
+      recipientType: 'CUSTOMER',
+      reminderType: 'BEFORE_24_HOURS',
+      recipientUser: { email: 'customer@example.test', deletedAt: null },
+      status: 'SCHEDULED',
+      scheduleVersion: 2,
+      scheduledFor: new Date(Date.now() - 1000),
+      appointment: {
+        status: 'CONFIRMED', deletedAt: null, scheduleVersion: 2, customerId: 'customer-1',
+        startTime: new Date(Date.now() + 24 * 3600000),
+      },
     });
 
-    it('should skip appointment reminder if appointment was CANCELLED', async () => {
-      prisma.appointment = {
-        findUnique: jest.fn().mockResolvedValue({ id: 'appt-1', status: 'CANCELLED' }),
-      };
-
+    it('quarantines legacy appointment traffic from the general queue', async () => {
       const result = await service.executeQueuedEmail({
-        options: {
-          event: EmailEvent.APPOINTMENT_REMINDER,
-          recipient: 'customer@example.com',
-          relatedEntityId: 'appt-1',
-          variables: {
-            customer_name: 'John',
-            service_name: 'Haircut',
-            appointment_time: 'Tomorrow 10am',
-          },
-        },
-        logId: 'log-rem-1',
-        attempt: 1,
+        ...job, options: { ...job.options, appointmentReminder: undefined },
       });
-
-      expect(result.success).toBe(false);
-      expect(result.status).toBe(EmailNotificationStatus.SKIPPED);
-      expect(result.skippedReason).toBe('APPOINTMENT_STATUS_CANCELLED');
+      expect(result).toMatchObject({ skippedReason: 'MISROUTED_APPOINTMENT_EVENT' });
+      expect(prisma.appointmentReminder.findUnique).not.toHaveBeenCalled();
       expect(mailerProvider.sendMail).not.toHaveBeenCalled();
-      expect(logService.updateSkipped).toHaveBeenCalledWith(
-        'log-rem-1',
-        'Appointment not confirmed (status: CANCELLED)',
-      );
+      expect(logService.updateSkipped).toHaveBeenCalledWith('legacy-log', 'MISROUTED_APPOINTMENT_EVENT');
     });
 
-    it('should skip provider reminder if appointment was REJECTED', async () => {
-      prisma.appointment = {
-        findUnique: jest.fn().mockResolvedValue({ id: 'appt-1', status: 'REJECTED' }),
-      };
-
-      const result = await service.executeQueuedEmail({
-        options: {
-          event: EmailEvent.SERVICE_PROVIDER_APPOINTMENT_REMINDER,
-          recipient: 'provider@example.com',
-          relatedEntityId: 'appt-1',
-          variables: {
-            provider_name: 'Dr. Smith',
-            service_name: 'Consultation',
-            appointment_time: 'Tomorrow 10am',
-          },
-        },
-        logId: 'log-sp-rem-1',
-        attempt: 1,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.status).toBe(EmailNotificationStatus.SKIPPED);
-      expect(result.skippedReason).toBe('APPOINTMENT_STATUS_REJECTED');
+    it('leaves a current reminder with the durable outbox scheduler', async () => {
+      prisma.appointmentReminder.findUnique.mockResolvedValue(record());
+      await expect(service.executeQueuedEmail(job)).resolves.toMatchObject({ skippedReason: 'MISROUTED_APPOINTMENT_EVENT' });
+      expect(prisma.appointmentReminder.findUnique).not.toHaveBeenCalled();
       expect(mailerProvider.sendMail).not.toHaveBeenCalled();
+      expect(logService.updateSuccess).not.toHaveBeenCalled();
     });
 
-    it('should safely skip if appointment is missing from database', async () => {
-      prisma.appointment = {
-        findUnique: jest.fn().mockResolvedValue(null),
-      };
-
-      const result = await service.executeQueuedEmail({
-        options: {
-          event: EmailEvent.APPOINTMENT_REMINDER,
-          recipient: 'customer@example.com',
-          relatedEntityId: 'appt-missing',
-          variables: {
-            customer_name: 'John',
-            service_name: 'Haircut',
-            appointment_time: 'Tomorrow 10am',
-          },
-        },
-        logId: 'log-rem-missing',
-        attempt: 1,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.status).toBe(EmailNotificationStatus.SKIPPED);
-      expect(result.skippedReason).toBe('APPOINTMENT_NOT_FOUND');
-      expect(mailerProvider.sendMail).not.toHaveBeenCalled();
-    });
-
-    it('should safely skip if reminder event has no relatedEntityId', async () => {
-      const result = await service.executeQueuedEmail({
-        options: {
-          event: EmailEvent.APPOINTMENT_REMINDER,
-          recipient: 'customer@example.com',
-          variables: {
-            customer_name: 'John',
-            service_name: 'Haircut',
-            appointment_time: 'Tomorrow 10am',
-          },
-        },
-        logId: 'log-no-id',
-        attempt: 1,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.status).toBe(EmailNotificationStatus.SKIPPED);
-      expect(result.skippedReason).toBe('MISSING_APPOINTMENT_ID');
-      expect(mailerProvider.sendMail).not.toHaveBeenCalled();
-    });
+    it.each(['CANCELLED', 'REJECTED', 'rescheduled', 'expired', 'wrong recipient', 'missing'])(
+      'suppresses a %s queued reminder',
+      async (condition) => {
+        const current = record();
+        if (condition === 'CANCELLED' || condition === 'REJECTED') current.appointment.status = condition;
+        if (condition === 'rescheduled') current.appointment.scheduleVersion++;
+        if (condition === 'expired') current.scheduledFor = new Date(Date.now() - 16 * 60000);
+        if (condition === 'wrong recipient') current.recipientUser.email = 'other@example.test';
+        prisma.appointmentReminder.findUnique.mockResolvedValue(condition === 'missing' ? null : current);
+        await expect(service.executeQueuedEmail(job)).resolves.toMatchObject({ skippedReason: 'MISROUTED_APPOINTMENT_EVENT' });
+        expect(mailerProvider.sendMail).not.toHaveBeenCalled();
+      },
+    );
 
     it('should bypass appointment status check for non-appointment events', async () => {
       prisma.appointment = {

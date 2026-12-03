@@ -33,7 +33,23 @@ export enum EmailEvent {
 }
 
 export const EMAIL_QUEUE_NAME = 'email-notifications';
+export const APPOINTMENT_EMAIL_QUEUE_NAME = 'appointment-email-notifications';
 export const EMAIL_JOB_NAME = 'send-email';
+
+export const APPOINTMENT_EMAIL_EVENTS = new Set<EmailEvent>([
+  EmailEvent.APPOINTMENT_REQUEST_RECEIVED,
+  EmailEvent.APPOINTMENT_CONFIRMED,
+  EmailEvent.APPOINTMENT_REJECTED,
+  EmailEvent.APPOINTMENT_REMINDER,
+  EmailEvent.APPOINTMENT_REMINDER_24H,
+  EmailEvent.APPOINTMENT_REMINDER_1H,
+  EmailEvent.APPOINTMENT_CANCELLED,
+  EmailEvent.APPOINTMENT_RESCHEDULED,
+  EmailEvent.SERVICE_PROVIDER_NEW_APPOINTMENT,
+  EmailEvent.SERVICE_PROVIDER_APPOINTMENT_CONFIRMED,
+  EmailEvent.SERVICE_PROVIDER_APPOINTMENT_REMINDER,
+  EmailEvent.SERVICE_PROVIDER_APPOINTMENT_CANCELLED,
+]);
 
 /**
  * Security-critical events that must never be suppressed by optional

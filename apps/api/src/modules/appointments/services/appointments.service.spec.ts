@@ -6,13 +6,14 @@ import { AppointmentWhatsAppService } from './appointment-whatsapp.service';
 import { AppointmentEmailService } from './appointment-email.service';
 import { AvailabilityService } from './availability.service';
 import { BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
-import { AppointmentStatus } from '@prisma/client';
+import { AppointmentStatus, UserRole } from '@prisma/client';
 
 describe('AppointmentsService', () => {
   let service: AppointmentsService;
   let prisma: any;
   let waService: any;
   let emailService: any;
+  let availabilityService: any;
 
   beforeEach(async () => {
     const mockPrisma: any = {
@@ -57,6 +58,7 @@ describe('AppointmentsService', () => {
         findUnique: jest.fn(),
       },
       organization: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone: 'Australia/Sydney' }),
         findUnique: jest.fn(),
       },
       notificationOutbox: {
@@ -67,6 +69,7 @@ describe('AppointmentsService', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
+      offlineAppointmentScheduleOverride: { create: jest.fn().mockResolvedValue({}) },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -116,6 +119,7 @@ describe('AppointmentsService', () => {
     prisma = module.get<PrismaService>(PrismaService);
     waService = module.get<AppointmentWhatsAppService>(AppointmentWhatsAppService);
     emailService = module.get<AppointmentEmailService>(AppointmentEmailService);
+    availabilityService = module.get<AvailabilityService>(AvailabilityService);
   });
 
   it('should be defined', () => {
@@ -192,7 +196,7 @@ describe('AppointmentsService', () => {
           },
         ],
       });
-      expect(result.id).toBe('staff-456');
+      expect(result?.id).toBe('staff-456');
     });
 
     it('should throw BadRequestException if staff member already belongs to the organization', async () => {
@@ -271,7 +275,7 @@ describe('AppointmentsService', () => {
         where: { id: 'staff-deleted-id' },
         data: { deletedAt: null },
       });
-      expect(result.id).toBe('staff-deleted-id');
+      expect(result?.id).toBe('staff-deleted-id');
     });
   });
 
@@ -350,12 +354,107 @@ describe('AppointmentsService', () => {
   });
 
   describe('createOfflineAppointment', () => {
+    const prepareOfflineBooking = () => {
+      prisma.businessService.findUnique.mockResolvedValue({
+        id: 'svc-offline-1', branchId: 'branch-1', organizationId: 'org-1',
+        name: 'Inspection', durationMins: 60, price: 8900, currency: 'AUD', deletedAt: null,
+      });
+      prisma.retailBranch.findUnique.mockResolvedValue({ id: 'branch-1', organizationId: 'org-1' });
+      prisma.orgStaff.findUnique.mockResolvedValue({
+        id: 'staff-1', retailBranchId: 'branch-1', organizationId: 'org-1', deletedAt: null,
+        branches: [],
+        user: { accountStatus: 'ACTIVE', id: 'user-staff-1' },
+      });
+      prisma.staffServiceAssignment.findUnique.mockResolvedValue({ staffId: 'staff-1', serviceId: 'svc-offline-1' });
+      prisma.staffTimeOff.findMany.mockResolvedValue([]);
+      prisma.user.findUnique.mockResolvedValue({ id: 'walk-in' });
+      prisma.appointment.create.mockResolvedValue({
+        id: 'offline-created', status: 'CONFIRMED', startTime: new Date('2027-03-16T00:00:00Z'), endTime: new Date('2027-03-16T01:00:00Z'),
+      });
+    };
+
+    const baseOfflineData = {
+      branchId: 'branch-1', serviceId: 'svc-offline-1', staffId: 'staff-1',
+      startTime: '2027-03-16T00:00:00.000Z', endTime: '2027-03-16T01:00:00.000Z',
+    };
+
+    it('requires the explicit override permission and a reason', async () => {
+      await expect(service.createOfflineAppointment(
+        { organizationId: 'org-1', userId: 'manager-1' },
+        { ...baseOfflineData, overrideSchedule: true, overrideReason: 'Urgent customer request' },
+      )).rejects.toThrow(ForbiddenException);
+
+      await expect(service.createOfflineAppointment(
+        { organizationId: 'org-1', userId: 'manager-1', permissions: ['appointments.offline.override_schedule'] },
+        { ...baseOfflineData, overrideSchedule: true },
+      )).rejects.toThrow(BadRequestException);
+    });
+
+    it('preserves branch and organization authorization for offline bookings', async () => {
+      await expect(service.createOfflineAppointment(
+        { organizationId: 'org-1', userId: 'restricted-staff', branchIds: [] }, baseOfflineData,
+      )).rejects.toThrow(ForbiddenException);
+      prepareOfflineBooking();
+      await expect(service.createOfflineAppointment(
+        { organizationId: 'org-other', userId: 'org-manager' }, baseOfflineData,
+      )).rejects.toThrow(BadRequestException);
+      expect(prisma.appointment.create).not.toHaveBeenCalled();
+    });
+
+    it('allows an authorized schedule override and writes an audit record', async () => {
+      prepareOfflineBooking();
+      prisma.appointment.create.mockResolvedValue({ id: 'offline-created', status: 'CONFIRMED' });
+      availabilityService.validateBookingSlot.mockResolvedValue({
+        isAvailable: true, effectiveCapacity: 1,
+        overriddenRestrictions: ['BRANCH_OPERATING_HOURS', 'PROFESSIONAL_WORKING_HOURS'],
+      });
+      await service.createOfflineAppointment(
+        { organizationId: 'org-1', userId: 'manager-1', permissions: ['appointments.offline.override_schedule'] },
+        { ...baseOfflineData, overrideSchedule: true, overrideReason: 'Emergency accommodation' },
+      );
+      expect(availabilityService.validateBookingSlot).toHaveBeenCalledWith(
+        expect.anything(), expect.objectContaining({
+          requiredStaffId: 'staff-1', allowBranchHoursOverride: true, allowStaffHoursOverride: true,
+        }),
+      );
+      expect(prisma.offlineAppointmentScheduleOverride.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          appointmentId: 'offline-created', branchId: 'branch-1', actorId: 'manager-1',
+          reason: 'Emergency accommodation',
+          restrictions: ['BRANCH_OPERATING_HOURS', 'PROFESSIONAL_WORKING_HOURS'],
+        }),
+      });
+    });
+
+    it('does not allow an override to bypass time off or appointment conflicts', async () => {
+      prepareOfflineBooking();
+      availabilityService.validateBookingSlot.mockResolvedValue({
+        isAvailable: false, reason: 'Assigned professional is not eligible or available',
+      });
+      await expect(service.createOfflineAppointment(
+        { organizationId: 'org-1', userId: 'manager-1', permissions: ['appointments.offline.override_schedule'] },
+        { ...baseOfflineData, overrideSchedule: true, overrideReason: 'Urgent' },
+      )).rejects.toThrow(BadRequestException);
+      expect(prisma.appointment.create).not.toHaveBeenCalled();
+      expect(prisma.offlineAppointmentScheduleOverride.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an invalid duration even for an authorized override', async () => {
+      prepareOfflineBooking();
+      await expect(service.createOfflineAppointment(
+        { organizationId: 'org-1', userId: 'manager-1', permissions: ['appointments.offline.override_schedule'] },
+        { ...baseOfflineData, endTime: '2027-03-16T00:30:00.000Z', overrideSchedule: true, overrideReason: 'Urgent' },
+      )).rejects.toThrow('duration must match the service duration');
+      expect(prisma.appointment.create).not.toHaveBeenCalled();
+    });
+
     it('should successfully create an immediately confirmed offline appointment for walk-in customer', async () => {
       const startTime = '2026-11-20T10:00:00.000Z';
       const endTime = '2026-11-20T11:00:00.000Z';
 
       prisma.businessService.findUnique.mockResolvedValue({
         id: 'svc-offline-1',
+        branchId: 'branch-1',
         organizationId: 'org-1',
         name: 'Comprehensive Vehicle Safety Inspection',
         durationMins: 60,
@@ -371,9 +470,10 @@ describe('AppointmentsService', () => {
 
       prisma.orgStaff.findUnique.mockResolvedValue({
         id: 'staff-1',
+        retailBranchId: 'branch-1',
         organizationId: 'org-1',
         deletedAt: null,
-        user: { id: 'user-staff-1', firstName: 'John', lastName: 'Mechanic' },
+        user: { accountStatus: 'ACTIVE', id: 'user-staff-1', firstName: 'John', lastName: 'Mechanic' },
       });
 
       prisma.staffServiceAssignment.findUnique.mockResolvedValue({
@@ -408,7 +508,7 @@ describe('AppointmentsService', () => {
         customerNotes: '[Offline Booking] Urgent walk-in inspection (Customer: Dave Walkin)',
       });
 
-      const result = await service.createOfflineAppointment('org-1', 'staff-creator-1', {
+      const result = await service.createOfflineAppointment({ organizationId: 'org-1', userId: 'staff-creator-1' }, {
         branchId: 'branch-1',
         serviceId: 'svc-offline-1',
         staffId: 'staff-1',
@@ -441,7 +541,7 @@ describe('AppointmentsService', () => {
 
     it('should reject offline appointment if start time is after end time', async () => {
       await expect(
-        service.createOfflineAppointment('org-1', 'staff-creator-1', {
+        service.createOfflineAppointment({ organizationId: 'org-1', userId: 'staff-creator-1' }, {
           branchId: 'branch-1',
           serviceId: 'svc-offline-1',
           staffId: 'staff-1',
@@ -457,6 +557,7 @@ describe('AppointmentsService', () => {
 
       prisma.businessService.findUnique.mockResolvedValue({
         id: 'svc-offline-1',
+        branchId: 'branch-1',
         organizationId: 'org-1',
         name: 'Oil Change',
         durationMins: 60,
@@ -472,14 +573,19 @@ describe('AppointmentsService', () => {
 
       prisma.orgStaff.findUnique.mockResolvedValue({
         id: 'staff-1',
+        retailBranchId: 'branch-1',
         organizationId: 'org-1',
         deletedAt: null,
-        user: { id: 'user-staff-1' },
+        user: { accountStatus: 'ACTIVE', id: 'user-staff-1' },
       });
 
       prisma.staffServiceAssignment.findUnique.mockResolvedValue({
         staffId: 'staff-1',
         serviceId: 'svc-offline-1',
+      });
+      availabilityService.validateBookingSlot.mockResolvedValue({
+        isAvailable: false,
+        reason: 'Assigned professional is not eligible or available',
       });
 
       // Conflict exists
@@ -490,7 +596,7 @@ describe('AppointmentsService', () => {
       });
 
       await expect(
-        service.createOfflineAppointment('org-1', 'staff-creator-1', {
+        service.createOfflineAppointment({ organizationId: 'org-1', userId: 'staff-creator-1' }, {
           branchId: 'branch-1',
           serviceId: 'svc-offline-1',
           staffId: 'staff-1',
@@ -584,7 +690,7 @@ describe('AppointmentsService', () => {
       prisma.user.findUnique.mockResolvedValue(mockCustomer);
       prisma.appointment.findMany.mockResolvedValue(mockAppointments);
 
-      const result = await service.getCustomerAppointmentHistory('org-1', 'cust-123');
+      const result = await service.getCustomerAppointmentHistory({ organizationId: 'org-1' }, 'cust-123');
 
       expect(prisma.user.findUnique).toHaveBeenCalledWith({
         where: { id: 'cust-123' },
@@ -605,64 +711,125 @@ describe('AppointmentsService', () => {
       expect(result.appointments).toHaveLength(3);
     });
 
-    it('should throw NotFoundException if customer does not exist in User table', async () => {
-      prisma.user.findUnique.mockResolvedValue(null);
-
-      await expect(
-        service.getCustomerAppointmentHistory('org-1', 'cust-nonexistent'),
-      ).rejects.toThrow(NotFoundException);
-    });
-
-    it('should throw ForbiddenException if customer belongs exclusively to another organization', async () => {
-      prisma.user.findUnique.mockResolvedValue(mockCustomer);
-      prisma.appointment.findMany.mockResolvedValue([]);
-      prisma.appointment.count.mockResolvedValue(3); // Belongs to other orgs
-
-      await expect(
-        service.getCustomerAppointmentHistory('org-1', 'cust-123'),
-      ).rejects.toThrow(ForbiddenException);
-
-      expect(prisma.appointment.count).toHaveBeenCalledWith({
-        where: {
-          customerId: 'cust-123',
-          organizationId: { not: 'org-1' },
-          deletedAt: null,
-        },
-      });
-    });
-
-    it('should return empty appointments and 0 summary counts if customer exists with no appointments', async () => {
-      prisma.user.findUnique.mockResolvedValue(mockCustomer);
-      prisma.appointment.findMany.mockResolvedValue([]);
-      prisma.appointment.count.mockResolvedValue(0);
-
-      const result = await service.getCustomerAppointmentHistory('org-1', 'cust-123');
-
-      expect(result.customer.id).toBe('cust-123');
-      expect(result.summary.total).toBe(0);
-      expect(result.summary.completed).toBe(0);
-      expect(result.summary.upcoming).toBe(0);
-      expect(result.summary.cancelled).toBe(0);
-      expect(result.appointments).toHaveLength(0);
-    });
+    it.each(['missing', 'other-organization', 'no-appointments'])(
+      'returns the same error without loading profile fields for a %s customer',
+      async (customerId) => {
+        prisma.appointment.findMany.mockResolvedValue([]);
+        await expect(
+          service.getCustomerAppointmentHistory({ organizationId: 'org-1' }, customerId),
+        ).rejects.toThrow('Customer history not found');
+        expect(prisma.user.findUnique).not.toHaveBeenCalled();
+      },
+    );
 
     it('should apply filters correctly (status, search, date range)', async () => {
       prisma.user.findUnique.mockResolvedValue(mockCustomer);
       prisma.appointment.findMany.mockResolvedValue(mockAppointments);
 
       // Status filter
-      const completedResult = await service.getCustomerAppointmentHistory('org-1', 'cust-123', {
+      const completedResult = await service.getCustomerAppointmentHistory({ organizationId: 'org-1' }, 'cust-123', {
         status: AppointmentStatus.COMPLETED,
       });
       expect(completedResult.appointments).toHaveLength(1);
       expect(completedResult.appointments[0].id).toBe('appt-1');
 
       // Search filter
-      const searchResult = await service.getCustomerAppointmentHistory('org-1', 'cust-123', {
+      const searchResult = await service.getCustomerAppointmentHistory({ organizationId: 'org-1' }, 'cust-123', {
         search: 'Brake',
       });
       expect(searchResult.appointments).toHaveLength(1);
       expect(searchResult.appointments[0].id).toBe('appt-2');
+    });
+
+    it('filters by the current organization calendar with inclusive start and exclusive next-day end', async () => {
+      const boundaryAppointments = [
+        { ...mockAppointments[0], id: 'at-start', startTime: new Date('2027-03-15T14:00:00.000Z') },
+        { ...mockAppointments[0], id: 'before-end', startTime: new Date('2027-03-16T13:59:59.999Z') },
+        { ...mockAppointments[0], id: 'at-exclusive-end', startTime: new Date('2027-03-16T14:00:00.000Z') },
+      ];
+      prisma.organization.findUniqueOrThrow.mockResolvedValue({ timezone: 'Australia/Brisbane' });
+      prisma.user.findUnique.mockResolvedValue(mockCustomer);
+      prisma.appointment.findMany.mockResolvedValue(boundaryAppointments);
+
+      const result = await service.getCustomerAppointmentHistory(
+        { organizationId: 'org-1' }, 'cust-123', { startDate: '2027-03-16', endDate: '2027-03-16' },
+      );
+      expect(result.filterTimezone).toBe('Australia/Brisbane');
+      expect(result.appointments.map(({ id }) => id)).toEqual(['at-start', 'before-end']);
+      expect(result.appointments[0].timezone).toBe('Australia/Sydney');
+    });
+
+    it.each([
+      ['spring-forward', '2027-10-03', '2027-10-02T14:00:00.000Z', '2027-10-03T13:00:00.000Z'],
+      ['fall-back', '2027-04-04', '2027-04-03T13:00:00.000Z', '2027-04-04T14:00:00.000Z'],
+    ])('uses actual %s calendar boundaries across DST', async (_name, date, startIso, nextStartIso) => {
+      prisma.organization.findUniqueOrThrow.mockResolvedValue({ timezone: 'Australia/Sydney' });
+      prisma.user.findUnique.mockResolvedValue(mockCustomer);
+      prisma.appointment.findMany.mockResolvedValue([
+        { ...mockAppointments[0], id: 'included', startTime: new Date(startIso) },
+        { ...mockAppointments[0], id: 'exclusive', startTime: new Date(nextStartIso) },
+      ]);
+      const result = await service.getCustomerAppointmentHistory(
+        { organizationId: 'org-1' }, 'cust-123', { startDate: date, endDate: date },
+      );
+      expect(result.appointments.map(({ id }) => id)).toEqual(['included']);
+      expect(result.filterTimezone).toBe('Australia/Sydney');
+    });
+  });
+
+  describe('getTimeOffBlocks privacy', () => {
+    const block = {
+      id: 'leave-1', organizationId: 'org-1', staffId: 'shared-staff',
+      startTime: new Date('2027-03-16T00:00:00Z'), endTime: new Date('2027-03-16T01:00:00Z'),
+      timezone: 'Australia/Sydney', recurrence: 'NONE', recurrenceEnd: null,
+      type: 'LEAVE', reason: 'Private medical appointment', createdById: 'manager-1',
+      staff: {
+        id: 'shared-staff', retailBranchId: 'branch-primary',
+        branches: [{ branchId: 'branch-secondary' }],
+        user: { id: 'user-1', firstName: 'Shared', lastName: 'Professional', email: 'private@example.test' },
+      },
+    };
+
+    beforeEach(() => prisma.staffTimeOff.findMany.mockResolvedValue([block]));
+
+    it('returns a blocking interval without private details or contact data to ordinary primary-branch staff', async () => {
+      const rows = await service.getTimeOffBlocks({ organizationId: 'org-1', branchIds: ['branch-primary'] });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ branchIds: ['branch-primary'], startTime: block.startTime, endTime: block.endTime });
+      expect(rows[0]).not.toHaveProperty('reason');
+      expect(rows[0]).not.toHaveProperty('type');
+      expect(rows[0].staff.user).not.toHaveProperty('email');
+    });
+
+    it('allows an authorized secondary branch to see the shared professional block', async () => {
+      const rows = await service.getTimeOffBlocks({ organizationId: 'org-1', branchIds: ['branch-secondary'] });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].branchIds).toEqual(['branch-secondary']);
+      expect(rows[0]).not.toHaveProperty('reason');
+    });
+
+    it('hides unrelated branches and other organizations', async () => {
+      await expect(service.getTimeOffBlocks({ organizationId: 'org-1', branchIds: ['branch-unrelated'] })).resolves.toEqual([]);
+      expect(prisma.staffTimeOff.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ organizationId: 'org-1' }),
+      }));
+    });
+
+    it('returns sensitive detail only to an authorized manager in scope', async () => {
+      const rows = await service.getTimeOffBlocks({
+        organizationId: 'org-1', branchIds: ['branch-secondary'],
+        permissions: ['appointments.time_off.view_details'],
+      });
+      expect(rows[0]).toMatchObject({ reason: 'Private medical appointment', type: 'LEAVE' });
+      const adminRows = await service.getTimeOffBlocks({
+        organizationId: 'org-1', branchIds: ['branch-secondary'], organizationRole: UserRole.ADMIN,
+      });
+      expect(adminRows[0]).toMatchObject({ reason: 'Private medical appointment', type: 'LEAVE' });
+      await expect(service.getTimeOffBlocks({
+        organizationId: 'org-1', branchIds: ['branch-unrelated'],
+        organizationRole: UserRole.ADMIN,
+      })).resolves.toEqual([]);
+      await expect(service.getTimeOffBlocks({ organizationId: 'org-1', branchIds: [] })).resolves.toEqual([]);
     });
   });
 });
