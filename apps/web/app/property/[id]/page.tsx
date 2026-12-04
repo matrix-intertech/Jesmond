@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { SafeImage } from "../../../components/ui/SafeImage";
 import { PropertyImageGallery } from "../../../components/property/PropertyImageGallery";
+import { PropertyAmenities } from "../../../components/property/PropertyAmenities";
 import PropertyMap from "../../../components/ui/PropertyMap";
 import { SaveButton } from "../../../components/student/SaveButton";
 import { PropertyActions } from "../../../components/student/PropertyActions";
@@ -139,6 +140,8 @@ export default async function PropertyDetailPage({ params }: { params: Promise<{
                 <div><span className="text-text-secondary block">Furnishing</span><span className="font-semibold text-text-primary">{property.furnishingType?.replace(/_/g, ' ') || 'Not specified'}</span></div>
               </div>
             </div>
+
+            <PropertyAmenities amenities={property.amenities} />
 
             {/* Property Configuration */}
             {(property.configuration?.bedrooms || property.configuration?.bathrooms || property.configuration?.parkingSpaces || property.configuration?.balconies || property.configuration?.livingAreas || property.configuration?.kitchens) && (

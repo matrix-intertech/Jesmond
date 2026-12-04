@@ -370,6 +370,26 @@ describe('PropertiesService.getPublicProperty media', () => {
         state: { name: 'NSW', code: 'NSW' },
       },
       media: mediaList,
+      amenities: [
+        {
+          amenityId: 'a1',
+          amenity: {
+            id: 'a1',
+            name: 'High-speed WiFi',
+            category: 'General',
+            icon: null,
+          },
+        },
+        {
+          amenityId: 'a2',
+          amenity: {
+            id: 'a2',
+            name: 'Gym',
+            category: 'Wellness',
+            icon: null,
+          },
+        },
+      ],
       roomTypes: [],
       residents: [],
       houseRule: null,
@@ -377,18 +397,37 @@ describe('PropertiesService.getPublicProperty media', () => {
 
     const result = (await service.getPublicProperty(propId)) as {
       media: Array<{ id: string; propertyId: string; displayOrder: number }>;
+      amenities: Array<{ id: string; name: string; category: string }>;
     };
 
     const findCalls = prisma.property.findUnique.mock.calls as Array<
-      [{ where: Record<string, unknown>; include: { media: unknown } }]
+      [
+        {
+          where: Record<string, unknown>;
+          include: { media: unknown; amenities: unknown };
+        },
+      ]
     >;
     expect(findCalls[0][0].where).toEqual({ id: propId, status: 'PUBLISHED' });
     expect(findCalls[0][0].include.media).toEqual({
       orderBy: { displayOrder: 'asc' },
     });
+    expect(findCalls[0][0].include.amenities).toEqual({
+      select: {
+        amenityId: true,
+        amenity: {
+          select: { id: true, name: true, category: true, icon: true },
+        },
+      },
+      orderBy: { amenity: { name: 'asc' } },
+    });
     expect(result.media).toHaveLength(5);
     expect(result.media.map((m) => m.displayOrder)).toEqual([1, 2, 3, 4, 5]);
     expect(result.media.every((m) => m.propertyId === propId)).toBe(true);
+    expect(result.amenities).toEqual([
+      { id: 'a1', name: 'High-speed WiFi', category: 'General', icon: null },
+      { id: 'a2', name: 'Gym', category: 'Wellness', icon: null },
+    ]);
   });
 
   it('returns an empty media array when a property has no uploaded images', async () => {
@@ -413,6 +452,7 @@ describe('PropertiesService.getPublicProperty media', () => {
         state: { name: 'NSW', code: 'NSW' },
       },
       media: [],
+      amenities: [],
       roomTypes: [],
       residents: [],
       houseRule: null,
@@ -420,8 +460,10 @@ describe('PropertiesService.getPublicProperty media', () => {
 
     const result = (await service.getPublicProperty(propId)) as {
       media: unknown[];
+      amenities: unknown[];
     };
     expect(result.media).toEqual([]);
+    expect(result.amenities).toEqual([]);
   });
 
   it('throws NotFoundException when public property is UNLISTED (status filter excludes it)', async () => {

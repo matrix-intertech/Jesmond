@@ -1365,6 +1365,15 @@ export class PropertiesService {
           },
         },
         media: { orderBy: { displayOrder: 'asc' } },
+        amenities: {
+          select: {
+            amenityId: true,
+            amenity: {
+              select: { id: true, name: true, category: true, icon: true },
+            },
+          },
+          orderBy: { amenity: { name: 'asc' } },
+        },
         roomTypes: true,
         residents: {
           where: { deletedAt: null, isActive: true },
@@ -1451,10 +1460,14 @@ export class PropertiesService {
       };
     }
 
-    const { organization, showContactDetails, ...safeProperty } = pubProperty;
+    const { organization, showContactDetails, amenities, ...safeProperty } =
+      pubProperty;
 
     return {
       ...safeProperty,
+      amenities: (amenities || [])
+        .map((pa: any) => pa.amenity)
+        .filter(Boolean),
       provider: {
         name: organization.name,
         abn: organization.abn,
