@@ -315,3 +315,112 @@ describe('UpdatePropertyDto ValidationPipe', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('PropertiesService.getPublicProperty media', () => {
+  let service: PropertiesService;
+  let prisma: { property: { findUnique: jest.Mock } };
+
+  beforeEach(async () => {
+    prisma = {
+      property: {
+        findUnique: jest.fn(),
+      },
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PropertiesService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: StorageService, useValue: {} },
+        { provide: PropertyWhatsAppService, useValue: {} },
+        { provide: PropertyEmailService, useValue: {} },
+      ],
+    }).compile();
+
+    service = module.get<PropertiesService>(PropertiesService);
+  });
+
+  it('returns all uploaded images ordered by displayOrder for the property', async () => {
+    const propId = '1f7a28fd-3fc6-4fbc-a158-735b6c0f0674';
+    const mediaList = [1, 2, 3, 4, 5].map((order) => ({
+      id: `media-${order}`,
+      propertyId: propId,
+      url: `https://pub-test.r2.dev/properties/${propId}/${order}.png`,
+      type: 'IMAGE',
+      displayOrder: order,
+    }));
+
+    prisma.property.findUnique.mockResolvedValue({
+      id: propId,
+      name: 'Jesmond House',
+      address: '10 Main Rd',
+      status: 'PUBLISHED',
+      showContactDetails: false,
+      organization: {
+        id: 'org-1',
+        name: 'Jesmond Org',
+        abn: '12345678901',
+        settings: {},
+        isPubliclyVisible: true,
+        deletedAt: null,
+      },
+      suburb: {
+        name: 'Jesmond',
+        city: { name: 'Newcastle' },
+        state: { name: 'NSW', code: 'NSW' },
+      },
+      media: mediaList,
+      roomTypes: [],
+      residents: [],
+      houseRule: null,
+    });
+
+    const result = (await service.getPublicProperty(propId)) as {
+      media: Array<{ id: string; propertyId: string; displayOrder: number }>;
+    };
+
+    const findCalls = prisma.property.findUnique.mock.calls as Array<
+      [{ where: Record<string, unknown>; include: { media: unknown } }]
+    >;
+    expect(findCalls[0][0].where).toEqual({ id: propId, status: 'PUBLISHED' });
+    expect(findCalls[0][0].include.media).toEqual({
+      orderBy: { displayOrder: 'asc' },
+    });
+    expect(result.media).toHaveLength(5);
+    expect(result.media.map((m) => m.displayOrder)).toEqual([1, 2, 3, 4, 5]);
+    expect(result.media.every((m) => m.propertyId === propId)).toBe(true);
+  });
+
+  it('returns an empty media array when a property has no uploaded images', async () => {
+    const propId = '22222222-2222-4222-8222-222222222222';
+    prisma.property.findUnique.mockResolvedValue({
+      id: propId,
+      name: 'Empty Gallery House',
+      address: '20 Main Rd',
+      status: 'PUBLISHED',
+      showContactDetails: false,
+      organization: {
+        id: 'org-1',
+        name: 'Jesmond Org',
+        abn: '12345678901',
+        settings: {},
+        isPubliclyVisible: true,
+        deletedAt: null,
+      },
+      suburb: {
+        name: 'Jesmond',
+        city: { name: 'Newcastle' },
+        state: { name: 'NSW', code: 'NSW' },
+      },
+      media: [],
+      roomTypes: [],
+      residents: [],
+      houseRule: null,
+    });
+
+    const result = (await service.getPublicProperty(propId)) as {
+      media: unknown[];
+    };
+    expect(result.media).toEqual([]);
+  });
+});

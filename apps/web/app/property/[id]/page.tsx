@@ -4,6 +4,7 @@ import { EditorialFooter } from "../../../components/marketing/EditorialFooter";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { SafeImage } from "../../../components/ui/SafeImage";
+import { PropertyImageGallery } from "../../../components/property/PropertyImageGallery";
 import PropertyMap from "../../../components/ui/PropertyMap";
 import { SaveButton } from "../../../components/student/SaveButton";
 import { PropertyActions } from "../../../components/student/PropertyActions";
@@ -119,16 +120,10 @@ export default async function PropertyDetailPage({ params }: { params: Promise<{
           <div className="bg-surface-muted px-4 py-2 rounded-xl text-sm font-semibold text-text-primary">Managed by {property.provider?.name || "Property Provider"}</div>
         </div>
 
-        <div className="relative w-full h-[500px] rounded-[32px] overflow-hidden mb-16 bg-surface-muted">
-          <SafeImage
-            src={(property.media.length > 0) ? property.media[0].url : '/assets/property-placeholder.png'}
-            alt={property.name}
-            fill
-            priority
-            sizes="100vw"
-            className="object-cover"
-          />
-        </div>
+        <PropertyImageGallery
+          media={property.media}
+          propertyName={property.name}
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-16">
           <div className="lg:col-span-2">
