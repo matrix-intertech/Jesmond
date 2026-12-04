@@ -13,6 +13,7 @@ import {
   CreatePropertyDto,
   CreateRoomTypeDto,
   UpdateAvailabilityDto,
+  UpdatePropertyDto,
 } from '../dtos/property.dto';
 import { StorageService } from './storage.service';
 import { PropertyWhatsAppService } from './property-whatsapp.service';
@@ -142,9 +143,43 @@ export class PropertiesService {
     return runCreate(this.prisma);
   }
 
-  async updateProperty(id: string, user: any, dto: any) {
+  async updateProperty(id: string, user: any, dto: UpdatePropertyDto) {
     // getPropertyForProvider already checks ownership and pending status
-    await this.getPropertyForProvider(id, user);
+    const existingProperty = await this.getPropertyForProvider(id, user);
+
+    if (
+      dto.suburbId !== undefined &&
+      dto.suburbId !== existingProperty?.suburbId
+    ) {
+      const suburb = await this.prisma.suburb.findUnique({
+        where: { id: dto.suburbId },
+      });
+      if (!suburb) {
+        throw new NotFoundException('Suburb not found');
+      }
+    }
+
+    let mergedConfiguration = dto.configuration;
+    if (
+      dto.configuration !== undefined &&
+      dto.configuration !== null &&
+      typeof dto.configuration === 'object' &&
+      !Array.isArray(dto.configuration)
+    ) {
+      const existingConfig =
+        existingProperty?.configuration &&
+        typeof existingProperty.configuration === 'object' &&
+        !Array.isArray(existingProperty.configuration)
+          ? (existingProperty.configuration as Record<string, any>)
+          : {};
+      const sanitizedIncomingConfig = Object.fromEntries(
+        Object.entries(dto.configuration).filter(([, v]) => v !== undefined),
+      );
+      mergedConfiguration = {
+        ...existingConfig,
+        ...sanitizedIncomingConfig,
+      };
+    }
 
     if (dto.minimumStay !== undefined && dto.maximumStay !== undefined) {
       if (dto.minimumStay > dto.maximumStay) {
@@ -176,6 +211,7 @@ export class PropertiesService {
       data: {
         ...(dto.name && { name: dto.name }),
         ...(dto.address && { address: dto.address }),
+        ...(dto.suburbId !== undefined && { suburbId: dto.suburbId }),
         ...(dto.postcode && { postcode: dto.postcode }),
         ...(dto.lat !== undefined && { lat: dto.lat }),
         ...(dto.lng !== undefined && { lng: dto.lng }),
@@ -211,7 +247,7 @@ export class PropertiesService {
           hasExistingResidents: dto.hasExistingResidents,
         }),
         ...(dto.configuration !== undefined && {
-          configuration: dto.configuration,
+          configuration: mergedConfiguration,
         }),
         ...(dto.showContactDetails !== undefined && {
           showContactDetails: dto.showContactDetails,

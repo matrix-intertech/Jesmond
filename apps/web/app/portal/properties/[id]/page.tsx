@@ -13,6 +13,7 @@ import { getApiUrl, handleApiError } from '@/utils/api';
 import HierarchyManager from './HierarchyManager';
 import ResidentManager from './ResidentManager';
 import HouseRulesManager from './HouseRulesManager';
+import { buildUpdatePropertyPayload } from './property-update-payload';
 
 export default function AccommodationManagementPage() {
  const router = useRouter();
@@ -83,9 +84,9 @@ export default function AccommodationManagementPage() {
  maximumStay: data.maximumStay || '',
  maximumOccupancy: data.maximumOccupancy || '',
  pricePerWeek: data.roomTypes?.[0]?.pricePerWeek ? (data.roomTypes[0].pricePerWeek / 100).toString() : '',
- bedrooms: data.configuration?.bedrooms || '',
- bathrooms: data.configuration?.bathrooms || '',
- parkingSpaces: data.configuration?.parkingSpaces || '',
+ bedrooms: data.configuration?.bedrooms ?? '',
+ bathrooms: data.configuration?.bathrooms ?? '',
+ parkingSpaces: data.configuration?.parkingSpaces ?? '',
  showContactDetails: data.showContactDetails || false,
  });
  setSelectedAmenities(data.amenities?.map((a: any) => a.amenityId) || []);
@@ -355,28 +356,13 @@ export default function AccommodationManagementPage() {
 
  const handleUpdateProperty = async (e: React.FormEvent) => {
  e.preventDefault();
- const token = getAccessToken();
  setIsSubmitting(true);
  try {
+ const payload = buildUpdatePropertyPayload(editPropForm);
  const res = await fetch(`${getApiUrl()}/api/v1/properties/my/${id}`, {
  method: 'PUT',
  headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
- body: JSON.stringify({
- ...editPropForm,
- lat: parseFloat(editPropForm.lat),
- lng: parseFloat(editPropForm.lng),
- suburbId: editPropForm.suburbId || undefined,
- minimumStay: editPropForm.minimumStay ? parseInt(editPropForm.minimumStay as any) : undefined,
- maximumStay: editPropForm.maximumStay ? parseInt(editPropForm.maximumStay as any) : undefined,
- maximumOccupancy: editPropForm.maximumOccupancy ? parseInt(editPropForm.maximumOccupancy as any) : undefined,
- pricePerWeek: editPropForm.pricePerWeek ? Math.round(parseFloat(editPropForm.pricePerWeek as any) * 100) : undefined,
- showContactDetails: editPropForm.showContactDetails,
- configuration: {
- bedrooms: editPropForm.bedrooms ? parseInt(editPropForm.bedrooms as any) : undefined,
- bathrooms: editPropForm.bathrooms ? parseInt(editPropForm.bathrooms as any) : undefined,
- parkingSpaces: editPropForm.parkingSpaces ? parseInt(editPropForm.parkingSpaces as any) : undefined,
- }
- })
+ body: JSON.stringify(payload)
  });
  if (await handleApiError(res, onAuthError) === 'ok') {
  setToast('Property updated successfully');

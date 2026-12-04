@@ -11,6 +11,7 @@ import {
   IsEnum,
   IsISO31661Alpha2,
   ValidateIf,
+  IsObject,
 } from 'class-validator';
 import {
   PropertyListingMode,
@@ -110,8 +111,9 @@ export class CreatePropertyDto {
   @IsOptional()
   hasExistingResidents?: boolean;
 
+  @IsObject()
   @IsOptional()
-  configuration?: any;
+  configuration?: Record<string, any>;
 
   @IsNumber()
   @IsOptional()
@@ -132,6 +134,10 @@ export class UpdatePropertyDto {
   @IsOptional()
   @MaxLength(200)
   address?: string;
+
+  @IsUUID()
+  @IsOptional()
+  suburbId?: string;
 
   @IsString()
   @IsOptional()
@@ -200,8 +206,9 @@ export class UpdatePropertyDto {
   @IsOptional()
   hasExistingResidents?: boolean;
 
+  @IsObject()
   @IsOptional()
-  configuration?: any;
+  configuration?: Record<string, any>;
 
   @IsNumber()
   @IsOptional()
