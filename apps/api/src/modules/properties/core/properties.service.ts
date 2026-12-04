@@ -314,6 +314,11 @@ export class PropertiesService {
       where,
       include: {
         suburb: { select: { name: true, city: { select: { name: true } } } },
+        media: {
+          orderBy: { displayOrder: 'asc' },
+          take: 1,
+          select: { id: true, url: true, type: true, displayOrder: true },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -722,16 +727,11 @@ export class PropertiesService {
     });
   }
 
-  async submitProperty(id: string, user: any, userId: string) {
-    const property = await this.getPropertyForProvider(id, user, true);
-
-    if (property.status !== 'DRAFT') {
-      throw new BadRequestException(
-        'Only DRAFT properties can be submitted for review.',
-      );
-    }
-
-    if (property.media.length === 0) {
+  private async validatePropertyPublishRequirements(
+    property: any,
+    propertyId: string,
+  ) {
+    if (!property.media || property.media.length === 0) {
       throw new BadRequestException(
         'Property must have at least one image before submission.',
       );
@@ -739,7 +739,7 @@ export class PropertiesService {
 
     if (property.listingMode === 'MULTI_UNIT') {
       const roomTypeCount = await this.prisma.roomType.count({
-        where: { propertyId: id },
+        where: { propertyId },
       });
       if (roomTypeCount === 0) {
         throw new BadRequestException(
@@ -768,15 +768,26 @@ export class PropertiesService {
           'Maximum occupancy is required for Co-Living listings.',
         );
       }
-      // Check room information exists
       const roomTypeCount = await this.prisma.roomType.count({
-        where: { propertyId: id },
+        where: { propertyId },
       });
       if (roomTypeCount === 0)
         throw new BadRequestException(
           'At least one room type/space is required for Co-Living listings.',
         );
     }
+  }
+
+  async submitProperty(id: string, user: any, userId: string) {
+    const property = await this.getPropertyForProvider(id, user, true);
+
+    if (property.status !== 'DRAFT') {
+      throw new BadRequestException(
+        'Only DRAFT properties can be submitted for review.',
+      );
+    }
+
+    await this.validatePropertyPublishRequirements(property, id);
 
     const settings = await this.prisma.platformSettings.findUnique({
       where: { id: 'singleton' },
@@ -825,6 +836,96 @@ export class PropertiesService {
           console.error('Failed to dispatch PROPERTY_LISTING_CONFIRMED email', err),
         );
     }
+
+    return updated;
+  }
+
+  async unpublishProperty(id: string, user: any, userId: string) {
+    await this.verifyPropertyAccess(id, user, true);
+    const property = await this.getPropertyForProvider(id, user, true);
+
+    if (property.status !== 'PUBLISHED') {
+      throw new BadRequestException(
+        'Only PUBLISHED properties can be unpublished.',
+      );
+    }
+
+    const updated = await this.prisma.property.update({
+      where: { id },
+      data: { status: 'UNLISTED' },
+    });
+
+    await this.prisma.propertyVersion.create({
+      data: {
+        propertyId: id,
+        versionNum:
+          (await this.prisma.propertyVersion.count({
+            where: { propertyId: id },
+          })) + 1,
+        payload: updated as any,
+        changes: {
+          action: 'UNPUBLISH',
+          previousStatus: 'PUBLISHED',
+          newStatus: 'UNLISTED',
+        },
+        authorId: userId,
+      },
+    });
+
+    return updated;
+  }
+
+  async publishProperty(id: string, user: any, userId: string) {
+    await this.verifyPropertyAccess(id, user, true);
+    const property = await this.getPropertyForProvider(id, user, true);
+
+    if (property.status !== 'UNLISTED') {
+      throw new BadRequestException(
+        'Only UNLISTED properties can be published directly.',
+      );
+    }
+
+    if (
+      property.verificationStatus === 'REJECTED' ||
+      property.verificationStatus === 'SUSPENDED'
+    ) {
+      throw new ForbiddenException(
+        'Rejected or suspended properties cannot be published.',
+      );
+    }
+
+    await this.validatePropertyPublishRequirements(property, id);
+
+    const settings = await this.prisma.platformSettings.findUnique({
+      where: { id: 'singleton' },
+    });
+    const autoApprove = settings?.propertyAutoApproval ?? false;
+    const canPublishDirectly =
+      property.verificationStatus === 'VERIFIED' || autoApprove;
+    const newStatus = canPublishDirectly ? 'PUBLISHED' : 'PENDING_APPROVAL';
+    const newVerificationStatus = canPublishDirectly ? 'VERIFIED' : 'PENDING';
+
+    const updated = await this.prisma.property.update({
+      where: { id },
+      data: { status: newStatus, verificationStatus: newVerificationStatus },
+    });
+
+    await this.prisma.propertyVersion.create({
+      data: {
+        propertyId: id,
+        versionNum:
+          (await this.prisma.propertyVersion.count({
+            where: { propertyId: id },
+          })) + 1,
+        payload: updated as any,
+        changes: {
+          action: 'PUBLISH',
+          previousStatus: 'UNLISTED',
+          newStatus,
+        },
+        authorId: userId,
+      },
+    });
 
     return updated;
   }

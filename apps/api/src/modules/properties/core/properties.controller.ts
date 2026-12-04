@@ -395,6 +395,33 @@ export class PropertiesController {
     return this.propertiesService.submitProperty(id, req.user, req.user.id);
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard, OrgTypesGuard)
+  @OrgTypes(OrgType.PROVIDER)
+  @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @Post('my/:id/unpublish')
+  async unpublishProperty(@Param('id') id: string, @Request() req: any) {
+    await this.propertiesService.verifyPropertyAccess(id, req.user, true);
+    if (!req.user?.organizationId)
+      throw new BadRequestException(
+        'User is not associated with an organization.',
+      );
+    return this.propertiesService.unpublishProperty(id, req.user, req.user.id);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard, OrgTypesGuard, SubscriptionGuard)
+  @OrgTypes(OrgType.PROVIDER)
+  @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @RequireSubscriptionFeature('ACCOMMODATION_LISTINGS')
+  @Post('my/:id/publish')
+  async publishProperty(@Param('id') id: string, @Request() req: any) {
+    await this.propertiesService.verifyPropertyAccess(id, req.user, true);
+    if (!req.user?.organizationId)
+      throw new BadRequestException(
+        'User is not associated with an organization.',
+      );
+    return this.propertiesService.publishProperty(id, req.user, req.user.id);
+  }
+
   @Get('search')
   async searchProperties(
     @Query('city') city?: string,

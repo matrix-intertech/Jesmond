@@ -423,4 +423,203 @@ describe('PropertiesService.getPublicProperty media', () => {
     };
     expect(result.media).toEqual([]);
   });
+
+  it('throws NotFoundException when public property is UNLISTED (status filter excludes it)', async () => {
+    const propId = '33333333-3333-4333-8333-333333333333';
+    prisma.property.findUnique.mockResolvedValue(null);
+
+    await expect(service.getPublicProperty(propId)).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+});
+
+describe('PropertiesService publish & unpublish lifecycle', () => {
+  let service: PropertiesService;
+  let prisma: {
+    property: { findUnique: jest.Mock; findMany: jest.Mock; update: jest.Mock };
+    roomType: { count: jest.Mock };
+    propertyVersion: { count: jest.Mock; create: jest.Mock };
+    platformSettings: { findUnique: jest.Mock };
+    orgStaff: { findUnique: jest.Mock };
+    propertyManager: { findFirst: jest.Mock };
+  };
+
+  const orgId = '11111111-1111-4111-8111-111111111111';
+  const propId = '22222222-2222-4222-8222-222222222222';
+  const adminUser = {
+    id: 'user-1',
+    organizationId: orgId,
+    orgRole: 'ADMIN',
+  };
+
+  const makeProperty = (overrides: Record<string, unknown> = {}) => ({
+    id: propId,
+    organizationId: orgId,
+    name: 'Jesmond House',
+    address: '10 Main Rd',
+    status: 'PUBLISHED',
+    verificationStatus: 'VERIFIED',
+    listingMode: 'INDIVIDUAL',
+    listingType: 'NORMAL',
+    propertyType: 'HOUSE',
+    offeringType: 'ENTIRE_PLACE',
+    furnishingType: 'FURNISHED',
+    availableFrom: new Date('2026-12-01'),
+    minimumStay: 4,
+    media: [{ id: 'm1', url: 'https://pub-test.r2.dev/1.png' }],
+    buildings: [],
+    roomTypes: [],
+    amenities: [],
+    residents: [],
+    houseRule: null,
+    suburb: { id: 'sub-1', name: 'Jesmond', cityId: 'c1', postcode: '2299' },
+    ...overrides,
+  });
+
+  beforeEach(async () => {
+    prisma = {
+      property: {
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        update: jest
+          .fn()
+          .mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+            Promise.resolve({ ...makeProperty(), ...data }),
+          ),
+      },
+      roomType: { count: jest.fn().mockResolvedValue(1) },
+      propertyVersion: {
+        count: jest.fn().mockResolvedValue(1),
+        create: jest.fn().mockResolvedValue({}),
+      },
+      platformSettings: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ propertyAutoApproval: false }),
+      },
+      orgStaff: { findUnique: jest.fn() },
+      propertyManager: { findFirst: jest.fn() },
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PropertiesService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: StorageService, useValue: {} },
+        { provide: PropertyWhatsAppService, useValue: {} },
+        { provide: PropertyEmailService, useValue: {} },
+      ],
+    }).compile();
+
+    service = module.get<PropertiesService>(PropertiesService);
+  });
+
+  it('unpublishes a PUBLISHED property to UNLISTED and records version history', async () => {
+    prisma.property.findUnique.mockResolvedValue(
+      makeProperty({ status: 'PUBLISHED' }),
+    );
+
+    const updated = (await service.unpublishProperty(
+      propId,
+      adminUser,
+      adminUser.id,
+    )) as { status: string };
+
+    expect(updated.status).toBe('UNLISTED');
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: propId },
+      data: { status: 'UNLISTED' },
+    });
+    expect(prisma.propertyVersion.create).toHaveBeenCalled();
+  });
+
+  it('republishes a verified UNLISTED property to PUBLISHED', async () => {
+    prisma.property.findUnique.mockResolvedValue(
+      makeProperty({ status: 'UNLISTED', verificationStatus: 'VERIFIED' }),
+    );
+
+    const updated = (await service.publishProperty(
+      propId,
+      adminUser,
+      adminUser.id,
+    )) as { status: string };
+
+    expect(updated.status).toBe('PUBLISHED');
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: propId },
+      data: { status: 'PUBLISHED', verificationStatus: 'VERIFIED' },
+    });
+  });
+
+  it('routes unverified UNLISTED property to PENDING_APPROVAL when autoApproval is false', async () => {
+    prisma.property.findUnique.mockResolvedValue(
+      makeProperty({ status: 'UNLISTED', verificationStatus: 'PENDING' }),
+    );
+
+    const updated = (await service.publishProperty(
+      propId,
+      adminUser,
+      adminUser.id,
+    )) as { status: string };
+
+    expect(updated.status).toBe('PENDING_APPROVAL');
+  });
+
+  it('rejects publishing a DRAFT property directly via publishProperty', async () => {
+    prisma.property.findUnique.mockResolvedValue(
+      makeProperty({ status: 'DRAFT' }),
+    );
+
+    await expect(
+      service.publishProperty(propId, adminUser, adminUser.id),
+    ).rejects.toThrow('Only UNLISTED properties can be published directly.');
+  });
+
+  it('rejects publishing a REJECTED property', async () => {
+    prisma.property.findUnique.mockResolvedValue(
+      makeProperty({ status: 'UNLISTED', verificationStatus: 'REJECTED' }),
+    );
+
+    await expect(
+      service.publishProperty(propId, adminUser, adminUser.id),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('rejects publishing an UNLISTED property with no images', async () => {
+    prisma.property.findUnique.mockResolvedValue(
+      makeProperty({ status: 'UNLISTED', media: [] }),
+    );
+
+    await expect(
+      service.publishProperty(propId, adminUser, adminUser.id),
+    ).rejects.toThrow(
+      'Property must have at least one image before submission.',
+    );
+  });
+
+  it('blocks unauthorized organization from unpublishing another business property', async () => {
+    prisma.property.findUnique.mockResolvedValue(
+      makeProperty({ organizationId: 'other-org' }),
+    );
+
+    await expect(
+      service.unpublishProperty(propId, adminUser, adminUser.id),
+    ).rejects.toThrow(ForbiddenException);
+    expect(prisma.property.update).not.toHaveBeenCalled();
+  });
+
+  it('includes media thumbnail in getMyProperties query', async () => {
+    await service.getMyProperties(adminUser);
+
+    const findManyCalls = prisma.property.findMany.mock.calls as Array<
+      [{ where: Record<string, unknown>; include: { media: unknown } }]
+    >;
+    expect(findManyCalls[0][0].where).toEqual({ organizationId: orgId });
+    expect(findManyCalls[0][0].include.media).toEqual({
+      orderBy: { displayOrder: 'asc' },
+      take: 1,
+      select: { id: true, url: true, type: true, displayOrder: true },
+    });
+  });
 });

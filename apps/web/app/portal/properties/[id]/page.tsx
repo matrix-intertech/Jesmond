@@ -5,6 +5,7 @@ import { useRouter, useParams } from 'next/navigation';
 
 import { SafeImage } from '../../../../components/ui/SafeImage';
 import PageHeader from '@/components/ui/PageHeader';
+import StatusBadge from '@/components/ui/StatusBadge';
 import LocationPicker from '@/components/ui/LocationPicker';
 import { LocationAutocomplete, LocationResult } from '@/components/location/LocationAutocomplete';
 import { getAccessToken, clearAuth, buildAuthHeaders, hasBrowserAuth } from '@/utils/auth';
@@ -25,6 +26,8 @@ export default function AccommodationManagementPage() {
  const [error, setError] = useState('');
  const [toast, setToast] = useState('');
  const [submitConfirm, setSubmitConfirm] = useState(false);
+ const [unpublishConfirm, setUnpublishConfirm] = useState(false);
+ const [publishConfirm, setPublishConfirm] = useState(false);
 
  // Forms
  const [newRoom, setNewRoom] = useState({ name: '', description: '', price: '', inventory: '' });
@@ -498,32 +501,96 @@ export default function AccommodationManagementPage() {
  } finally { setIsSubmitting(false); }
  };
 
+ const handleUnpublishProperty = async () => {
+ if (isSubmitting) return;
+ setIsSubmitting(true);
+ setError('');
+ try {
+ const res = await fetch(`${getApiUrl()}/api/v1/properties/my/${id}/unpublish`, {
+ method: 'POST',
+ headers: buildAuthHeaders()
+ });
+ const status = await handleApiError(res, onAuthError);
+ if (status === 'ok') {
+ setToast('Property unpublished. It is no longer publicly visible.');
+ setUnpublishConfirm(false);
+ setTimeout(() => setToast(''), 4000);
+ fetchProperty();
+ } else {
+ const err = await res.json();
+ setError(err.message || 'Failed to unpublish property');
+ setUnpublishConfirm(false);
+ }
+ } catch (err) {
+ console.error(err);
+ setError('Failed to unpublish property');
+ setUnpublishConfirm(false);
+ } finally {
+ setIsSubmitting(false);
+ }
+ };
+
+ const handlePublishProperty = async () => {
+ if (isSubmitting) return;
+ setIsSubmitting(true);
+ setError('');
+ try {
+ const res = await fetch(`${getApiUrl()}/api/v1/properties/my/${id}/publish`, {
+ method: 'POST',
+ headers: buildAuthHeaders()
+ });
+ const status = await handleApiError(res, onAuthError);
+ if (status === 'ok') {
+ const updated = await res.json();
+ setToast(
+ updated?.status === 'PUBLISHED'
+ ? 'Property published and is now publicly visible.'
+ : 'Property submitted for admin review.'
+ );
+ setPublishConfirm(false);
+ setTimeout(() => setToast(''), 4000);
+ fetchProperty();
+ } else {
+ const err = await res.json();
+ setError(err.message || 'Failed to publish property');
+ setPublishConfirm(false);
+ }
+ } catch (err) {
+ console.error(err);
+ setError('Failed to publish property');
+ setPublishConfirm(false);
+ } finally {
+ setIsSubmitting(false);
+ }
+ };
+
  if (loading) return <div className="p-12 text-center">Loading...</div>;
  if (error) return <div className="p-12 text-center text-red-600">{error}</div>;
  if (!property) return null;
 
  const isPending = property.status === 'PENDING_APPROVAL';
  const isPublished = property.status === 'PUBLISHED';
+ const isUnlisted = property.status === 'UNLISTED';
+ const isDraft = property.status === 'DRAFT';
+ const canEditProperty = isDraft || isUnlisted;
 
  return (
  <>
  <PageHeader title={property.name} description={`${property.address}, ${property.suburb.name}`} onBack={() => router.push('/portal')} />
  <div className="max-w-5xl mx-auto py-6">
- <div className="flex justify-between items-center mb-8">
+ <div className="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center mb-8">
  <div>
  <h1 className="text-3xl font-medium text-primary font-outfit">{property.name}</h1>
  <p className="text-text-secondary">{property.address}, {property.suburb.name}</p>
  </div>
- <div className="flex items-center gap-4">
- <span className="px-3 py-1 bg-amber-100 text-amber-800 rounded-full text-sm font-medium">
- {property.status}
- </span>
- {property.status === 'DRAFT' && !isEditingProp && (
+ <div className="flex flex-wrap items-center gap-3">
+ <StatusBadge status={property.status} />
+ {canEditProperty && !isEditingProp && (
  <button onClick={() => setIsEditingProp(true)} className="bg-surface border border-border-strong text-text-primary px-4 py-2 rounded-md hover:bg-surface-muted text-sm">
  Edit Details
  </button>
  )}
- {property.status === 'DRAFT' && (
+ {isDraft && (
  <div className="relative">
  <button disabled={isSubmitting} onClick={() => setSubmitConfirm(true)} className="bg-accent text-white px-4 py-2 rounded-md hover:bg-accent text-sm disabled:opacity-50">
  Submit for Review
@@ -542,10 +609,30 @@ export default function AccommodationManagementPage() {
  )}
  </div>
  )}
+ {isUnlisted && (
+ <button
+ type="button"
+ disabled={isSubmitting}
+ onClick={() => setPublishConfirm(true)}
+ className="bg-accent text-white px-4 py-2 rounded-md hover:bg-accent/90 text-sm font-medium disabled:opacity-50"
+ >
+ Publish
+ </button>
+ )}
  {isPublished && (
+ <>
+ <button
+ type="button"
+ disabled={isSubmitting}
+ onClick={() => setUnpublishConfirm(true)}
+ className="bg-surface border border-rose-300 text-rose-700 px-4 py-2 rounded-md hover:bg-rose-50 text-sm font-medium disabled:opacity-50"
+ >
+ Unpublish
+ </button>
  <a href={`/property/${property.id}`} target="_blank" className="text-accent text-sm hover:underline">
  View Public Listing
  </a>
+ </>
  )}
  </div>
  </div>
@@ -560,6 +647,75 @@ export default function AccommodationManagementPage() {
  <div className="bg-info-bg border border-border-strong text-brand-indigo p-4 rounded-lg mb-8">
  <h3 className="font-medium">Awaiting Admin Approval</h3>
  <p className="text-sm">This property is currently being reviewed by administrators. Editing is disabled until a decision is made.</p>
+ </div>
+ )}
+
+ {isUnlisted && (
+ <div className="bg-slate-50 border border-slate-200 text-slate-800 p-4 rounded-lg mb-8">
+ <h3 className="font-medium">Property Unpublished</h3>
+ <p className="text-sm text-slate-600">This property is currently hidden from public search and listings. All property details, images, rooms, and amenities are preserved. Click Publish whenever you are ready to make it public again.</p>
+ </div>
+ )}
+
+ {unpublishConfirm && (
+ <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="unpublish-modal-title">
+ <div className="w-full max-w-md rounded-xl bg-surface p-6 shadow-xl border border-border-strong">
+ <h3 id="unpublish-modal-title" className="text-lg font-semibold text-primary mb-2">
+ Unpublish Property?
+ </h3>
+ <p className="text-sm text-text-secondary mb-6">
+ This property will no longer be publicly visible in search results or on its public listing page. All property information, images, amenities, and room configurations will be preserved and not deleted.
+ </p>
+ <div className="flex justify-end gap-3">
+ <button
+ type="button"
+ disabled={isSubmitting}
+ onClick={() => setUnpublishConfirm(false)}
+ className="rounded-lg border border-border-strong px-4 py-2 text-sm font-medium text-text-secondary hover:bg-surface-muted disabled:opacity-50"
+ >
+ Cancel
+ </button>
+ <button
+ type="button"
+ disabled={isSubmitting}
+ onClick={handleUnpublishProperty}
+ className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+ >
+ {isSubmitting ? 'Unpublishing...' : 'Confirm Unpublish'}
+ </button>
+ </div>
+ </div>
+ </div>
+ )}
+
+ {publishConfirm && (
+ <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="publish-modal-title">
+ <div className="w-full max-w-md rounded-xl bg-surface p-6 shadow-xl border border-border-strong">
+ <h3 id="publish-modal-title" className="text-lg font-semibold text-primary mb-2">
+ Publish Property?
+ </h3>
+ <p className="text-sm text-text-secondary mb-6">
+ This will validate your property requirements and make the listing publicly visible on Jesmond again.
+ </p>
+ <div className="flex justify-end gap-3">
+ <button
+ type="button"
+ disabled={isSubmitting}
+ onClick={() => setPublishConfirm(false)}
+ className="rounded-lg border border-border-strong px-4 py-2 text-sm font-medium text-text-secondary hover:bg-surface-muted disabled:opacity-50"
+ >
+ Cancel
+ </button>
+ <button
+ type="button"
+ disabled={isSubmitting}
+ onClick={handlePublishProperty}
+ className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent/90 disabled:opacity-50"
+ >
+ {isSubmitting ? 'Publishing...' : 'Confirm Publish'}
+ </button>
+ </div>
+ </div>
  </div>
  )}
 

@@ -8,13 +8,25 @@ import { getApiUrl, handleApiError } from '@/utils/api';
 import PageHeader from '@/components/ui/PageHeader';
 import StatusBadge from '@/components/ui/StatusBadge';
 import EmptyState from '@/components/ui/EmptyState';
-import { Users } from 'lucide-react';
+import { SafeImage } from '@/components/ui/SafeImage';
+import { Search, Users } from 'lucide-react';
+import {
+  filterPortalProperties,
+  getPropertyStatusCounts,
+  paginatePortalProperties,
+  type PropertyStatusFilter,
+} from './my-properties-utils';
+
+const PAGE_SIZE = 10;
 
 export default function PortalPropertiesPage() {
  const router = useRouter();
  const [properties, setProperties] = useState<any[]>([]);
  const [loading, setLoading] = useState(true);
  const [error, setError] = useState('');
+ const [statusFilter, setStatusFilter] = useState<PropertyStatusFilter>('ALL');
+ const [searchQuery, setSearchQuery] = useState('');
+ const [currentPage, setCurrentPage] = useState(1);
 
  const [currentUser, setCurrentUser] = useState<any>(null);
  const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
@@ -132,6 +144,17 @@ export default function PortalPropertiesPage() {
  }
  };
 
+ const statusCounts = getPropertyStatusCounts(properties);
+ const filteredProperties = filterPortalProperties(properties, statusFilter, searchQuery);
+ const paginated = paginatePortalProperties(filteredProperties, currentPage, PAGE_SIZE);
+ const filterTabs: Array<{ key: PropertyStatusFilter; label: string; count: number }> = [
+ { key: 'ALL', label: 'All', count: statusCounts.ALL },
+ { key: 'PUBLISHED', label: 'Published', count: statusCounts.PUBLISHED },
+ { key: 'UNLISTED', label: 'Unpublished', count: statusCounts.UNLISTED },
+ { key: 'DRAFT', label: 'Draft', count: statusCounts.DRAFT },
+ { key: 'PENDING_APPROVAL', label: 'Pending Review', count: statusCounts.PENDING_APPROVAL },
+ ];
+
  return (
  <>
  <PageHeader
@@ -148,22 +171,96 @@ export default function PortalPropertiesPage() {
  <EmptyState title="No properties found." description="Get started by creating your first listing." />
  ) : (
  <>
+ <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+ <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter properties by status">
+ {filterTabs.map((tab) => {
+ const isActive = statusFilter === tab.key;
+ return (
+ <button
+ key={tab.key}
+ type="button"
+ role="tab"
+ aria-selected={isActive}
+ onClick={() => {
+ setStatusFilter(tab.key);
+ setCurrentPage(1);
+ }}
+ className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-medium transition-colors ${
+ isActive
+ ? 'bg-primary text-white'
+ : 'bg-surface border border-border-strong text-text-secondary hover:bg-surface-muted'
+ }`}
+ >
+ <span>{tab.label}</span>
+ <span
+ className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+ isActive ? 'bg-white/20 text-white' : 'bg-surface-muted text-text-primary'
+ }`}
+ >
+ {tab.count}
+ </span>
+ </button>
+ );
+ })}
+ </div>
+
+ <div className="relative w-full lg:w-72">
+ <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+ <input
+ type="search"
+ value={searchQuery}
+ onChange={(e) => {
+ setSearchQuery(e.target.value);
+ setCurrentPage(1);
+ }}
+ placeholder="Search name, address, suburb..."
+ aria-label="Search properties"
+ className="w-full rounded-lg border border-border-strong bg-surface py-2 pl-9 pr-3 text-sm text-text-primary focus:border-accent focus:outline-none"
+ />
+ </div>
+ </div>
+
+ {filteredProperties.length === 0 ? (
+ <EmptyState
+ title="No matching properties"
+ description="Try clearing your search or selecting a different status filter."
+ />
+ ) : (
+ <>
  <div className="space-y-3 md:hidden">
- {properties.map(p => (
+ {paginated.items.map(p => (
  <div key={p.id} className="rounded-xl border bg-surface p-4 shadow-sm">
- <div className="flex items-start justify-between gap-3">
- <div className="min-w-0">
- <Link href={`/portal/properties/${p.id}`} className="font-semibold text-accent hover:underline">
+ <div className="flex items-start gap-3">
+ <div className="relative h-16 w-20 shrink-0 overflow-hidden rounded-lg bg-surface-muted">
+ <SafeImage
+ src={p.media?.[0]?.url || '/assets/property-placeholder.png'}
+ alt={p.name}
+ fill
+ sizes="80px"
+ className="object-cover"
+ />
+ </div>
+ <div className="min-w-0 flex-1">
+ <div className="flex items-start justify-between gap-2">
+ <Link href={`/portal/properties/${p.id}`} className="font-semibold text-accent hover:underline truncate">
  {p.name}
  </Link>
- <p className="mt-1 text-sm text-text-secondary">{p.suburb?.name || 'N/A'}</p>
- </div>
  <StatusBadge status={p.status} />
+ </div>
+ <p className="mt-1 text-sm text-text-secondary truncate">
+ {p.address ? `${p.address}, ` : ''}{p.suburb?.name || 'N/A'}
+ </p>
+ </div>
  </div>
  <div className="mt-4 flex gap-2">
  <Link href={`/portal/properties/${p.id}`} className="flex-1 inline-flex min-h-11 items-center justify-center rounded-lg border border-accent px-4 py-2 text-sm font-semibold text-accent">
  Manage
  </Link>
+ {p.status === 'PUBLISHED' && (
+ <Link href={`/property/${p.id}`} target="_blank" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border-strong px-3 py-2 text-sm font-medium text-text-primary">
+ View
+ </Link>
+ )}
  {isAdmin && (
  <button
  onClick={() => openAssignModal(p)}
@@ -188,19 +285,37 @@ export default function PortalPropertiesPage() {
  </tr>
  </thead>
  <tbody className="divide-y divide-gray-200">
- {properties.map(p => (
+ {paginated.items.map(p => (
  <tr key={p.id} className="hover:bg-surface-lavender transition">
  <td className="px-6 py-4">
+ <div className="flex items-center gap-3">
+ <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-surface-muted border border-border-strong">
+ <SafeImage
+ src={p.media?.[0]?.url || '/assets/property-placeholder.png'}
+ alt={p.name}
+ fill
+ sizes="64px"
+ className="object-cover"
+ />
+ </div>
  <Link href={`/portal/properties/${p.id}`} className="font-medium text-accent hover:underline">
  {p.name}
  </Link>
+ </div>
  </td>
- <td className="px-6 py-4 text-sm text-primary">{p.suburb?.name || 'N/A'}</td>
+ <td className="px-6 py-4 text-sm text-primary">
+ {p.address ? `${p.address}, ` : ''}{p.suburb?.name || 'N/A'}
+ </td>
  <td className="px-6 py-4 text-sm">
  <StatusBadge status={p.status} />
  </td>
  <td className="px-6 py-4 text-right">
  <div className="flex items-center justify-end gap-3">
+ {p.status === 'PUBLISHED' && (
+ <Link href={`/property/${p.id}`} target="_blank" className="text-sm font-medium text-text-secondary hover:text-primary">
+ View
+ </Link>
+ )}
  {isAdmin && (
  <button
  onClick={() => openAssignModal(p)}
@@ -219,6 +334,34 @@ export default function PortalPropertiesPage() {
  </tbody>
  </table>
  </div>
+
+ {paginated.totalPages > 1 && (
+ <div className="mt-6 flex items-center justify-between border-t border-border-strong pt-4">
+ <p className="text-sm text-text-secondary">
+ Page {paginated.currentPage} of {paginated.totalPages} ({filteredProperties.length} properties)
+ </p>
+ <div className="flex gap-2">
+ <button
+ type="button"
+ disabled={paginated.currentPage <= 1}
+ onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+ className="rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-sm font-medium text-text-primary disabled:opacity-50"
+ >
+ Previous
+ </button>
+ <button
+ type="button"
+ disabled={paginated.currentPage >= paginated.totalPages}
+ onClick={() => setCurrentPage((prev) => Math.min(paginated.totalPages, prev + 1))}
+ className="rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-sm font-medium text-text-primary disabled:opacity-50"
+ >
+ Next
+ </button>
+ </div>
+ </div>
+ )}
+ </>
+ )}
  </>
  )}
 

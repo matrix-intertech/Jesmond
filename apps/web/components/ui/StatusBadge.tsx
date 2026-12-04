@@ -7,7 +7,7 @@ import { ReactNode } from "react";
  * StatusBadge – displays a compact, accessible badge for item status.
  *
  * Supported status values (exact strings):
- * DRAFT, PENDING_APPROVAL, PUBLISHED, PENDING_REVIEW,
+ * DRAFT, PENDING_APPROVAL, PUBLISHED, UNLISTED, ARCHIVED, PENDING_REVIEW,
  * APPROVED, REJECTED, SOLD_OUT, ENABLED, DISABLED
  *
  * The component maps each status to a restrained color palette that matches the
@@ -19,6 +19,8 @@ export interface StatusBadgeProps {
  | "DRAFT"
  | "PENDING_APPROVAL"
  | "PUBLISHED"
+ | "UNLISTED"
+ | "ARCHIVED"
  | "PENDING_REVIEW"
  | "APPROVED"
  | "REJECTED"
@@ -29,10 +31,12 @@ export interface StatusBadgeProps {
  | "CANCELLED";
 }
 
-const statusStyles: Record<StatusBadgeProps["status"], { bg: string; text: string }> = {
+const statusStyles: Record<StatusBadgeProps["status"], { bg: string; text: string; label?: string }> = {
  DRAFT: { bg: "bg-surface-muted", text: "text-text-primary font-bold" },
  PENDING_APPROVAL: { bg: "bg-amber-100", text: "text-amber-800 font-bold" },
  PUBLISHED: { bg: "bg-emerald-100", text: "text-emerald-800 font-bold" },
+ UNLISTED: { bg: "bg-slate-100", text: "text-slate-700 font-bold", label: "UNPUBLISHED" },
+ ARCHIVED: { bg: "bg-surface-muted", text: "text-text-secondary font-bold" },
  PENDING_REVIEW: { bg: "bg-amber-100", text: "text-amber-800 font-bold" },
  APPROVED: { bg: "bg-emerald-100", text: "text-emerald-800 font-bold" },
  REJECTED: { bg: "bg-rose-100", text: "text-rose-800 font-bold" },
@@ -43,14 +47,15 @@ const statusStyles: Record<StatusBadgeProps["status"], { bg: string; text: strin
  CANCELLED: { bg: "bg-rose-100", text: "text-rose-800 font-bold" },
 };
 
-export default function StatusBadge({ status }: StatusBadgeProps) {
+ export default function StatusBadge({ status }: StatusBadgeProps) {
  const style = statusStyles[status] || statusStyles["DRAFT"];
+ const displayLabel = style.label || status.replace("_", " ");
  return (
  <span
  className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${style.bg} ${style.text}`}
- aria-label={`status ${status}`}
+ aria-label={`status ${displayLabel}`}
  >
- {status.replace("_", " ")}
+ {displayLabel}
  </span>
  );
 }
