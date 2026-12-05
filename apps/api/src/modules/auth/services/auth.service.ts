@@ -383,7 +383,14 @@ export class AuthService {
       include: {
         orgStaffRoles: {
           where: { deletedAt: null },
-          include: { organization: true },
+          include: {
+            organization: {
+              include: {
+                vendorAccount: { select: { id: true, status: true } },
+                _count: { select: { RetailBranch: true } },
+              },
+            },
+          },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -439,6 +446,11 @@ export class AuthService {
     const orgRole = activeRole?.role;
     const permissions = activeRole?.permissions || [];
     const retailBranchId = activeRole?.retailBranchId;
+    const hasVendorAccount = Boolean(activeRole?.organization?.vendorAccount);
+    const vendorAccountStatus =
+      activeRole?.organization?.vendorAccount?.status ?? null;
+    const hasRetailBranches =
+      (activeRole?.organization?._count?.RetailBranch ?? 0) > 0;
     const organizations = user.orgStaffRoles.map((staff) => ({
       organizationId: staff.organizationId,
       organizationName: staff.organization?.name,
@@ -447,6 +459,9 @@ export class AuthService {
       role: staff.role,
       permissions: staff.permissions,
       retailBranchId: staff.retailBranchId,
+      hasVendorAccount: Boolean(staff.organization?.vendorAccount),
+      vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
+      hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
     }));
 
     const payload = {
@@ -474,6 +489,9 @@ export class AuthService {
         orgRole,
         permissions,
         retailBranchId,
+        hasVendorAccount,
+        vendorAccountStatus,
+        hasRetailBranches,
       },
     };
   }
@@ -498,7 +516,14 @@ export class AuthService {
       include: {
         orgStaffRoles: {
           where: { deletedAt: null },
-          include: { organization: true },
+          include: {
+            organization: {
+              include: {
+                vendorAccount: { select: { id: true, status: true } },
+                _count: { select: { RetailBranch: true } },
+              },
+            },
+          },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -954,7 +979,14 @@ export class AuthService {
           include: {
             orgStaffRoles: {
               where: { deletedAt: null },
-              include: { organization: true },
+              include: {
+                organization: {
+                  include: {
+                    vendorAccount: { select: { id: true, status: true } },
+                    _count: { select: { RetailBranch: true } },
+                  },
+                },
+              },
               orderBy: { createdAt: 'asc' },
             },
           },
@@ -964,7 +996,14 @@ export class AuthService {
           include: {
             orgStaffRoles: {
               where: { deletedAt: null },
-              include: { organization: true },
+              include: {
+                organization: {
+                  include: {
+                    vendorAccount: { select: { id: true, status: true } },
+                    _count: { select: { RetailBranch: true } },
+                  },
+                },
+              },
               orderBy: { createdAt: 'asc' },
             },
           },
@@ -1037,6 +1076,11 @@ export class AuthService {
     const orgRole = activeRole?.role;
     const permissions = activeRole?.permissions || [];
     const retailBranchId = activeRole?.retailBranchId;
+    const hasVendorAccount = Boolean(activeRole?.organization?.vendorAccount);
+    const vendorAccountStatus =
+      activeRole?.organization?.vendorAccount?.status ?? null;
+    const hasRetailBranches =
+      (activeRole?.organization?._count?.RetailBranch ?? 0) > 0;
     const organizations = user.orgStaffRoles.map((staff) => ({
       organizationId: staff.organizationId,
       organizationName: staff.organization?.name,
@@ -1045,6 +1089,9 @@ export class AuthService {
       role: staff.role,
       permissions: staff.permissions,
       retailBranchId: staff.retailBranchId,
+      hasVendorAccount: Boolean(staff.organization?.vendorAccount),
+      vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
+      hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
     }));
 
     const payload = {

@@ -50,7 +50,15 @@ export default function PortalLayoutClient({
     const isAppointmentBusiness = userCategory === "SERVICES" || userCategory === "MECHANICS";
     const isVehicleRentalBusiness = userCategory === "RENTALS" && !isProviderOrAgency;
     const isFoodBusiness = userCategory === "FOOD";
+    const isVendorOnlyBusiness =
+      Boolean(usr.hasVendorAccount) &&
+      usr.hasRetailBranches === false &&
+      !isProviderOrAgency &&
+      !isAppointmentBusiness &&
+      !isVehicleRentalBusiness &&
+      !isFoodBusiness;
     const isRetailBusiness =
+      !isVendorOnlyBusiness &&
       !isProviderOrAgency &&
       !isAppointmentBusiness &&
       !isVehicleRentalBusiness &&
@@ -60,6 +68,10 @@ export default function PortalLayoutClient({
       userCategory === "ACCOMMODATION" ||
       (isProviderOrAgency && !isAppointmentBusiness && !isFoodBusiness);
 
+    const isVendorRoute =
+      pathname === "/vendor" ||
+      pathname.startsWith("/vendor/") ||
+      pathname.startsWith("/portal/vendor");
     const isRetailRoute =
       pathname === "/retail" ||
       pathname.startsWith("/retail/") ||
@@ -99,6 +111,16 @@ export default function PortalLayoutClient({
     }
 
     if (isFoodBusiness && (isAccommodationRoute || isRetailRoute || isAppointmentOrRentalRoute)) {
+      router.replace(targetDashboard);
+      return false;
+    }
+
+    if (isVendorOnlyBusiness && (isRetailRoute || isAccommodationRoute || isFoodRoute || isAppointmentOrRentalRoute)) {
+      router.replace("/vendor");
+      return false;
+    }
+
+    if (isVendorRoute && !usr.hasVendorAccount) {
       router.replace(targetDashboard);
       return false;
     }

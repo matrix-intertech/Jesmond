@@ -5,8 +5,9 @@ import {
   getBackendApiBase,
   getValidatedHostname,
   clearSharedSessionCookies,
+  setSharedSessionCookies,
 } from './_lib';
-import { getBffSession, deleteBffSession } from './_store';
+import { generateOpaqueSessionHandle, getBffSession, deleteBffSession, saveBffSession } from './_store';
 
 export async function GET(req: NextRequest) {
   const hostname = getValidatedHostname(req);
@@ -97,6 +98,53 @@ export async function GET(req: NextRequest) {
             },
             { status: 200, headers: { 'Cache-Control': 'no-store' } },
           );
+        }
+
+        // If a stale orgId from a prior session triggered 403, recover only to the user's single valid activeOrganization
+        const validOrg = bizData.activeOrganization;
+        const orgIsValidMember =
+          orgId &&
+          Array.isArray(bizData.organizations) &&
+          bizData.organizations.some((o: any) => o.organizationId === orgId);
+
+        if (orgId && !orgIsValidMember && validOrg?.organizationId) {
+          const retryMeRes = await fetch(`${backend}/api/v1/auth/me`, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${session.accessToken}`,
+              'X-Organization-Id': validOrg.organizationId,
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            },
+            cache: 'no-store',
+          });
+          if (retryMeRes.ok) {
+            const retryData = await retryMeRes.json();
+            const retryUser = retryData?.user || retryData;
+            const remainingTtl = Math.max(
+              60,
+              Math.floor((session.expiresAt - Date.now()) / 1000),
+            );
+            await saveBffSession(
+              handle,
+              { ...session, organizationId: validOrg.organizationId },
+              remainingTtl,
+            );
+            const recoveredRes = NextResponse.json(
+              {
+                authenticated: true,
+                user: retryUser,
+                organizationId: validOrg.organizationId,
+              },
+              { status: 200, headers: { 'Cache-Control': 'no-store' } },
+            );
+            setSharedSessionCookies(
+              req,
+              recoveredRes,
+              handle,
+              validOrg.organizationId,
+            );
+            return recoveredRes;
+          }
         }
       }
       return NextResponse.json(

@@ -59,6 +59,9 @@ describe('JwtStrategy - Multi-Organization Context & Tenant Isolation', () => {
         orgRole: UserRole.ORG_STAFF,
         permissions: [],
         retailBranchId: undefined,
+        hasVendorAccount: false,
+        vendorAccountStatus: null,
+        hasRetailBranches: false,
       });
     });
   });
@@ -253,6 +256,9 @@ describe('JwtStrategy - Multi-Organization Context & Tenant Isolation', () => {
         organizationId: undefined,
         permissions: [],
         retailBranchId: undefined,
+        hasVendorAccount: false,
+        vendorAccountStatus: null,
+        hasRetailBranches: false,
       });
     });
   });

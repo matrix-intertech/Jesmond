@@ -81,6 +81,16 @@ export function middleware(request: NextRequest) {
       return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
     }
 
+    if (pathname === '/vendor/login') {
+      url.pathname = '/business/login';
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+    }
+
+    if (pathname === '/vendor' || pathname.startsWith('/vendor/')) {
+      url.pathname = pathname.replace(/^\/vendor/, '/portal/vendor');
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+    }
+
     if (pathname === '/food') {
       url.pathname = '/portal/business/orders';
       return NextResponse.rewrite(url, { request: { headers: requestHeaders } });

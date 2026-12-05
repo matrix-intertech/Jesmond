@@ -27,6 +27,9 @@ export interface BusinessOrganizationSummary {
   role: string;
   permissions: string[];
   retailBranchId?: string | null;
+  hasVendorAccount?: boolean;
+  vendorAccountStatus?: string | null;
+  hasRetailBranches?: boolean;
 }
 
 export interface BusinessAccessStatus {
@@ -348,6 +351,9 @@ export function applyActiveOrganizationToUser(
     orgRole: org.role,
     permissions: org.permissions,
     retailBranchId: org.retailBranchId ?? undefined,
+    hasVendorAccount: Boolean(org.hasVendorAccount),
+    vendorAccountStatus: org.vendorAccountStatus ?? null,
+    hasRetailBranches: org.hasRetailBranches,
   };
   setCurrentUser(updatedUser);
   return updatedUser;

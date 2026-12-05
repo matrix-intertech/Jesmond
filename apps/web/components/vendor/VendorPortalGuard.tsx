@@ -1,0 +1,72 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  getDashboardRouteForUser,
+  isBusinessHost,
+  restoreUserSession,
+} from "@/utils/auth";
+
+export default function VendorPortalGuard({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const router = useRouter();
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const verify = async () => {
+      const res = await restoreUserSession();
+      if (!active) return;
+
+      if (res.status === "unauthorized") {
+        router.replace(isBusinessHost() ? "/vendor/login" : "/login");
+        return;
+      }
+      if (res.status === "forbidden") {
+        setError(res.error || "Access to vendor portal is restricted.");
+        return;
+      }
+      if (res.status === "ok" && res.user) {
+        if (res.user.role !== "ORG_STAFF" || !res.user.hasVendorAccount) {
+          router.replace(getDashboardRouteForUser(res.user));
+          return;
+        }
+        setReady(true);
+        return;
+      }
+      setError(res.error || "Unable to verify vendor session.");
+    };
+    void verify();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  if (error) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
+        {error}
+      </div>
+    );
+  }
+
+  if (!ready) {
+    return (
+      <div className="space-y-4 p-6">
+        <div className="h-8 w-56 animate-pulse rounded bg-slate-200" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="h-24 animate-pulse rounded-xl bg-slate-200" />
+          <div className="h-24 animate-pulse rounded-xl bg-slate-200" />
+          <div className="h-24 animate-pulse rounded-xl bg-slate-200" />
+        </div>
+      </div>
+    );
+  }
+
+  return <>{children}</>;
+}

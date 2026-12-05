@@ -348,6 +348,8 @@ export class SsoService {
                 type: true,
                 businessCategory: true,
                 status: true,
+                vendorAccount: { select: { id: true, status: true } },
+                _count: { select: { RetailBranch: true } },
               },
             },
           },
@@ -373,6 +375,9 @@ export class SsoService {
       role: staff.role,
       permissions: staff.permissions,
       retailBranchId: staff.retailBranchId,
+      hasVendorAccount: Boolean(staff.organization?.vendorAccount),
+      vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
+      hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
     }));
 
     const hasBusinessAccess = isAdmin || activeOrgs.length > 0;

@@ -13,6 +13,9 @@ export interface User {
   permissions?: string[];
   retailBranchId?: string;
   accountStatus?: string;
+  hasVendorAccount?: boolean;
+  vendorAccountStatus?: string | null;
+  hasRetailBranches?: boolean;
 }
 
 let inMemoryBusinessToken: string | null = null;
@@ -487,10 +490,19 @@ async function performRestoreUserSession(options?: {
             permissions: Array.isArray(bffData.user.permissions) ? bffData.user.permissions : undefined,
             retailBranchId: bffData.user.retailBranchId,
             accountStatus: bffData.user.accountStatus,
+            hasVendorAccount: Boolean(bffData.user.hasVendorAccount),
+            vendorAccountStatus: bffData.user.vendorAccountStatus ?? null,
+            hasRetailBranches: bffData.user.hasRetailBranches,
           };
+          if (bffUser.organizationId) {
+            setSelectedOrganizationId(bffUser.organizationId);
+          }
           setCurrentUser(bffUser);
           return { user: bffUser, status: 'ok' };
         }
+      } else if (bffRes.status === 403) {
+        clearTimeout(bffTimer);
+        return { user: null, status: 'forbidden', error: 'Access to this account is restricted.' };
       } else if (bffRes.status === 503) {
         clearTimeout(bffTimer);
         return {
@@ -676,6 +688,13 @@ export const getDashboardRouteForUser = (user: Partial<User> | null | undefined)
       }
 
       // 2. Specialized commercial categories
+      if (
+        user.hasVendorAccount &&
+        user.hasRetailBranches === false &&
+        !['FOOD', 'MECHANICS', 'SERVICES', 'RENTALS', 'ACCOMMODATION'].includes(category)
+      ) {
+        return '/vendor';
+      }
       if (category === 'RETAIL') {
         return '/retail';
       }
@@ -775,6 +794,13 @@ export const getDashboardHeading = (user: Partial<User> | null | undefined): str
       }
       if (category === 'RENTALS' && orgType !== 'PROVIDER' && orgType !== 'AGENCY') {
         return 'Rentals Dashboard';
+      }
+      if (
+        user.hasVendorAccount &&
+        user.hasRetailBranches === false &&
+        !['FOOD', 'MECHANICS', 'SERVICES', 'RENTALS', 'ACCOMMODATION'].includes(category)
+      ) {
+        return 'Vendor Dashboard';
       }
       if (category === 'RETAIL' && orgType !== 'PROVIDER' && orgType !== 'AGENCY') {
         return 'Retail Business Dashboard';
@@ -879,9 +905,15 @@ export const isAuthorizedRouteForUser = (
   if (route.startsWith('/portal')) {
     if (role !== 'ORG_STAFF') return false;
 
+    // Vendor portal routes
+    if (route.startsWith('/portal/vendor') || route === '/vendor' || route.startsWith('/vendor/')) {
+      return Boolean(user.hasVendorAccount);
+    }
+
     // Commercial retail routes
     if (route.startsWith('/portal/retail')) {
       if (category === 'SERVICES' || category === 'MECHANICS') return false;
+      if (user.hasVendorAccount && user.hasRetailBranches === false) return false;
       return orgType === 'RETAIL' || category === 'RETAIL';
     }
 
