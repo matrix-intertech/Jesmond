@@ -18,7 +18,9 @@ describe('Subscription Plans & AUD Pricing Seed', () => {
     expect(SEED_FREE_PLANS).toHaveLength(6);
     expect(SEED_PAID_PLANS).toHaveLength(12);
 
-    const profiles = Object.values(SubscriptionProfileType);
+    const profiles = Object.values(SubscriptionProfileType).filter(
+      (p) => p !== SubscriptionProfileType.VENDOR,
+    );
     expect(profiles).toHaveLength(6);
 
     for (const profile of profiles) {

@@ -192,4 +192,37 @@ export class StripeSubscriptionAdapter implements SubscriptionPaymentAdapter {
       status: refund.status ?? 'succeeded',
     };
   }
+
+  async createBillingPortalSession(params: {
+    externalCustomerId: string;
+    returnUrl: string;
+    idempotencyKey?: string;
+  }): Promise<{ sessionId: string; portalUrl: string }> {
+    const stripe = this.getStripeClient();
+    if (!stripe) {
+      throw new ServiceUnavailableException('Stripe is not configured');
+    }
+
+    const customerId = params.externalCustomerId?.trim();
+    if (!customerId) {
+      throw new BadRequestException(
+        'Stripe customer ID is required to open the billing portal.',
+      );
+    }
+
+    const session = await stripe.billingPortal.sessions.create(
+      {
+        customer: customerId,
+        return_url: params.returnUrl,
+      },
+      params.idempotencyKey
+        ? { idempotencyKey: params.idempotencyKey }
+        : undefined,
+    );
+
+    return {
+      sessionId: session.id,
+      portalUrl: session.url,
+    };
+  }
 }

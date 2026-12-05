@@ -397,4 +397,147 @@ export class StorageService {
     );
     return `https://mock-storage.local/${key}?token=${randomUUID()}&expires=${ttl}`;
   }
+
+  private async validateAndUploadVendorFile(
+    keyPrefix: string,
+    file: Express.Multer.File,
+  ): Promise<{ key: string; url: string; mimeType: string; sizeBytes: number }> {
+    const MAX_SIZE = 10 * 1024 * 1024;
+    if (!file || !file.buffer || file.size === 0) {
+      throw new BadRequestException('File is empty or missing.');
+    }
+    if (file.size > MAX_SIZE) {
+      throw new BadRequestException('File exceeds maximum allowed size of 10MB.');
+    }
+
+    const allowedMimes = [
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'application/pdf',
+    ];
+    if (!allowedMimes.includes(file.mimetype)) {
+      throw new BadRequestException(
+        'Invalid file type. Allowed: JPEG, PNG, WEBP, PDF.',
+      );
+    }
+
+    const b = file.buffer;
+    const isPdf =
+      b.length >= 4 &&
+      b[0] === 0x25 &&
+      b[1] === 0x50 &&
+      b[2] === 0x44 &&
+      b[3] === 0x46;
+    const isPng =
+      b.length >= 4 &&
+      b[0] === 0x89 &&
+      b[1] === 0x50 &&
+      b[2] === 0x4e &&
+      b[3] === 0x47;
+    const isJpeg =
+      b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+    const isWebp =
+      b.length >= 12 &&
+      b.toString('ascii', 0, 4) === 'RIFF' &&
+      b.toString('ascii', 8, 12) === 'WEBP';
+
+    if (
+      (file.mimetype === 'application/pdf' && !isPdf) ||
+      (file.mimetype === 'image/png' && !isPng) ||
+      (file.mimetype === 'image/jpeg' && !isJpeg) ||
+      (file.mimetype === 'image/webp' && !isWebp)
+    ) {
+      throw new BadRequestException(
+        'File signature does not match declared MIME type.',
+      );
+    }
+
+    const extMap: Record<string, string> = {
+      'application/pdf': 'pdf',
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/webp': 'webp',
+    };
+    const ext = extMap[file.mimetype] || 'bin';
+    const key = `${keyPrefix}/${randomUUID()}.${ext}`;
+
+    if (this.s3Client && this.bucketName) {
+      await this.s3Client.send(
+        new PutObjectCommand({
+          Bucket: this.bucketName,
+          Key: key,
+          Body: file.buffer,
+          ContentType: file.mimetype,
+        }),
+      );
+      const baseUrl = this.r2PublicUrl
+        ? this.r2PublicUrl.replace(/\/$/, '')
+        : '';
+      const url = baseUrl ? `${baseUrl}/${key}` : key;
+      return { key, url, mimeType: file.mimetype, sizeBytes: file.size };
+    }
+
+    return {
+      key,
+      url: `https://mock-storage.local/${key}`,
+      mimeType: file.mimetype,
+      sizeBytes: file.size,
+    };
+  }
+
+  async uploadVendorOfferingMedia(
+    vendorAccountId: string,
+    offeringId: string,
+    file: Express.Multer.File,
+  ): Promise<{ key: string; url: string; mimeType: string }> {
+    const uploaded = await this.validateAndUploadVendorFile(
+      `vendors/${vendorAccountId}/offerings/${offeringId}`,
+      file,
+    );
+    return { key: uploaded.key, url: uploaded.url, mimeType: uploaded.mimeType };
+  }
+
+  async uploadVendorRfqAttachment(
+    organizationId: string,
+    rfqId: string,
+    file: Express.Multer.File,
+  ): Promise<{ key: string; url: string; mimeType: string; sizeBytes: number }> {
+    return this.validateAndUploadVendorFile(
+      `vendors/rfqs/${organizationId}/${rfqId}`,
+      file,
+    );
+  }
+
+  async uploadVendorPaymentProof(
+    buyerOrganizationId: string,
+    orderId: string,
+    file: Express.Multer.File,
+  ): Promise<{ key: string; url: string; mimeType: string; sizeBytes: number }> {
+    return this.validateAndUploadVendorFile(
+      `vendors/payments/${buyerOrganizationId}/${orderId}`,
+      file,
+    );
+  }
+
+  async uploadVendorMessageAttachment(
+    conversationId: string,
+    messageId: string,
+    file: Express.Multer.File,
+  ): Promise<{ key: string; url: string; mimeType: string; sizeBytes: number }> {
+    return this.validateAndUploadVendorFile(
+      `vendors/messages/${conversationId}/${messageId}`,
+      file,
+    );
+  }
+
+  async deleteObjectByKey(key: string): Promise<void> {
+    if (!this.s3Client || !this.bucketName || !key) return;
+    await this.s3Client.send(
+      new DeleteObjectCommand({
+        Bucket: this.bucketName,
+        Key: key,
+      }),
+    );
+  }
 }

@@ -1,0 +1,231 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Request,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { UserRole } from '@prisma/client';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../auth/guards/roles.guard';
+import { Roles } from '../../auth/decorators/roles.decorator';
+import {
+  AcceptAndCreateOrderDto,
+  AddRfqRecipientsDto,
+  CancelVendorRfqDto,
+  CreateRfqItemDto,
+  CreateVendorRfqDto,
+  ListVendorRfqsQueryDto,
+  RejectQuotationDto,
+  UpdateRfqItemDto,
+  UpdateVendorRfqDto,
+} from '../dto/vendor-rfq.dto';
+import { AuthenticatedOrgUser } from '../services/vendor-onboarding.service';
+import { VendorRfqService } from '../services/vendor-rfq.service';
+import { VendorQuotationsService } from '../services/vendor-quotations.service';
+
+@ApiTags('Buyer RFQs & Quotations')
+@ApiBearerAuth()
+@Controller('buyer/vendor/rfqs')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+export class BuyerRfqController {
+  constructor(
+    private readonly rfqService: VendorRfqService,
+    private readonly quotationsService: VendorQuotationsService,
+  ) {}
+
+  @Post()
+  async createRfq(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Body() dto: CreateVendorRfqDto,
+  ) {
+    return this.rfqService.createRfq(req.user, dto);
+  }
+
+  @Get()
+  async listRfqs(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Query() query: ListVendorRfqsQueryDto,
+  ) {
+    return this.rfqService.listBuyerRfqs(req.user, query);
+  }
+
+  @Get(':rfqId')
+  async getRfq(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+  ) {
+    return this.rfqService.getBuyerRfq(req.user, rfqId);
+  }
+
+  @Patch(':rfqId')
+  async updateDraftRfq(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Body() dto: UpdateVendorRfqDto,
+  ) {
+    return this.rfqService.updateDraftRfq(req.user, rfqId, dto);
+  }
+
+  @Post(':rfqId/items')
+  async addItem(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Body() dto: CreateRfqItemDto,
+  ) {
+    return this.rfqService.addRfqItem(req.user, rfqId, dto);
+  }
+
+  @Patch(':rfqId/items/:itemId')
+  async updateItem(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Param('itemId') itemId: string,
+    @Body() dto: UpdateRfqItemDto,
+  ) {
+    return this.rfqService.updateRfqItem(req.user, rfqId, itemId, dto);
+  }
+
+  @Delete(':rfqId/items/:itemId')
+  async removeItem(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Param('itemId') itemId: string,
+  ) {
+    return this.rfqService.removeRfqItem(req.user, rfqId, itemId);
+  }
+
+  @Post(':rfqId/recipients')
+  async inviteRecipients(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Body() dto: AddRfqRecipientsDto,
+  ) {
+    return this.rfqService.inviteRecipients(req.user, rfqId, dto);
+  }
+
+  @Post(':rfqId/publish')
+  async publishRfq(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+  ) {
+    return this.rfqService.publishRfq(req.user, rfqId);
+  }
+
+  @Post(':rfqId/cancel')
+  async cancelRfq(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Body() dto: CancelVendorRfqDto,
+  ) {
+    return this.rfqService.cancelRfq(req.user, rfqId, dto);
+  }
+
+  @Post(':rfqId/attachments')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
+  )
+  async uploadAttachment(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.rfqService.uploadAttachment(req.user, rfqId, file);
+  }
+
+  @Delete(':rfqId/attachments/:attachmentId')
+  async deleteAttachment(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Param('attachmentId') attachmentId: string,
+  ) {
+    return this.rfqService.deleteAttachment(req.user, rfqId, attachmentId);
+  }
+
+  @Get(':rfqId/attachments/:attachmentId/download')
+  async downloadAttachment(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Param('attachmentId') attachmentId: string,
+  ) {
+    return this.rfqService.getBuyerAttachmentDownloadUrl(
+      req.user,
+      rfqId,
+      attachmentId,
+    );
+  }
+
+  @Get(':rfqId/quotations')
+  async listQuotations(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+  ) {
+    return this.quotationsService.listBuyerQuotationsForRfq(req.user, rfqId);
+  }
+
+  @Get(':rfqId/quotations/:quotationId')
+  async getQuotation(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Param('quotationId') quotationId: string,
+  ) {
+    return this.quotationsService.getBuyerQuotationAndMarkViewed(
+      req.user,
+      rfqId,
+      quotationId,
+    );
+  }
+
+  @Post(':rfqId/quotations/:quotationId/view')
+  async markQuotationViewed(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Param('quotationId') quotationId: string,
+  ) {
+    return this.quotationsService.getBuyerQuotationAndMarkViewed(
+      req.user,
+      rfqId,
+      quotationId,
+    );
+  }
+
+  @Post(':rfqId/quotations/:quotationId/reject')
+  async rejectQuotation(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Param('quotationId') quotationId: string,
+    @Body() dto: RejectQuotationDto,
+  ) {
+    return this.quotationsService.rejectQuotation(
+      req.user,
+      rfqId,
+      quotationId,
+      dto,
+    );
+  }
+
+  @Post(':rfqId/quotations/:quotationId/accept-and-create-order')
+  async acceptAndCreateOrder(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('rfqId') rfqId: string,
+    @Param('quotationId') quotationId: string,
+    @Body() dto: AcceptAndCreateOrderDto,
+  ) {
+    return this.quotationsService.acceptAndCreateOrder(
+      req.user,
+      rfqId,
+      quotationId,
+      dto,
+    );
+  }
+}

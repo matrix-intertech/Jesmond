@@ -33,6 +33,7 @@ import { CustomerAddressesModule } from './modules/customer-addresses/customer-a
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { notificationBullOptions } from './modules/notifications/notification-process-mode';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
+import { VendorModule } from './modules/vendor/vendor.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 
 @Module({
@@ -93,6 +94,7 @@ import { SubscriptionsModule } from './modules/subscriptions/subscriptions.modul
     CustomerAddressesModule,
     NotificationsModule,
     OnboardingModule,
+    VendorModule,
   ],
   controllers: [AppController],
   providers: [AppService],

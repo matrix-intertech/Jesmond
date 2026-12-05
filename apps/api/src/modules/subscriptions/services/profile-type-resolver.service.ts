@@ -43,7 +43,17 @@ export class ProfileTypeResolverService {
    * PROVIDER and AGENCY always map to ACCOMMODATION regardless of the
    * default businessCategory = RETAIL column on Organization.
    */
-  resolve(org: ProfileResolvableOrganization): ProfileResolutionResult {
+  resolve(
+    org: ProfileResolvableOrganization,
+    requestedProfileType?: SubscriptionProfileType,
+  ): ProfileResolutionResult {
+    if (requestedProfileType === SubscriptionProfileType.VENDOR) {
+      return {
+        eligible: true,
+        profileType: SubscriptionProfileType.VENDOR,
+      };
+    }
+
     if (org.type === OrgType.UNIVERSITY) {
       return { eligible: false, reason: 'EXCLUDED_UNIVERSITY' };
     }

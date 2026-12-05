@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   OrgStatus,
   SubscriptionFeatureValueType,
+  SubscriptionProfileType,
   SubscriptionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -33,9 +34,13 @@ export class EntitlementResolverService {
   async getCurrentSubscriptionSummary(
     organizationId: string,
     now: Date = new Date(),
+    profileType?: SubscriptionProfileType,
   ): Promise<CurrentSubscriptionDto> {
-    const org = await this.loadEligibleOrganization(organizationId);
-    const subscription = await this.loadCurrentOrLatestSubscription(org.id);
+    const org = await this.loadEligibleOrganization(organizationId, profileType);
+    const subscription = await this.loadCurrentOrLatestSubscription(
+      org.id,
+      profileType,
+    );
 
     const access = this.statusService.evaluateAccess(
       {
@@ -81,11 +86,17 @@ export class EntitlementResolverService {
 
   async resolveForOrganization(
     organizationId: string,
-    options?: { at?: Date },
+    options?: { at?: Date; profileType?: SubscriptionProfileType },
   ): Promise<OrganizationEntitlementsDto> {
     const at = options?.at ?? new Date();
-    const org = await this.loadEligibleOrganization(organizationId);
-    const subscription = await this.loadCurrentOrLatestSubscription(org.id);
+    const org = await this.loadEligibleOrganization(
+      organizationId,
+      options?.profileType,
+    );
+    const subscription = await this.loadCurrentOrLatestSubscription(
+      org.id,
+      options?.profileType,
+    );
 
     const access = this.statusService.evaluateAccess(
       {
@@ -240,7 +251,10 @@ export class EntitlementResolverService {
     };
   }
 
-  private async loadEligibleOrganization(organizationId: string) {
+  private async loadEligibleOrganization(
+    organizationId: string,
+    profileType?: SubscriptionProfileType,
+  ) {
     const org = await this.prisma.organization.findUnique({
       where: { id: organizationId },
       select: {
@@ -271,7 +285,7 @@ export class EntitlementResolverService {
       );
     }
 
-    const resolution = this.profileResolver.resolve(org);
+    const resolution = this.profileResolver.resolve(org, profileType);
     if (!resolution.eligible) {
       throw new SubscriptionDomainException(
         SubscriptionErrorCode.PROFILE_MISMATCH,
@@ -284,10 +298,14 @@ export class EntitlementResolverService {
     return org;
   }
 
-  private async loadCurrentOrLatestSubscription(organizationId: string) {
+  private async loadCurrentOrLatestSubscription(
+    organizationId: string,
+    profileType?: SubscriptionProfileType,
+  ) {
     const blocking = await this.prisma.organizationSubscription.findFirst({
       where: {
         organizationId,
+        ...(profileType ? { profileType } : {}),
         status: { in: BLOCKING_SUBSCRIPTION_STATUSES },
       },
       include: {
@@ -309,6 +327,7 @@ export class EntitlementResolverService {
       await this.prisma.organizationSubscription.findFirst({
         where: {
           organizationId,
+          ...(profileType ? { profileType } : {}),
           status: {
             in: [SubscriptionStatus.EXPIRED, SubscriptionStatus.CANCELED],
           },

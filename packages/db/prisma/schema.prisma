@@ -102,8 +102,39 @@ model User {
   customerAddresses        CustomerAddress[]
   notificationPreferences  NotificationPreference[]
   appointmentReminders     AppointmentReminder[]
-  dashboardOnboardings     DashboardOnboarding[]
-  offlineScheduleOverrides OfflineAppointmentScheduleOverride[] @relation("OfflineScheduleOverrideActor")
+  dashboardOnboardings        DashboardOnboarding[]
+  offlineScheduleOverrides    OfflineAppointmentScheduleOverride[] @relation("OfflineScheduleOverrideActor")
+  sentVendorInvitations       VendorInvitation[]                   @relation("VendorInvitationSender")
+  vendorAccountStatusChanges  VendorAccountStatusHistory[]         @relation("VendorAccountStatusActor")
+  vendorPriceChanges          VendorPriceHistory[]
+  vendorStockMovements        VendorStockMovement[]
+  requestedVendorRelationships    VendorRelationship[]              @relation("VendorRelationshipRequester")
+  reviewedVendorRelationships     VendorRelationship[]              @relation("VendorRelationshipReviewer")
+  vendorRelationshipStatusChanges VendorRelationshipStatusHistory[] @relation("VendorRelationshipStatusActor")
+  createdVendorOrders             VendorOrder[]                     @relation("VendorOrderCreator")
+  acceptedVendorOrders            VendorOrder[]                     @relation("VendorOrderAcceptor")
+  rejectedVendorOrders            VendorOrder[]                     @relation("VendorOrderRejector")
+  cancelledVendorOrders           VendorOrder[]                     @relation("VendorOrderCanceller")
+  completedVendorOrders           VendorOrder[]                     @relation("VendorOrderCompleter")
+  vendorOrderStatusChanges        VendorOrderStatusHistory[]        @relation("VendorOrderStatusActor")
+  createdVendorRfqs               VendorRfq[]                       @relation("VendorRfqCreator")
+  uploadedVendorRfqAttachments    VendorRfqAttachment[]             @relation("VendorRfqAttachmentUploader")
+  vendorRfqStatusChanges          VendorRfqStatusHistory[]          @relation("VendorRfqStatusActor")
+  createdVendorQuotations         VendorQuotation[]                 @relation("VendorQuotationCreator")
+  vendorQuotationStatusChanges    VendorQuotationStatusHistory[]    @relation("VendorQuotationStatusActor")
+  recordedVendorOrderPayments     VendorOrderPayment[]              @relation("VendorPaymentRecorder")
+  verifiedVendorOrderPayments     VendorOrderPayment[]              @relation("VendorPaymentVerifier")
+  vendorPaymentStatusChanges      VendorOrderPaymentStatusHistory[] @relation("VendorPaymentStatusActor")
+  recordedVendorOrderRefunds      VendorOrderRefundRecord[]         @relation("VendorRefundRecorder")
+  confirmedVendorOrderRefunds     VendorOrderRefundRecord[]         @relation("VendorRefundConfirmer")
+  submittedVendorReviews          VendorReview[]                    @relation("VendorReviewAuthor")
+  moderatedVendorReviews          VendorReview[]                    @relation("VendorReviewModerator")
+  vendorReviewModerationChanges   VendorReviewModerationHistory[]   @relation("VendorReviewModerationActor")
+  vendorReviewResponses           VendorReviewResponse[]            @relation("VendorReviewResponder")
+  archivedVendorConversations     VendorConversation[]              @relation("VendorConversationArchiver")
+  vendorConversationParticipants  VendorConversationParticipant[]   @relation("VendorConversationParticipantUser")
+  sentVendorMessages              VendorMessage[]                   @relation("VendorMessageSender")
+  vendorMessageReadStates         VendorMessageReadState[]          @relation("VendorMessageReadUser")
 
   @@index([email])
   @@index([phone])
@@ -186,6 +217,22 @@ model Organization {
   subscriptionPaymentTransactions  SubscriptionPaymentTransaction[]
   subscriptionAuditEvents          SubscriptionAuditEvent[]
 
+  // Vendor Management
+  vendorAccount             VendorAccount?
+  sentVendorInvitations     VendorInvitation[]    @relation("VendorInvitationsSent")
+  acceptedVendorInvitations VendorInvitation[]    @relation("VendorInvitationsAccepted")
+  vendorNegotiatedPrices    VendorBusinessPrice[]
+  vendorRelationships         VendorRelationship[]        @relation("BuyerVendorRelationships")
+  vendorFirstOrderAllowances  VendorFirstOrderAllowance[] @relation("BuyerVendorFirstOrderAllowances")
+  vendorOrdersPlaced          VendorOrder[]               @relation("BuyerVendorOrders")
+  vendorRfqsCreated           VendorRfq[]                 @relation("BuyerVendorRfqs")
+  vendorQuotationsReceived    VendorQuotation[]           @relation("BuyerVendorQuotations")
+  vendorOrderPayments         VendorOrderPayment[]        @relation("BuyerVendorOrderPayments")
+  vendorOrderRefunds          VendorOrderRefundRecord[]   @relation("BuyerVendorOrderRefunds")
+  vendorReviewsWritten        VendorReview[]              @relation("BuyerVendorReviews")
+  buyerVendorConversations    VendorConversation[]        @relation("BuyerVendorConversations")
+  sentVendorMessages          VendorMessage[]             @relation("VendorMessageSenderOrg")
+
   @@index([abn])
   @@index([isPubliclyVisible])
 }
@@ -244,6 +291,8 @@ model OrgStaff {
   workingHours       StaffWorkingHours[]
   timeOff            StaffTimeOff[]
   appointments       Appointment[]
+  vendorProfileStaff VendorProfileStaff[]
+  vendorConversationParticipations VendorConversationParticipant[]
 
   customRoleId String?
   customRole   AgencyCustomRole? @relation(fields: [customRoleId], references: [id])
@@ -922,8 +971,9 @@ model State {
   name           String
   normalizedName String  @default("")
 
-  cities  City[]
-  suburbs Suburb[]
+  cities          City[]
+  suburbs         Suburb[]
+  vendorLocations VendorLocation[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -941,7 +991,8 @@ model City {
   normalizedName String  @default("")
   officialCode   String?
 
-  suburbs Suburb[]
+  suburbs         Suburb[]
+  vendorLocations VendorLocation[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -963,8 +1014,9 @@ model Suburb {
   lat            Float?
   lng            Float?
 
-  properties Property[]
-  campuses   Campus[]
+  properties      Property[]
+  campuses        Campus[]
+  vendorLocations VendorLocation[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2640,6 +2692,7 @@ enum SubscriptionProfileType {
   MECHANICS
   SERVICES
   RENTALS
+  VENDOR
 }
 
 enum SubscriptionPlanTier {
@@ -2830,7 +2883,9 @@ model OrganizationSubscription {
   billingPeriods      SubscriptionBillingPeriod[]
   paymentTransactions SubscriptionPaymentTransaction[]
   auditEvents         SubscriptionAuditEvent[]
+  vendorTrials        VendorTrialHistory[]
 
+  @@unique([id, organizationId, profileType])
   @@index([organizationId, status])
   @@index([currentPeriodEnd, status])
   @@index([profileType, status])
@@ -2975,4 +3030,1188 @@ model SubscriptionAuditEvent {
 
   @@index([organizationId, createdAt])
   @@index([subscriptionId, createdAt])
+}
+
+// ============================================================================
+// Vendor Management — Phase 1: Identity, Onboarding, Profiles & Locations
+// ============================================================================
+
+enum VendorAccountStatus {
+  PENDING_ONBOARDING
+  PENDING_VERIFICATION
+  APPROVED
+  REJECTED
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum VendorInvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+enum VendorFulfilmentType {
+  VENDOR_DELIVERY
+  BUYER_PICKUP
+  ON_SITE_SERVICE
+}
+
+model VendorAccount {
+  id                                 String              @id @default(uuid())
+  organizationId                     String              @unique
+  organization                       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  status                             VendorAccountStatus @default(PENDING_ONBOARDING)
+  allowFirstOrderWithoutRelationship Boolean             @default(true)
+  showExternalContactDetails         Boolean             @default(false)
+  verifiedAt                         DateTime?
+  rejectedAt                         DateTime?
+  rejectedReason                     String?
+  suspendedAt                        DateTime?
+  suspendedReason                    String?
+  deactivatedAt                      DateTime?
+  deactivatedReason                  String?
+  reactivatedAt                      DateTime?
+  createdAt                          DateTime            @default(now())
+  updatedAt                          DateTime            @updatedAt
+
+  statusHistory VendorAccountStatusHistory[]
+  profiles      VendorBusinessProfile[]
+  offerings     VendorOffering[]
+  relationships        VendorRelationship[]
+  firstOrderAllowances VendorFirstOrderAllowance[]
+  orders               VendorOrder[]
+  rfqInvitations       VendorRfqRecipient[]
+  quotations           VendorQuotation[]
+  orderPayments        VendorOrderPayment[]
+  orderRefunds         VendorOrderRefundRecord[]
+  reviews              VendorReview[]
+  reviewResponses      VendorReviewResponse[]
+  conversations        VendorConversation[]
+  trialHistory         VendorTrialHistory?
+
+  @@unique([id, organizationId])
+  @@index([status])
+}
+
+model VendorInvitation {
+  id               String                 @id @default(uuid())
+  email            String
+  organizationName String?
+  invitedByOrgId   String?
+  invitedByOrg     Organization?          @relation("VendorInvitationsSent", fields: [invitedByOrgId], references: [id], onDelete: SetNull)
+  invitedByUserId  String
+  invitedByUser    User                   @relation("VendorInvitationSender", fields: [invitedByUserId], references: [id])
+  tokenHash        String                 @unique
+  status           VendorInvitationStatus @default(PENDING)
+  expiresAt        DateTime
+  acceptedAt       DateTime?
+  acceptedOrgId    String?
+  acceptedOrg      Organization?          @relation("VendorInvitationsAccepted", fields: [acceptedOrgId], references: [id], onDelete: SetNull)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  @@index([email, status])
+  @@index([invitedByOrgId])
+  @@index([status, expiresAt])
+}
+
+model VendorAccountStatusHistory {
+  id              String               @id @default(uuid())
+  vendorAccountId String
+  vendorAccount   VendorAccount        @relation(fields: [vendorAccountId], references: [id], onDelete: Cascade)
+  previousStatus  VendorAccountStatus?
+  newStatus       VendorAccountStatus
+  reason          String?
+  actorUserId     String
+  actorUser       User                 @relation("VendorAccountStatusActor", fields: [actorUserId], references: [id])
+  createdAt       DateTime             @default(now())
+
+  @@index([vendorAccountId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+model VendorBusinessProfile {
+  id                String                 @id @default(uuid())
+  vendorAccountId   String
+  vendorAccount     VendorAccount          @relation(fields: [vendorAccountId], references: [id], onDelete: Cascade)
+  name              String
+  slug              String                 @unique
+  description       String?
+  logoUrl           String?
+  fulfilmentOptions VendorFulfilmentType[]
+  isActive          Boolean                @default(true)
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  deletedAt         DateTime?
+
+  categories       VendorProfileCategory[]
+  locations        VendorLocation[]
+  staffAssignments VendorProfileStaff[]
+  offerings        VendorOffering[]
+  orders           VendorOrder[]
+  rfqInvitations   VendorRfqRecipient[]
+  quotations       VendorQuotation[]
+  reviews          VendorReview[]
+  conversations    VendorConversation[]
+
+  @@unique([id, vendorAccountId])
+  @@index([vendorAccountId, isActive])
+}
+
+model VendorCategory {
+  id        String           @id @default(uuid())
+  name      String           @unique
+  slug      String           @unique
+  parentId  String?
+  parent    VendorCategory?  @relation("VendorCategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children  VendorCategory[] @relation("VendorCategoryHierarchy")
+  isActive  Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  profiles  VendorProfileCategory[]
+  offerings VendorOffering[]
+
+  @@index([parentId])
+  @@index([isActive])
+}
+
+model VendorProfileCategory {
+  profileId  String
+  profile    VendorBusinessProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  categoryId String
+  category   VendorCategory        @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  assignedAt DateTime              @default(now())
+
+  @@id([profileId, categoryId])
+  @@index([categoryId])
+}
+
+model VendorLocation {
+  id              String                @id @default(uuid())
+  profileId       String
+  profile         VendorBusinessProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  name            String
+  address         String
+  stateId         String?
+  state           State?                @relation(fields: [stateId], references: [id], onDelete: SetNull)
+  cityId          String?
+  city            City?                 @relation(fields: [cityId], references: [id], onDelete: SetNull)
+  suburbId        String?
+  suburb          Suburb?               @relation(fields: [suburbId], references: [id], onDelete: SetNull)
+  postcode        String?
+  timezone        String?
+  lat             Float?
+  lng             Float?
+  serviceRadiusKm Float?
+  isPrimary       Boolean               @default(false)
+  isActive        Boolean               @default(true)
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  staffAssignments VendorProfileStaff[]
+  availabilities   VendorAvailability[]
+  inventories      VendorInventory[]
+  orders           VendorOrder[]
+  rfqInvitations   VendorRfqRecipient[]
+  quotations       VendorQuotation[]
+  conversations    VendorConversation[]
+
+  @@index([profileId, isActive])
+  @@index([stateId])
+  @@index([cityId])
+  @@index([suburbId])
+}
+
+model VendorProfileStaff {
+  id          String                @id @default(uuid())
+  profileId   String
+  profile     VendorBusinessProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  orgStaffId  String
+  orgStaff    OrgStaff              @relation(fields: [orgStaffId], references: [id], onDelete: Cascade)
+  locationId  String?
+  location    VendorLocation?       @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  permissions String[]
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@unique([profileId, orgStaffId, locationId])
+  @@index([orgStaffId])
+  @@index([locationId])
+}
+
+// ============================================================================
+// Vendor Management — Phase 2: Catalogue, Pricing, Availability & Inventory
+// ============================================================================
+
+enum VendorOfferingType {
+  PRODUCT
+  SERVICE
+  ADDITIONAL_ITEM
+}
+
+enum VendorOfferingStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum VendorOfferingMediaType {
+  IMAGE
+  ATTACHMENT
+}
+
+enum VendorPricingModel {
+  FIXED
+  PER_UNIT
+  HOURLY
+  QUOTE_REQUIRED
+}
+
+enum VendorInventoryMode {
+  BASIC_AVAILABILITY
+  FULL_INVENTORY
+}
+
+enum VendorPriceChangeType {
+  BASE_PRICE
+  TIER_UPDATE
+  NEGOTIATED_PRICE
+  PRICING_MODEL
+}
+
+enum VendorStockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+model VendorOffering {
+  id                 String               @id @default(uuid())
+  vendorAccountId    String
+  vendorAccount      VendorAccount        @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  profileId          String
+  profile            VendorBusinessProfile @relation(fields: [profileId, vendorAccountId], references: [id, vendorAccountId], onDelete: Restrict)
+  categoryId         String?
+  category           VendorCategory?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  type               VendorOfferingType
+  name               String
+  sku                String?
+  description        String?
+  unitOfMeasure      String               @default("UNIT")
+  pricingModel       VendorPricingModel
+  basePriceMinor     Int?
+  currency           String               @default("AUD") @db.VarChar(3)
+  minOrderQty        Int                  @default(1)
+  minOrderValueMinor Int?
+  inventoryMode      VendorInventoryMode  @default(BASIC_AVAILABILITY)
+  status             VendorOfferingStatus @default(DRAFT)
+  isActive           Boolean              @default(true)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  deletedAt          DateTime?
+
+  media          VendorOfferingMedia[]
+  priceTiers     VendorPriceTier[]
+  businessPrices VendorBusinessPrice[]
+  priceHistory   VendorPriceHistory[]
+  availabilities VendorAvailability[]
+  inventories    VendorInventory[]
+  orderItems     VendorOrderItem[]
+  rfqReferences  VendorRfqItem[]       @relation("RfqItemReferenceOffering")
+  quotationItems VendorQuotationItem[]
+
+  @@index([vendorAccountId, isActive, status])
+  @@index([profileId, isActive, status])
+  @@index([categoryId])
+}
+
+model VendorOfferingMedia {
+  id           String                  @id @default(uuid())
+  offeringId   String
+  offering     VendorOffering          @relation(fields: [offeringId], references: [id], onDelete: Cascade)
+  url          String
+  key          String
+  mimeType     String
+  type         VendorOfferingMediaType @default(IMAGE)
+  displayOrder Int
+  createdAt    DateTime                @default(now())
+
+  @@index([offeringId, displayOrder])
+}
+
+model VendorPriceTier {
+  id             String         @id @default(uuid())
+  offeringId     String
+  offering       VendorOffering @relation(fields: [offeringId], references: [id], onDelete: Cascade)
+  minQty         Int
+  maxQty         Int?
+  unitPriceMinor Int
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([offeringId, minQty])
+}
+
+model VendorBusinessPrice {
+  id                  String         @id @default(uuid())
+  offeringId          String
+  offering            VendorOffering @relation(fields: [offeringId], references: [id], onDelete: Cascade)
+  buyerOrganizationId String
+  buyerOrganization   Organization   @relation(fields: [buyerOrganizationId], references: [id], onDelete: Cascade)
+  unitPriceMinor      Int
+  effectiveFrom       DateTime       @db.Timestamptz(3)
+  effectiveTo         DateTime?      @db.Timestamptz(3)
+  isActive            Boolean        @default(true)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  @@unique([offeringId, buyerOrganizationId, effectiveFrom])
+  @@index([buyerOrganizationId, isActive])
+}
+
+model VendorPriceHistory {
+  id              String                @id @default(uuid())
+  offeringId      String
+  offering        VendorOffering        @relation(fields: [offeringId], references: [id], onDelete: Restrict)
+  changeType      VendorPriceChangeType
+  pricingModel    VendorPricingModel
+  basePriceMinor  Int?
+  currency        String                @db.VarChar(3)
+  snapshotJson    Json?
+  changedByUserId String
+  changedByUser   User                  @relation(fields: [changedByUserId], references: [id], onDelete: Restrict)
+  reason          String?
+  createdAt       DateTime              @default(now())
+
+  @@index([offeringId, createdAt(sort: Desc)])
+  @@index([changedByUserId])
+}
+
+model VendorAvailability {
+  id          String          @id @default(uuid())
+  offeringId  String
+  offering    VendorOffering  @relation(fields: [offeringId], references: [id], onDelete: Cascade)
+  locationId  String?
+  location    VendorLocation? @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  dayOfWeek   Int
+  startTime   String
+  endTime     String
+  maxCapacity Int?
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([offeringId, locationId, dayOfWeek, startTime])
+  @@index([locationId, isActive])
+}
+
+model VendorInventory {
+  id                String          @id @default(uuid())
+  offeringId        String
+  offering          VendorOffering  @relation(fields: [offeringId], references: [id], onDelete: Restrict)
+  locationId        String?
+  location          VendorLocation? @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  onHandQty         Int             @default(0)
+  reservedQty       Int             @default(0)
+  lowStockThreshold Int?
+  unitOfMeasure     String          @default("UNIT")
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  movements    VendorStockMovement[]
+  orderItems   VendorOrderItem[]
+  reservations VendorStockReservation[]
+
+  @@unique([offeringId, locationId])
+  @@index([locationId])
+}
+
+model VendorStockMovement {
+  id            String                  @id @default(uuid())
+  inventoryId   String
+  inventory     VendorInventory         @relation(fields: [inventoryId], references: [id], onDelete: Restrict)
+  type          VendorStockMovementType
+  qtyDelta      Int
+  balanceAfter  Int
+  referenceType String?
+  referenceId   String?
+  reason        String?
+  actorUserId   String
+  actorUser     User                    @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt     DateTime                @default(now())
+
+  @@index([inventoryId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+// ============================================================================
+// Vendor Management — Phase 3: Relationships, Allowances, Orders & Reservations
+// ============================================================================
+
+enum VendorRelationshipStatus {
+  REQUESTED
+  ACTIVE
+  REJECTED
+}
+
+enum VendorOrderStatus {
+  PENDING_VENDOR_ACCEPTANCE
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  IN_FULFILMENT
+  COMPLETED
+}
+
+enum VendorStockReservationStatus {
+  ACTIVE
+  RELEASED
+  CONSUMED
+}
+
+model VendorRelationship {
+  id                  String                   @id @default(uuid())
+  buyerOrganizationId String
+  buyerOrganization   Organization             @relation("BuyerVendorRelationships", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  vendorAccountId     String
+  vendorAccount       VendorAccount            @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  status              VendorRelationshipStatus @default(REQUESTED)
+  allowedProfileIds   String[]                 @default([])
+  allowedLocationIds  String[]                 @default([])
+  notes               String?
+  rejectionReason     String?
+  requestedByUserId   String
+  requestedByUser     User                     @relation("VendorRelationshipRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  reviewedByUserId    String?
+  reviewedByUser      User?                    @relation("VendorRelationshipReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  requestedAt         DateTime                 @default(now())
+  approvedAt          DateTime?
+  rejectedAt          DateTime?
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+
+  statusHistory VendorRelationshipStatusHistory[]
+  orders        VendorOrder[]
+
+  @@index([buyerOrganizationId, status])
+  @@index([vendorAccountId, status])
+  @@index([buyerOrganizationId, vendorAccountId])
+}
+
+model VendorRelationshipStatusHistory {
+  id             String                    @id @default(uuid())
+  relationshipId String
+  relationship   VendorRelationship        @relation(fields: [relationshipId], references: [id], onDelete: Cascade)
+  previousStatus VendorRelationshipStatus?
+  newStatus      VendorRelationshipStatus
+  reason         String?
+  actorUserId    String
+  actorUser      User                      @relation("VendorRelationshipStatusActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt      DateTime                  @default(now())
+
+  @@index([relationshipId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+model VendorFirstOrderAllowance {
+  id                  String        @id @default(uuid())
+  buyerOrganizationId String
+  buyerOrganization   Organization  @relation("BuyerVendorFirstOrderAllowances", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  vendorAccountId     String
+  vendorAccount       VendorAccount @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  consumedOrderId     String?       @unique
+  consumedOrder       VendorOrder?  @relation("FirstOrderAllowanceConsumed", fields: [consumedOrderId], references: [id], onDelete: SetNull)
+  consumedAt          DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@unique([buyerOrganizationId, vendorAccountId])
+  @@index([vendorAccountId])
+}
+
+model VendorOrder {
+  id                        String                @id @default(uuid())
+  orderNumber               String                @unique
+  buyerOrganizationId       String
+  buyerOrganization         Organization          @relation("BuyerVendorOrders", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  vendorAccountId           String
+  vendorAccount             VendorAccount         @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  profileId                 String
+  profile                   VendorBusinessProfile @relation(fields: [profileId, vendorAccountId], references: [id, vendorAccountId], onDelete: Restrict)
+  locationId                String?
+  location                  VendorLocation?       @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  relationshipId            String?
+  relationship              VendorRelationship?   @relation(fields: [relationshipId], references: [id], onDelete: SetNull)
+  quotationId               String?               @unique
+  quotation                 VendorQuotation?      @relation("OrderFromQuotation", fields: [quotationId], references: [id], onDelete: SetNull)
+  usedFirstOrderAllowance   Boolean               @default(false)
+  status                    VendorOrderStatus     @default(PENDING_VENDOR_ACCEPTANCE)
+  currency                  String                @default("AUD") @db.VarChar(3)
+  subtotalMinor             Int
+  totalMinor                Int
+  buyerNotes                String?
+  vendorNotes               String?
+  rejectionReason           String?
+  cancellationReason        String?
+  createdByUserId           String
+  createdByUser             User                  @relation("VendorOrderCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  acceptedByUserId          String?
+  acceptedByUser            User?                 @relation("VendorOrderAcceptor", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+  rejectedByUserId          String?
+  rejectedByUser            User?                 @relation("VendorOrderRejector", fields: [rejectedByUserId], references: [id], onDelete: SetNull)
+  cancelledByUserId         String?
+  cancelledByUser           User?                 @relation("VendorOrderCanceller", fields: [cancelledByUserId], references: [id], onDelete: SetNull)
+  completedByUserId         String?
+  completedByUser           User?                 @relation("VendorOrderCompleter", fields: [completedByUserId], references: [id], onDelete: SetNull)
+  acceptedAt                DateTime?
+  rejectedAt                DateTime?
+  cancelledAt               DateTime?
+  inFulfilmentAt            DateTime?
+  completedAt               DateTime?
+  createdAt                 DateTime              @default(now())
+  updatedAt                 DateTime              @updatedAt
+
+  items                     VendorOrderItem[]
+  statusHistory             VendorOrderStatusHistory[]
+  reservations              VendorStockReservation[]
+  consumedAllowance         VendorFirstOrderAllowance? @relation("FirstOrderAllowanceConsumed")
+  payments                  VendorOrderPayment[]
+  refunds                   VendorOrderRefundRecord[]
+  review                    VendorReview?
+  conversation              VendorConversation?
+
+  @@unique([id, buyerOrganizationId, vendorAccountId])
+
+  @@index([buyerOrganizationId, status, createdAt(sort: Desc)])
+  @@index([vendorAccountId, status, createdAt(sort: Desc)])
+  @@index([profileId, status, createdAt(sort: Desc)])
+  @@index([locationId])
+  @@index([relationshipId])
+}
+
+model VendorOrderItem {
+  id                 String               @id @default(uuid())
+  orderId            String
+  order              VendorOrder          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  offeringId         String?
+  offering           VendorOffering?      @relation(fields: [offeringId], references: [id], onDelete: Restrict)
+  isCustomItem       Boolean              @default(false)
+  inventoryId        String?
+  inventory          VendorInventory?     @relation(fields: [inventoryId], references: [id], onDelete: SetNull)
+  offeringName       String
+  description        String?
+  offeringType       VendorOfferingType
+  sku                String?
+  unitOfMeasure      String
+  pricingModel       VendorPricingModel
+  quantity           Int
+  unitPriceMinor     Int
+  currency           String               @db.VarChar(3)
+  appliedPriceSource String
+  negotiatedPriceId  String?
+  lineTotalMinor     Int
+  notes              String?
+  createdAt          DateTime             @default(now())
+
+  reservation VendorStockReservation?
+
+  @@index([orderId])
+  @@index([offeringId])
+  @@index([inventoryId])
+}
+
+model VendorOrderStatusHistory {
+  id             String             @id @default(uuid())
+  orderId        String
+  order          VendorOrder        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  previousStatus VendorOrderStatus?
+  newStatus      VendorOrderStatus
+  reason         String?
+  actorUserId    String
+  actorUser      User               @relation("VendorOrderStatusActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt      DateTime           @default(now())
+
+  @@index([orderId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+model VendorStockReservation {
+  id          String                       @id @default(uuid())
+  orderId     String
+  order       VendorOrder                  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItemId String                       @unique
+  orderItem   VendorOrderItem              @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  inventoryId String
+  inventory   VendorInventory              @relation(fields: [inventoryId], references: [id], onDelete: Restrict)
+  quantity    Int
+  status      VendorStockReservationStatus @default(ACTIVE)
+  reservedAt  DateTime                     @default(now())
+  releasedAt  DateTime?
+  consumedAt  DateTime?
+  createdAt   DateTime                     @default(now())
+  updatedAt   DateTime                     @updatedAt
+
+  @@index([orderId, status])
+  @@index([inventoryId, status])
+}
+
+// ============================================================================
+// Vendor Management — Phase 4: RFQs & Quotations
+// ============================================================================
+
+enum VendorRfqStatus {
+  DRAFT
+  OPEN
+  QUOTED
+  AWARDED
+  CANCELLED
+  EXPIRED
+}
+
+enum VendorRfqRecipientStatus {
+  INVITED
+  VIEWED
+  ACCEPTED_TO_QUOTE
+  DECLINED
+  QUOTED
+  EXPIRED
+}
+
+enum VendorQuotationStatus {
+  DRAFT
+  SUBMITTED
+  VIEWED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+  SUPERSEDED
+  EXPIRED
+}
+
+model VendorRfq {
+  id                  String          @id @default(uuid())
+  rfqNumber           String          @unique
+  buyerOrganizationId String
+  buyerOrganization   Organization    @relation("BuyerVendorRfqs", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  title               String
+  description         String?
+  deliveryNotes       String?
+  deliveryPostcode    String?
+  requiredByDate      DateTime?
+  currency            String          @default("AUD") @db.VarChar(3)
+  status              VendorRfqStatus @default(DRAFT)
+  expiresAt           DateTime?
+  publishedAt         DateTime?
+  awardedAt           DateTime?
+  cancelledAt         DateTime?
+  cancellationReason  String?
+  createdByUserId     String
+  createdByUser       User            @relation("VendorRfqCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  items         VendorRfqItem[]
+  attachments   VendorRfqAttachment[]
+  recipients    VendorRfqRecipient[]
+  quotations    VendorQuotation[]
+  statusHistory VendorRfqStatusHistory[]
+  conversations VendorConversation[]
+
+  @@unique([id, buyerOrganizationId])
+  @@index([buyerOrganizationId, status, createdAt(sort: Desc)])
+  @@index([status, expiresAt])
+}
+
+model VendorRfqItem {
+  id                  String          @id @default(uuid())
+  rfqId               String
+  rfq                 VendorRfq       @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  title               String
+  description         String?
+  specifications      String?
+  quantity            Int
+  unitOfMeasure       String          @default("UNIT")
+  referenceOfferingId String?
+  referenceOffering   VendorOffering? @relation("RfqItemReferenceOffering", fields: [referenceOfferingId], references: [id], onDelete: SetNull)
+  displayOrder        Int             @default(1)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  quotationItems VendorQuotationItem[]
+
+  @@index([rfqId, displayOrder])
+  @@index([referenceOfferingId])
+}
+
+model VendorRfqAttachment {
+  id               String    @id @default(uuid())
+  rfqId            String
+  rfq              VendorRfq @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  fileName         String
+  key              String
+  url              String
+  mimeType         String
+  sizeBytes        Int
+  uploadedByUserId String
+  uploadedByUser   User      @relation("VendorRfqAttachmentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  createdAt        DateTime  @default(now())
+
+  @@index([rfqId])
+}
+
+model VendorRfqRecipient {
+  id              String                   @id @default(uuid())
+  rfqId           String
+  rfq             VendorRfq                @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  vendorAccountId String
+  vendorAccount   VendorAccount            @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  profileId       String
+  profile         VendorBusinessProfile    @relation(fields: [profileId, vendorAccountId], references: [id, vendorAccountId], onDelete: Restrict)
+  locationId      String?
+  location        VendorLocation?          @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  status          VendorRfqRecipientStatus @default(INVITED)
+  declineReason   String?
+  invitedAt       DateTime                 @default(now())
+  viewedAt        DateTime?
+  respondedAt     DateTime?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  quotations VendorQuotation[]
+  conversation VendorConversation?
+
+  @@unique([id, rfqId, vendorAccountId, profileId])
+  @@unique([rfqId, vendorAccountId, profileId])
+  @@index([vendorAccountId, status])
+  @@index([profileId, status])
+}
+
+model VendorRfqStatusHistory {
+  id             String           @id @default(uuid())
+  rfqId          String
+  rfq            VendorRfq        @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  previousStatus VendorRfqStatus?
+  newStatus      VendorRfqStatus
+  reason         String?
+  actorUserId    String
+  actorUser      User             @relation("VendorRfqStatusActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt      DateTime         @default(now())
+
+  @@index([rfqId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+model VendorQuotation {
+  id                  String                @id @default(uuid())
+  quoteNumber         String                @unique
+  rfqId               String
+  rfq                 VendorRfq             @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  recipientId         String
+  recipient           VendorRfqRecipient    @relation(fields: [recipientId], references: [id], onDelete: Restrict)
+  buyerOrganizationId String
+  buyerOrganization   Organization          @relation("BuyerVendorQuotations", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  vendorAccountId     String
+  vendorAccount       VendorAccount         @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  profileId           String
+  profile             VendorBusinessProfile @relation(fields: [profileId, vendorAccountId], references: [id, vendorAccountId], onDelete: Restrict)
+  locationId          String?
+  location            VendorLocation?       @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  version             Int                   @default(1)
+  parentQuotationId   String?
+  parentQuotation     VendorQuotation?      @relation("VendorQuotationRevisions", fields: [parentQuotationId], references: [id], onDelete: SetNull)
+  childRevisions      VendorQuotation[]     @relation("VendorQuotationRevisions")
+  status              VendorQuotationStatus @default(DRAFT)
+  currency            String                @default("AUD") @db.VarChar(3)
+  subtotalMinor       Int
+  taxMinor            Int                   @default(0)
+  totalMinor          Int
+  validUntil          DateTime
+  vendorNotes         String?
+  rejectionReason     String?
+  withdrawalReason    String?
+  submittedAt         DateTime?
+  viewedAt            DateTime?
+  acceptedAt          DateTime?
+  rejectedAt          DateTime?
+  withdrawnAt         DateTime?
+  supersededAt        DateTime?
+  createdByUserId     String
+  createdByUser       User                  @relation("VendorQuotationCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  items         VendorQuotationItem[]
+  statusHistory VendorQuotationStatusHistory[]
+  order         VendorOrder?                   @relation("OrderFromQuotation")
+
+  @@unique([recipientId, version])
+  @@index([rfqId, status])
+  @@index([vendorAccountId, status])
+  @@index([buyerOrganizationId, status])
+  @@index([status, validUntil])
+}
+
+model VendorQuotationItem {
+  id             String          @id @default(uuid())
+  quotationId    String
+  quotation      VendorQuotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  rfqItemId      String
+  rfqItem        VendorRfqItem   @relation(fields: [rfqItemId], references: [id], onDelete: Restrict)
+  offeringId     String?
+  offering       VendorOffering? @relation(fields: [offeringId], references: [id], onDelete: Restrict)
+  isCustomItem   Boolean         @default(false)
+  itemName       String
+  description    String?
+  unitOfMeasure  String
+  quantity       Int
+  unitPriceMinor Int
+  currency       String          @db.VarChar(3)
+  lineTotalMinor Int
+  notes          String?
+  createdAt      DateTime        @default(now())
+
+  @@unique([quotationId, rfqItemId])
+  @@index([quotationId])
+  @@index([offeringId])
+}
+
+model VendorQuotationStatusHistory {
+  id             String                 @id @default(uuid())
+  quotationId    String
+  quotation      VendorQuotation        @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  previousStatus VendorQuotationStatus?
+  newStatus      VendorQuotationStatus
+  reason         String?
+  actorUserId    String
+  actorUser      User                   @relation("VendorQuotationStatusActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt      DateTime               @default(now())
+
+  @@index([quotationId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+// ============================================================================
+// Vendor Management — Phase 5: Offline Payments, Refunds, Reviews & Moderation
+// ============================================================================
+
+enum VendorOfflinePaymentMethod {
+  BANK_TRANSFER
+  CASH
+  UPI
+  CHEQUE
+  CARD_TERMINAL_OFFLINE
+  OTHER
+}
+
+enum VendorOrderPaymentStatus {
+  PENDING_VERIFICATION
+  CONFIRMED
+  DISPUTED
+  CANCELLED
+  REVERSED
+}
+
+enum VendorOrderRefundStatus {
+  RECORDED
+  CONFIRMED_BY_BUYER
+  DISPUTED
+}
+
+enum VendorReviewModerationStatus {
+  PENDING_MODERATION
+  APPROVED
+  HIDDEN
+  REJECTED
+}
+
+model VendorOrderPayment {
+  id                  String                     @id @default(uuid())
+  orderId             String
+  buyerOrganizationId String
+  vendorAccountId     String
+  order               VendorOrder                @relation(fields: [orderId, buyerOrganizationId, vendorAccountId], references: [id, buyerOrganizationId, vendorAccountId], onDelete: Restrict)
+  buyerOrganization   Organization               @relation("BuyerVendorOrderPayments", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  vendorAccount       VendorAccount              @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  amountMinor         Int
+  currency            String                     @default("AUD") @db.VarChar(3)
+  paymentMethod       VendorOfflinePaymentMethod
+  status              VendorOrderPaymentStatus   @default(PENDING_VERIFICATION)
+  externalReference   String?
+  paidAt              DateTime
+  notes               String?
+  disputeReason       String?
+  proofFileName       String?
+  proofKey            String?
+  proofMimeType       String?
+  proofSizeBytes      Int?
+  recordedByUserId    String
+  recordedByUser      User                       @relation("VendorPaymentRecorder", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+  verifiedByUserId    String?
+  verifiedByUser      User?                      @relation("VendorPaymentVerifier", fields: [verifiedByUserId], references: [id], onDelete: SetNull)
+  verifiedAt          DateTime?
+  disputedAt          DateTime?
+  cancelledAt         DateTime?
+  reversedAt          DateTime?
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+
+  statusHistory VendorOrderPaymentStatusHistory[]
+  refunds       VendorOrderRefundRecord[]
+
+  @@index([orderId, status])
+  @@index([buyerOrganizationId, status, createdAt(sort: Desc)])
+  @@index([vendorAccountId, status, createdAt(sort: Desc)])
+}
+
+model VendorOrderPaymentStatusHistory {
+  id             String                    @id @default(uuid())
+  paymentId      String
+  payment        VendorOrderPayment        @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  previousStatus VendorOrderPaymentStatus?
+  newStatus      VendorOrderPaymentStatus
+  reason         String?
+  actorUserId    String
+  actorUser      User                      @relation("VendorPaymentStatusActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt      DateTime                  @default(now())
+
+  @@index([paymentId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+model VendorOrderRefundRecord {
+  id                  String                     @id @default(uuid())
+  orderId             String
+  buyerOrganizationId String
+  vendorAccountId     String
+  order               VendorOrder                @relation(fields: [orderId, buyerOrganizationId, vendorAccountId], references: [id, buyerOrganizationId, vendorAccountId], onDelete: Restrict)
+  paymentId           String?
+  payment             VendorOrderPayment?        @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  buyerOrganization   Organization               @relation("BuyerVendorOrderRefunds", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  vendorAccount       VendorAccount              @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  amountMinor         Int
+  currency            String                     @default("AUD") @db.VarChar(3)
+  refundMethod        VendorOfflinePaymentMethod
+  externalReference   String?
+  refundedAt          DateTime
+  notes               String?
+  disputeReason       String?
+  status              VendorOrderRefundStatus    @default(RECORDED)
+  recordedByUserId    String
+  recordedByUser      User                       @relation("VendorRefundRecorder", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+  confirmedByUserId   String?
+  confirmedByUser     User?                      @relation("VendorRefundConfirmer", fields: [confirmedByUserId], references: [id], onDelete: SetNull)
+  confirmedAt         DateTime?
+  disputedAt          DateTime?
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+
+  @@index([orderId, status])
+  @@index([paymentId])
+  @@index([buyerOrganizationId, status])
+  @@index([vendorAccountId, status])
+}
+
+model VendorReview {
+  id                  String                       @id @default(uuid())
+  orderId             String                       @unique
+  buyerOrganizationId String
+  vendorAccountId     String
+  vendorProfileId     String
+  order               VendorOrder                  @relation(fields: [orderId, buyerOrganizationId, vendorAccountId], references: [id, buyerOrganizationId, vendorAccountId], onDelete: Restrict)
+  buyerOrganization   Organization                 @relation("BuyerVendorReviews", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  vendorAccount       VendorAccount                @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  vendorProfile       VendorBusinessProfile        @relation(fields: [vendorProfileId, vendorAccountId], references: [id, vendorAccountId], onDelete: Restrict)
+  qualityRating       Int
+  punctualityRating   Int
+  communicationRating Int
+  overallRating       Int
+  comment             String?
+  moderationStatus    VendorReviewModerationStatus @default(PENDING_MODERATION)
+  submittedByUserId   String
+  submittedByUser     User                         @relation("VendorReviewAuthor", fields: [submittedByUserId], references: [id], onDelete: Restrict)
+  submittedAt         DateTime                     @default(now())
+  moderatedByUserId   String?
+  moderatedByUser     User?                        @relation("VendorReviewModerator", fields: [moderatedByUserId], references: [id], onDelete: SetNull)
+  moderatedAt         DateTime?
+  moderationReason    String?
+  createdAt           DateTime                     @default(now())
+  updatedAt           DateTime                     @updatedAt
+
+  moderationHistory VendorReviewModerationHistory[]
+  response          VendorReviewResponse?
+
+  @@unique([id, vendorAccountId])
+  @@unique([orderId, buyerOrganizationId, vendorAccountId])
+  @@index([vendorAccountId, moderationStatus, createdAt(sort: Desc)])
+  @@index([vendorProfileId, moderationStatus, createdAt(sort: Desc)])
+  @@index([buyerOrganizationId])
+}
+
+model VendorReviewModerationHistory {
+  id             String                        @id @default(uuid())
+  reviewId       String
+  review         VendorReview                  @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  previousStatus VendorReviewModerationStatus?
+  newStatus      VendorReviewModerationStatus
+  reason         String
+  actorUserId    String
+  actorUser      User                          @relation("VendorReviewModerationActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt      DateTime                      @default(now())
+
+  @@index([reviewId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+model VendorReviewResponse {
+  id                String        @id @default(uuid())
+  reviewId          String        @unique
+  vendorAccountId   String
+  review            VendorReview  @relation(fields: [reviewId, vendorAccountId], references: [id, vendorAccountId], onDelete: Cascade)
+  vendorAccount     VendorAccount @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  responseText      String
+  respondedByUserId String
+  respondedByUser   User          @relation("VendorReviewResponder", fields: [respondedByUserId], references: [id], onDelete: Restrict)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@unique([reviewId, vendorAccountId])
+  @@index([vendorAccountId])
+}
+
+// ============================================================================
+// Vendor Management — Phase 6A: Internal B2B Messaging
+// ============================================================================
+
+enum VendorConversationContextType {
+  GENERAL
+  ORDER
+  RFQ
+}
+
+enum VendorConversationStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+model VendorConversation {
+  id                  String                        @id @default(uuid())
+  contextType         VendorConversationContextType
+  buyerOrganizationId String
+  buyerOrganization   Organization                  @relation("BuyerVendorConversations", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  vendorAccountId     String
+  vendorAccount       VendorAccount                 @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  profileId           String
+  profile             VendorBusinessProfile         @relation(fields: [profileId, vendorAccountId], references: [id, vendorAccountId], onDelete: Restrict)
+  locationId          String?
+  location            VendorLocation?               @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  orderId             String?                       @unique
+  order               VendorOrder?                  @relation(fields: [orderId, buyerOrganizationId, vendorAccountId], references: [id, buyerOrganizationId, vendorAccountId], onDelete: Restrict)
+  rfqId               String?
+  rfq                 VendorRfq?                    @relation(fields: [rfqId, buyerOrganizationId], references: [id, buyerOrganizationId], onDelete: Restrict)
+  rfqRecipientId      String?                       @unique
+  rfqRecipient        VendorRfqRecipient?           @relation(fields: [rfqRecipientId, rfqId, vendorAccountId, profileId], references: [id, rfqId, vendorAccountId, profileId], onDelete: Restrict)
+  status              VendorConversationStatus      @default(ACTIVE)
+  lastMessageAt       DateTime?
+  archivedAt          DateTime?
+  archivedByUserId    String?
+  archivedByUser      User?                         @relation("VendorConversationArchiver", fields: [archivedByUserId], references: [id], onDelete: SetNull)
+  createdAt           DateTime                      @default(now())
+  updatedAt           DateTime                      @updatedAt
+
+  participants VendorConversationParticipant[]
+  messages     VendorMessage[]
+  readStates   VendorMessageReadState[]
+
+  @@unique([orderId, buyerOrganizationId, vendorAccountId])
+  @@unique([rfqRecipientId, rfqId, vendorAccountId, profileId])
+  @@unique([rfqId, vendorAccountId])
+  @@index([buyerOrganizationId, lastMessageAt(sort: Desc)])
+  @@index([vendorAccountId, lastMessageAt(sort: Desc)])
+  @@index([profileId])
+  @@index([orderId])
+  @@index([rfqId, vendorAccountId])
+  @@index([status, lastMessageAt(sort: Desc)])
+}
+
+model VendorConversationParticipant {
+  id             String             @id @default(uuid())
+  conversationId String
+  conversation   VendorConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User               @relation("VendorConversationParticipantUser", fields: [userId], references: [id], onDelete: Restrict)
+  organizationId String
+  orgStaff       OrgStaff           @relation(fields: [userId, organizationId], references: [userId, organizationId], onDelete: Restrict)
+  joinedAt       DateTime           @default(now())
+  removedAt      DateTime?
+
+  @@unique([conversationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+  @@index([removedAt])
+}
+
+model VendorMessage {
+  id                   String             @id @default(uuid())
+  conversationId       String
+  conversation         VendorConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderUserId         String
+  senderUser           User               @relation("VendorMessageSender", fields: [senderUserId], references: [id], onDelete: Restrict)
+  senderOrganizationId String
+  senderOrganization   Organization       @relation("VendorMessageSenderOrg", fields: [senderOrganizationId], references: [id], onDelete: Restrict)
+  body                 String             @default("") @db.Text
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  attachments VendorMessageAttachment[]
+
+  @@index([conversationId, createdAt(sort: Desc)])
+  @@index([senderUserId])
+}
+
+model VendorMessageAttachment {
+  id         String        @id @default(uuid())
+  messageId  String
+  message    VendorMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  fileName   String
+  storageKey String
+  mimeType   String
+  sizeBytes  Int
+  createdAt  DateTime      @default(now())
+
+  @@index([messageId])
+}
+
+model VendorMessageReadState {
+  id                String             @id @default(uuid())
+  conversationId    String
+  conversation      VendorConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User               @relation("VendorMessageReadUser", fields: [userId], references: [id], onDelete: Cascade)
+  lastReadMessageId String?
+  lastReadAt        DateTime           @default(now())
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+}
+
+model VendorTrialHistory {
+  id              String        @id @default(uuid())
+  vendorAccountId String        @unique
+  organizationId  String        @unique
+  vendorAccount   VendorAccount @relation(fields: [vendorAccountId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  startedAt       DateTime      @default(now())
+  endsAt          DateTime
+  convertedAt     DateTime?
+  expiredAt       DateTime?
+  subscriptionId  String?
+  profileType     SubscriptionProfileType @default(VENDOR)
+  subscription    OrganizationSubscription? @relation(fields: [subscriptionId, organizationId, profileType], references: [id, organizationId, profileType], onDelete: Restrict)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([vendorAccountId, organizationId])
+  @@index([endsAt, expiredAt])
 }

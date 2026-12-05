@@ -1,0 +1,507 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
+import {
+  BusinessCategory,
+  OrgStatus,
+  VendorAccountStatus,
+  VendorOfflinePaymentMethod,
+  VendorOrderPaymentStatus,
+  VendorOrderRefundStatus,
+  VendorOrderStatus,
+  VendorReviewModerationStatus,
+} from '@prisma/client';
+import { VendorAccessService } from './services/vendor-access.service';
+import { VendorPaymentsService } from './services/vendor-payments.service';
+import { VendorReviewsService } from './services/vendor-reviews.service';
+
+describe('Vendor Phase 5 — Offline Payments, Refunds, Reviews & Moderation', () => {
+  const buyerOrgId = '11111111-1111-4111-8111-111111111111';
+  const otherOrgId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const vendorOrgId = '22222222-2222-4222-8222-222222222222';
+  const vendorAccountId = '33333333-3333-4333-8333-333333333333';
+  const otherVendorAccountId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const profileId = '44444444-4444-4444-8444-444444444444';
+  const orderId = '55555555-5555-4555-8555-555555555555';
+  const paymentId = '66666666-6666-4666-8666-666666666666';
+  const refundId = '77777777-7777-4777-8777-777777777777';
+  const reviewId = '88888888-8888-4888-8888-888888888888';
+
+  const buyerUser = {
+    id: 'buyer-u1',
+    email: 'buyer@example.com',
+    role: 'ORG_STAFF',
+    organizationId: buyerOrgId,
+    orgRole: 'ADMIN',
+    permissions: ['*'],
+  };
+
+  const vendorUser = {
+    id: 'vendor-u1',
+    email: 'vendor@example.com',
+    role: 'ORG_STAFF',
+    organizationId: vendorOrgId,
+    orgRole: 'ADMIN',
+    permissions: ['*'],
+  };
+
+  const adminUser = {
+    id: 'admin-u1',
+    email: 'admin@jesmond.com.au',
+    role: 'SUPER_ADMIN',
+  };
+
+  const makeMockNotifications = () =>
+    ({
+      notifyOrganizationAdmins: jest.fn().mockResolvedValue(undefined),
+    }) as any;
+
+  describe('VendorPaymentsService', () => {
+    let prisma: any;
+    let storage: any;
+    let notifications: any;
+    let service: VendorPaymentsService;
+
+    beforeEach(() => {
+      prisma = {
+        $transaction: jest.fn((fn: (tx: any) => Promise<unknown>) => fn(prisma)),
+        vendorOrder: { findUnique: jest.fn() },
+        vendorOrderPayment: {
+          findMany: jest.fn(),
+          findFirst: jest.fn(),
+          findUnique: jest.fn(),
+          create: jest.fn(),
+          update: jest.fn(),
+          count: jest.fn(),
+        },
+        vendorOrderPaymentStatusHistory: {
+          create: jest.fn().mockResolvedValue({}),
+        },
+        vendorOrderRefundRecord: {
+          findMany: jest.fn(),
+          findUnique: jest.fn(),
+          create: jest.fn(),
+          update: jest.fn(),
+          count: jest.fn(),
+        },
+        vendorBusinessProfile: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: profileId,
+            deletedAt: null,
+            vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+            categories: [],
+            locations: [],
+          }),
+        },
+        auditLog: { create: jest.fn().mockResolvedValue({}) },
+      };
+      storage = {
+        uploadVendorPaymentProof: jest.fn(),
+        deleteObjectByKey: jest.fn().mockResolvedValue(undefined),
+        getSignedDownloadUrl: jest
+          .fn()
+          .mockResolvedValue('https://signed.local/proof.pdf'),
+      };
+      notifications = makeMockNotifications();
+      const accessService = new VendorAccessService(prisma);
+      service = new VendorPaymentsService(
+        prisma,
+        storage,
+        accessService,
+        notifications,
+      );
+    });
+
+    it('records payment with proof, strips proofKey from response, and cleans up R2 on DB failure', async () => {
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        orderNumber: 'VO-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        status: VendorOrderStatus.ACCEPTED,
+        currency: 'AUD',
+        totalMinor: 10000,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+      });
+      prisma.vendorOrderPayment.findMany.mockResolvedValue([
+        { amountMinor: 4000 },
+      ]);
+      storage.uploadVendorPaymentProof.mockResolvedValue({
+        key: 'vendors/payments/org/ord/proof.pdf',
+        url: 'https://r2/proof.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 1024,
+      });
+      prisma.vendorOrderPayment.create.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 6000,
+        currency: 'AUD',
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        status: VendorOrderPaymentStatus.PENDING_VERIFICATION,
+        proofKey: 'vendors/payments/org/ord/proof.pdf',
+        proofFileName: 'proof.pdf',
+      });
+
+      const saved = await service.recordPayment(
+        buyerUser,
+        orderId,
+        {
+          amountMinor: 6000,
+          paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+          paidAt: '2026-12-05T00:00:00Z',
+          externalReference: 'TXN-001',
+        },
+        {
+          originalname: 'proof.pdf',
+          mimetype: 'application/pdf',
+          size: 1024,
+          buffer: Buffer.from('%PDF-1.4'),
+        } as any,
+      );
+
+      expect(saved.amountMinor).toBe(6000);
+      expect((saved as any).proofKey).toBeUndefined();
+      expect(saved.hasProof).toBe(true);
+      expect(notifications.notifyOrganizationAdmins).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: vendorOrgId,
+          type: 'VENDOR_PAYMENT_RECORDED',
+        }),
+      );
+
+      // Overpayment rejected & R2 proof cleaned up
+      prisma.vendorOrderPayment.findMany.mockResolvedValue([
+        { amountMinor: 8000 },
+      ]);
+      await expect(
+        service.recordPayment(
+          buyerUser,
+          orderId,
+          {
+            amountMinor: 3000,
+            paymentMethod: VendorOfflinePaymentMethod.CASH,
+            paidAt: '2026-12-05T00:00:00Z',
+          },
+          {
+            originalname: 'proof2.pdf',
+            mimetype: 'application/pdf',
+            size: 1024,
+            buffer: Buffer.from('%PDF-1.4'),
+          } as any,
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(storage.deleteObjectByKey).toHaveBeenCalled();
+    });
+
+    it('rejects ineligible order statuses, currency mismatch, and cross-org payments', async () => {
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        buyerOrganizationId: otherOrgId,
+        status: VendorOrderStatus.ACCEPTED,
+        currency: 'AUD',
+        totalMinor: 10000,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+      });
+      await expect(
+        service.recordPayment(buyerUser, orderId, {
+          amountMinor: 1000,
+          paymentMethod: VendorOfflinePaymentMethod.CASH,
+          paidAt: '2026-12-05T00:00:00Z',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        buyerOrganizationId: buyerOrgId,
+        status: VendorOrderStatus.PENDING_VENDOR_ACCEPTANCE,
+        currency: 'AUD',
+        totalMinor: 10000,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+      });
+      await expect(
+        service.recordPayment(buyerUser, orderId, {
+          amountMinor: 1000,
+          paymentMethod: VendorOfflinePaymentMethod.CASH,
+          paidAt: '2026-12-05T00:00:00Z',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('supports vendor confirm/dispute, admin dispute resolution, and reconciliation summary', async () => {
+      prisma.vendorOrderPayment.findUnique.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 5000,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.PENDING_VERIFICATION,
+        order: { id: orderId, orderNumber: 'VO-1', profileId, locationId: null, totalMinor: 10000 },
+        vendorAccount: { status: VendorAccountStatus.APPROVED, organizationId: vendorOrgId },
+      });
+      prisma.vendorOrderPayment.update.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 5000,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.DISPUTED,
+      });
+
+      const disputed = await service.disputePayment(
+        vendorUser,
+        vendorAccountId,
+        paymentId,
+        { reason: 'Funds not received' },
+      );
+      expect(disputed.status).toBe(VendorOrderPaymentStatus.DISPUTED);
+
+      prisma.vendorOrderPayment.findUnique.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 5000,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.DISPUTED,
+        vendorAccount: { organizationId: vendorOrgId },
+      });
+      prisma.vendorOrderPayment.update.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 5000,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.REVERSED,
+      });
+
+      const resolved = await service.adminResolveDisputedPayment(
+        adminUser,
+        paymentId,
+        { resolution: 'REVERSED', reason: 'Bank confirmed bounce' },
+      );
+      expect(resolved.status).toBe(VendorOrderPaymentStatus.REVERSED);
+
+      // Summary excludes CANCELLED/REVERSED, pending/disputed don't reduce outstanding, only CONFIRMED_BY_BUYER reduces net
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        orderNumber: 'VO-1',
+        buyerOrganizationId: buyerOrgId,
+        status: VendorOrderStatus.IN_FULFILMENT,
+        currency: 'AUD',
+        totalMinor: 10000,
+      });
+      prisma.vendorOrderPayment.findMany.mockResolvedValue([
+        { amountMinor: 6000, status: VendorOrderPaymentStatus.CONFIRMED },
+        { amountMinor: 2000, status: VendorOrderPaymentStatus.PENDING_VERIFICATION },
+        { amountMinor: 1000, status: VendorOrderPaymentStatus.DISPUTED },
+        { amountMinor: 5000, status: VendorOrderPaymentStatus.REVERSED },
+      ]);
+      prisma.vendorOrderRefundRecord.findMany.mockResolvedValue([
+        { amountMinor: 1500, status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER },
+        { amountMinor: 500, status: VendorOrderRefundStatus.RECORDED },
+      ]);
+
+      const summary = await service.getBuyerOrderPaymentSummary(buyerUser, orderId);
+      expect(summary.confirmedPaidMinor).toBe(6000);
+      expect(summary.pendingVerificationMinor).toBe(2000);
+      expect(summary.disputedMinor).toBe(1000);
+      expect(summary.refundedMinor).toBe(1500);
+      expect(summary.netConfirmedPaidMinor).toBe(4500);
+      expect(summary.outstandingMinor).toBe(4000);
+    });
+
+    it('enforces refund cap against confirmed payments and buyer confirmation workflow', async () => {
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        orderNumber: 'VO-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        profileId,
+        locationId: null,
+        currency: 'AUD',
+        vendorAccount: { status: VendorAccountStatus.APPROVED },
+      });
+      prisma.vendorOrderPayment.findMany.mockResolvedValue([
+        { amountMinor: 5000 },
+      ]);
+      prisma.vendorOrderRefundRecord.findMany.mockResolvedValue([
+        { amountMinor: 3000 },
+      ]);
+
+      await expect(
+        service.recordRefund(vendorUser, vendorAccountId, orderId, {
+          amountMinor: 2500,
+          refundMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+          refundedAt: '2026-12-05T00:00:00Z',
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('VendorReviewsService', () => {
+    let prisma: any;
+    let notifications: any;
+    let service: VendorReviewsService;
+
+    beforeEach(() => {
+      prisma = {
+        $transaction: jest.fn((fn: (tx: any) => Promise<unknown>) => fn(prisma)),
+        organization: { findUnique: jest.fn() },
+        vendorOrder: { findUnique: jest.fn() },
+        vendorReview: {
+          findUnique: jest.fn(),
+          findMany: jest.fn(),
+          count: jest.fn(),
+          aggregate: jest.fn(),
+          create: jest.fn(),
+          update: jest.fn(),
+        },
+        vendorReviewModerationHistory: {
+          create: jest.fn().mockResolvedValue({}),
+        },
+        vendorReviewResponse: { create: jest.fn() },
+        vendorBusinessProfile: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: profileId,
+            deletedAt: null,
+            vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+            categories: [],
+            locations: [],
+          }),
+        },
+        auditLog: { create: jest.fn().mockResolvedValue({}) },
+      };
+      notifications = makeMockNotifications();
+      const accessService = new VendorAccessService(prisma);
+      service = new VendorReviewsService(prisma, accessService, notifications);
+    });
+
+    it('allows review only for completed orders, starts PENDING_MODERATION, allows edit only while pending', async () => {
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        orderNumber: 'VO-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        profileId,
+        status: VendorOrderStatus.IN_FULFILMENT,
+        completedAt: null,
+        vendorAccount: { organizationId: vendorOrgId },
+      });
+      await expect(
+        service.submitReview(buyerUser, orderId, {
+          qualityRating: 5,
+          punctualityRating: 5,
+          communicationRating: 5,
+          overallRating: 5,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        orderNumber: 'VO-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        profileId,
+        status: VendorOrderStatus.COMPLETED,
+        completedAt: new Date(),
+        vendorAccount: { organizationId: vendorOrgId },
+      });
+      prisma.vendorReview.findUnique.mockResolvedValue(null);
+      prisma.vendorReview.create.mockResolvedValue({
+        id: reviewId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        overallRating: 5,
+        moderationStatus: VendorReviewModerationStatus.PENDING_MODERATION,
+      });
+
+      const created = await service.submitReview(buyerUser, orderId, {
+        qualityRating: 5,
+        punctualityRating: 4,
+        communicationRating: 5,
+        overallRating: 5,
+        comment: 'Great supplier',
+      });
+      expect(created.moderationStatus).toBe(
+        VendorReviewModerationStatus.PENDING_MODERATION,
+      );
+
+      prisma.vendorReview.findUnique.mockResolvedValue({
+        id: reviewId,
+        buyerOrganizationId: buyerOrgId,
+        moderationStatus: VendorReviewModerationStatus.APPROVED,
+      });
+      await expect(
+        service.editPendingReview(buyerUser, reviewId, { overallRating: 3 }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('blocks unverified and RENTALS orgs from public reviews and restricts vendor responses to APPROVED reviews', async () => {
+      prisma.organization.findUnique.mockResolvedValue({
+        id: buyerOrgId,
+        status: OrgStatus.PENDING,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+      });
+      await expect(
+        service.listApprovedReviewsForBusiness(buyerUser, vendorAccountId, {}),
+      ).rejects.toThrow(ForbiddenException);
+
+      prisma.organization.findUnique.mockResolvedValue({
+        id: buyerOrgId,
+        status: OrgStatus.VERIFIED,
+        businessCategory: BusinessCategory.RENTALS,
+        deletedAt: null,
+      });
+      await expect(
+        service.listApprovedReviewsForBusiness(buyerUser, vendorAccountId, {}),
+      ).rejects.toThrow(ForbiddenException);
+
+      prisma.vendorReview.findUnique.mockResolvedValue({
+        id: reviewId,
+        vendorAccountId,
+        vendorProfileId: profileId,
+        moderationStatus: VendorReviewModerationStatus.PENDING_MODERATION,
+        vendorAccount: { status: VendorAccountStatus.APPROVED },
+        response: null,
+      });
+      await expect(
+        service.respondToReview(vendorUser, vendorAccountId, reviewId, {
+          responseText: 'Thank you!',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      prisma.vendorReview.findUnique.mockResolvedValue({
+        id: reviewId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        vendorProfileId: profileId,
+        moderationStatus: VendorReviewModerationStatus.APPROVED,
+        vendorAccount: { status: VendorAccountStatus.APPROVED },
+        response: null,
+      });
+      prisma.vendorReviewResponse.create.mockResolvedValue({
+        id: 'resp-1',
+        reviewId,
+        vendorAccountId,
+        responseText: 'Thank you!',
+      });
+      const resp = await service.respondToReview(
+        vendorUser,
+        vendorAccountId,
+        reviewId,
+        { responseText: 'Thank you!' },
+      );
+      expect(resp.responseText).toBe('Thank you!');
+    });
+  });
+});

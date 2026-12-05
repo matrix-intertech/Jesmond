@@ -4,6 +4,7 @@ import {
   Prisma,
   SubscriptionActorType,
   SubscriptionBillingInterval,
+  SubscriptionProfileType,
   SubscriptionSource,
   SubscriptionStatus,
 } from '@prisma/client';
@@ -692,6 +693,7 @@ export class SubscriptionLifecycleService {
     planPriceId?: string | null;
     billingInterval: SubscriptionBillingInterval;
     source: SubscriptionSource;
+    profileType?: SubscriptionProfileType;
     currentPeriodStart?: Date;
     currentPeriodEnd?: Date | null;
     enterpriseBillingDetails?: Prisma.InputJsonValue;
@@ -713,15 +715,6 @@ export class SubscriptionLifecycleService {
         );
       }
 
-      const resolved = this.profileResolver.resolve(org);
-      if (!resolved.eligible) {
-        throw new SubscriptionDomainException(
-          SubscriptionErrorCode.PROFILE_MISMATCH,
-          `Organization profile ineligible (${resolved.reason})`,
-          HttpStatus.BAD_REQUEST,
-        );
-      }
-
       const plan = await tx.subscriptionPlan.findUnique({
         where: { id: params.newPlanId },
       });
@@ -729,6 +722,18 @@ export class SubscriptionLifecycleService {
         throw new SubscriptionDomainException(
           SubscriptionErrorCode.INVALID_SUBSCRIPTION_TRANSITION,
           'Target subscription plan not found or inactive',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      const resolved = this.profileResolver.resolve(
+        org,
+        params.profileType ?? plan.profileType,
+      );
+      if (!resolved.eligible) {
+        throw new SubscriptionDomainException(
+          SubscriptionErrorCode.PROFILE_MISMATCH,
+          `Organization profile ineligible (${resolved.reason})`,
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -744,6 +749,7 @@ export class SubscriptionLifecycleService {
       const current = await tx.organizationSubscription.findFirst({
         where: {
           organizationId: org.id,
+          profileType: resolved.profileType,
           status: { in: BLOCKING_SUBSCRIPTION_STATUSES },
         },
       });

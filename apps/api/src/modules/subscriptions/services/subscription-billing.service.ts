@@ -11,6 +11,7 @@ import {
   SubscriptionBillingInterval,
   SubscriptionBillingPeriodStatus,
   SubscriptionPaymentStatus,
+  SubscriptionProfileType,
   SubscriptionSource,
   SubscriptionStatus,
   SubscriptionWebhookStatus,
@@ -37,7 +38,7 @@ export class SubscriptionBillingService {
     private readonly stripeAdapter: StripeSubscriptionAdapter,
     private readonly profileResolver: ProfileTypeResolverService,
     private readonly lifecycleService: SubscriptionLifecycleService,
-  ) {}
+  ) { }
 
   async getBillingReadiness() {
     const [subscriptionsEnabled, checkoutEnabled, stripeSwitchEnabled] =
@@ -113,6 +114,7 @@ export class SubscriptionBillingService {
     userEmail?: string;
     planId: string;
     planPriceId: string;
+    profileType?: SubscriptionProfileType;
     successUrl: string;
     cancelUrl: string;
     idempotencyKey?: string;
@@ -127,7 +129,7 @@ export class SubscriptionBillingService {
       throw new NotFoundException('Organization not found');
     }
 
-    const resolved = this.profileResolver.resolve(org);
+    const resolved = this.profileResolver.resolve(org, params.profileType);
     if (!resolved.eligible) {
       throw new SubscriptionDomainException(
         SubscriptionErrorCode.PROFILE_MISMATCH,
@@ -177,6 +179,7 @@ export class SubscriptionBillingService {
     const currentSub = await this.prisma.organizationSubscription.findFirst({
       where: {
         organizationId: org.id,
+        profileType: resolved.profileType,
         status: { in: BLOCKING_SUBSCRIPTION_STATUSES },
       },
       select: { id: true, externalCustomerId: true },
@@ -227,6 +230,128 @@ export class SubscriptionBillingService {
       checkoutUrl: session.checkoutUrl,
       idempotencyKey,
     };
+  }
+
+  async createBillingPortalSession(params: {
+    organizationId: string;
+    profileType?: SubscriptionProfileType;
+    returnUrl?: string;
+    idempotencyKey?: string;
+  }): Promise<{ portalUrl: string }> {
+    const stripeSwitchEnabled = await this.featureFlagService.isEnabled(
+      EXISTING_STRIPE_SWITCH_KEY,
+    );
+    if (!stripeSwitchEnabled) {
+      throw new ServiceUnavailableException(
+        `Stripe billing is currently disabled (${EXISTING_STRIPE_SWITCH_KEY})`,
+      );
+    }
+    if (!this.stripeAdapter.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'Stripe payment credentials are not configured',
+      );
+    }
+
+    const org = await this.prisma.organization.findUnique({
+      where: { id: params.organizationId },
+      select: { id: true, type: true, businessCategory: true, deletedAt: true },
+    });
+    if (!org || org.deletedAt) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    const resolved = this.profileResolver.resolve(org, params.profileType);
+    if (!resolved.eligible) {
+      throw new SubscriptionDomainException(
+        SubscriptionErrorCode.PROFILE_MISMATCH,
+        `Organization profile is not eligible (${resolved.reason})`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const scopedSubscription =
+      await this.prisma.organizationSubscription.findFirst({
+        where: {
+          organizationId: org.id,
+          profileType: resolved.profileType,
+          externalCustomerId: { not: null },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, externalCustomerId: true },
+      });
+
+    if (!scopedSubscription?.externalCustomerId) {
+      throw new BadRequestException(
+        'No Stripe billing customer exists for this subscription profile yet. Complete subscription checkout first.',
+      );
+    }
+
+    const rawConfiguredBase = (
+      process.env.FRONTEND_URL ||
+      process.env.APP_URL ||
+      ''
+    ).trim();
+
+    let trustedBaseUrl: URL;
+    try {
+      trustedBaseUrl = new URL(rawConfiguredBase);
+    } catch {
+      throw new ServiceUnavailableException(
+        'Application return URL is not configured for Stripe Billing Portal.',
+      );
+    }
+
+    if (
+      (trustedBaseUrl.protocol !== 'https:' &&
+        trustedBaseUrl.protocol !== 'http:') ||
+      trustedBaseUrl.username ||
+      trustedBaseUrl.password
+    ) {
+      throw new ServiceUnavailableException(
+        'Application return URL is not configured for Stripe Billing Portal.',
+      );
+    }
+
+    const defaultReturnPath =
+      resolved.profileType === SubscriptionProfileType.VENDOR
+        ? '/portal/vendor/subscription'
+        : '/portal/settings/subscription';
+
+    let resolvedReturnUrl = `${trustedBaseUrl.origin}${defaultReturnPath}`;
+
+    if (params.returnUrl !== undefined) {
+      const candidate = params.returnUrl.trim();
+      let parsedCandidate: URL;
+      try {
+        parsedCandidate = new URL(candidate);
+      } catch {
+        throw new BadRequestException(
+          'Invalid billing portal return URL.',
+        );
+      }
+
+      if (
+        (parsedCandidate.protocol !== 'https:' &&
+          parsedCandidate.protocol !== 'http:') ||
+        parsedCandidate.username ||
+        parsedCandidate.password ||
+        parsedCandidate.origin !== trustedBaseUrl.origin
+      ) {
+        throw new BadRequestException(
+          'Untrusted billing portal return URL origin.',
+        );
+      }
+
+      resolvedReturnUrl = parsedCandidate.toString();
+    }
+
+    const session = await this.stripeAdapter.createBillingPortalSession({
+      externalCustomerId: scopedSubscription.externalCustomerId,
+      returnUrl: resolvedReturnUrl,
+      idempotencyKey: params.idempotencyKey,
+    });
+
+    return { portalUrl: session.portalUrl };
   }
 
   async processStripeWebhook(rawBody: Buffer, signature: string) {
@@ -475,15 +600,19 @@ export class SubscriptionBillingService {
 
       const planPrice = await this.prisma.subscriptionPlanPrice.findUnique({
         where: { id: planPriceId },
+        include: { plan: { select: { profileType: true } } },
       });
       if (!planPrice) {
         return { ignored: true };
       }
 
+      const profileType = planPrice.plan?.profileType;
+
       const existingCurrent =
         await this.prisma.organizationSubscription.findFirst({
           where: {
             organizationId,
+            ...(profileType ? { profileType } : {}),
             status: { in: BLOCKING_SUBSCRIPTION_STATUSES },
             source: SubscriptionSource.ONLINE_CHECKOUT,
           },
@@ -503,6 +632,7 @@ export class SubscriptionBillingService {
         planPriceId,
         billingInterval: interval,
         source: SubscriptionSource.ONLINE_CHECKOUT,
+        ...(profileType ? { profileType } : {}),
         currentPeriodStart: eventTime,
         currentPeriodEnd,
         actor: {
@@ -513,6 +643,18 @@ export class SubscriptionBillingService {
       });
 
       const subId = replaced.subscription.id;
+      if (profileType === 'VENDOR') {
+        await this.prisma.vendorTrialHistory.updateMany({
+          where: {
+            organizationId,
+            convertedAt: null,
+          },
+          data: {
+            convertedAt: eventTime,
+            subscriptionId: subId,
+          },
+        });
+      }
       await this.prisma.organizationSubscription.update({
         where: { id: subId },
         data: {
