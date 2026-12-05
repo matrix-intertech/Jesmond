@@ -1,0 +1,429 @@
+import {
+  AccountStatus,
+  ActorType,
+  BusinessCategory,
+  OrgStatus,
+  OrgType,
+  PrismaClient,
+  UserRole,
+  VendorAccountStatus,
+  VendorFulfilmentType,
+  VendorOfferingStatus,
+  VendorOfferingType,
+  VendorPricingModel,
+} from '@prisma/client';
+import * as bcrypt from 'bcrypt';
+import * as crypto from 'crypto';
+
+const prisma = new PrismaClient();
+
+export const DEMO_VENDOR_IDS = {
+  ORG_ID: '90000000-0000-4000-8000-000000000001',
+  USER_ID: '90000000-0000-4000-8000-000000000002',
+  STAFF_ID: '90000000-0000-4000-8000-000000000003',
+  VENDOR_ACCOUNT_ID: '90000000-0000-4000-8000-000000000004',
+  PROFILE_ID: '90000000-0000-4000-8000-000000000005',
+  CATEGORY_ID: '90000000-0000-4000-8000-000000000006',
+  LOCATION_ID: '90000000-0000-4000-8000-000000000007',
+  OFFERING_1_ID: '90000000-0000-4000-8000-000000000008',
+  OFFERING_2_ID: '90000000-0000-4000-8000-000000000009',
+} as const;
+
+export async function seedDemoVendor(options?: {
+  email?: string;
+  password?: string;
+  prismaClient?: PrismaClient;
+}) {
+  const db = options?.prismaClient ?? prisma;
+  const demoEmail = (
+    options?.email ||
+    process.env.DEMO_VENDOR_EMAIL ||
+    'demo-vendor@jesmond.demo'
+  )
+    .trim()
+    .toLowerCase();
+
+  const providedPassword = (
+    options?.password ??
+    process.env.DEMO_VENDOR_PASSWORD ??
+    ''
+  ).trim();
+
+  // Safety check: refuse to overwrite any non-demo user sharing this email
+  const existingByEmail = await db.user.findUnique({
+    where: { email: demoEmail },
+    select: { id: true, email: true },
+  });
+  if (existingByEmail && existingByEmail.id !== DEMO_VENDOR_IDS.USER_ID) {
+    throw new Error(
+      `Refusing to overwrite existing non-demo user (${existingByEmail.email}) with id ${existingByEmail.id}.`,
+    );
+  }
+
+  const existingDemoOrg = await db.organization.findUnique({
+    where: { id: DEMO_VENDOR_IDS.ORG_ID },
+    select: { id: true, name: true, settings: true },
+  });
+  if (
+    existingDemoOrg &&
+    !(existingDemoOrg.settings as Record<string, unknown> | null)?.isDemo
+  ) {
+    throw new Error(
+      `Refusing to overwrite existing non-demo organization (${existingDemoOrg.name}) with id ${existingDemoOrg.id}.`,
+    );
+  }
+
+  const existingDemoUser = await db.user.findUnique({
+    where: { id: DEMO_VENDOR_IDS.USER_ID },
+    select: { id: true, password: true },
+  });
+
+  let plainPasswordToReport: string | null = null;
+  let passwordHash: string;
+
+  if (existingDemoUser) {
+    // Preserve existing demo password on re-run; never unexpectedly reset it
+    passwordHash = existingDemoUser.password;
+  } else {
+    plainPasswordToReport =
+      providedPassword ||
+      `${crypto.randomBytes(16).toString('base64url')}!9aZ`;
+    passwordHash = await bcrypt.hash(plainPasswordToReport, 10);
+  }
+
+  const now = new Date();
+
+  const result = await db.$transaction(async (tx) => {
+    const organization = await tx.organization.upsert({
+      where: { id: DEMO_VENDOR_IDS.ORG_ID },
+      update: {
+        name: 'Jesmond Demo Supply Co. (DEMO)',
+        type: OrgType.RETAIL,
+        businessCategory: BusinessCategory.RETAIL,
+        status: OrgStatus.PENDING,
+        isPubliclyVisible: false,
+        deletedAt: null,
+        settings: {
+          isDemo: true,
+          demoPurpose: 'Vendor Management Phases 1-6 Evaluation',
+        },
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.ORG_ID,
+        name: 'Jesmond Demo Supply Co. (DEMO)',
+        type: OrgType.RETAIL,
+        businessCategory: BusinessCategory.RETAIL,
+        status: OrgStatus.PENDING,
+        isPubliclyVisible: false,
+        settings: {
+          isDemo: true,
+          demoPurpose: 'Vendor Management Phases 1-6 Evaluation',
+        },
+      },
+    });
+
+    const user = await tx.user.upsert({
+      where: { id: DEMO_VENDOR_IDS.USER_ID },
+      update: {
+        email: demoEmail,
+        firstName: 'Demo',
+        lastName: 'Vendor',
+        role: UserRole.ORG_STAFF,
+        accountStatus: AccountStatus.ACTIVE,
+        mfaEnabled: false,
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.USER_ID,
+        email: demoEmail,
+        password: passwordHash,
+        firstName: 'Demo',
+        lastName: 'Vendor',
+        role: UserRole.ORG_STAFF,
+        accountStatus: AccountStatus.ACTIVE,
+        emailVerified: false,
+        mfaEnabled: false,
+      },
+    });
+
+    const orgStaff = await tx.orgStaff.upsert({
+      where: {
+        userId_organizationId: {
+          userId: user.id,
+          organizationId: organization.id,
+        },
+      },
+      update: {
+        role: 'ADMIN',
+        permissions: ['*'],
+        deletedAt: null,
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.STAFF_ID,
+        userId: user.id,
+        organizationId: organization.id,
+        role: 'ADMIN',
+        permissions: ['*'],
+      },
+    });
+
+    const existingVendorAccount = await tx.vendorAccount.findUnique({
+      where: { id: DEMO_VENDOR_IDS.VENDOR_ACCOUNT_ID },
+      select: { id: true },
+    });
+
+    const vendorAccount = await tx.vendorAccount.upsert({
+      where: { id: DEMO_VENDOR_IDS.VENDOR_ACCOUNT_ID },
+      update: {
+        organizationId: organization.id,
+        status: VendorAccountStatus.APPROVED,
+        allowFirstOrderWithoutRelationship: true,
+        showExternalContactDetails: false,
+        verifiedAt: now,
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.VENDOR_ACCOUNT_ID,
+        organizationId: organization.id,
+        status: VendorAccountStatus.APPROVED,
+        allowFirstOrderWithoutRelationship: true,
+        showExternalContactDetails: false,
+        verifiedAt: now,
+      },
+    });
+
+    if (!existingVendorAccount) {
+      await tx.vendorAccountStatusHistory.create({
+        data: {
+          vendorAccountId: vendorAccount.id,
+          previousStatus: null,
+          newStatus: VendorAccountStatus.APPROVED,
+          actorUserId: user.id,
+          reason:
+            'Demo vendor account seeded for Vendor Management evaluation (no ABN/credential fabricated)',
+        },
+      });
+    }
+
+    const category =
+      (await tx.vendorCategory.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: 'asc' },
+      })) ??
+      (await tx.vendorCategory.upsert({
+        where: { slug: 'demo-hospitality-supplies' },
+        update: { isActive: true },
+        create: {
+          id: DEMO_VENDOR_IDS.CATEGORY_ID,
+          name: 'Hospitality & Facility Supplies (Demo)',
+          slug: 'demo-hospitality-supplies',
+          isActive: true,
+        },
+      }));
+
+    const profile = await tx.vendorBusinessProfile.upsert({
+      where: { id: DEMO_VENDOR_IDS.PROFILE_ID },
+      update: {
+        vendorAccountId: vendorAccount.id,
+        name: 'Jesmond Demo Supply Co. (DEMO)',
+        slug: 'jesmond-demo-supply-co',
+        description:
+          'Fictional demo B2B vendor profile for testing catalogue, RFQs, orders, offline payments, reviews, and messaging.',
+        fulfilmentOptions: [
+          VendorFulfilmentType.VENDOR_DELIVERY,
+          VendorFulfilmentType.BUYER_PICKUP,
+        ],
+        isActive: true,
+        deletedAt: null,
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.PROFILE_ID,
+        vendorAccountId: vendorAccount.id,
+        name: 'Jesmond Demo Supply Co. (DEMO)',
+        slug: 'jesmond-demo-supply-co',
+        description:
+          'Fictional demo B2B vendor profile for testing catalogue, RFQs, orders, offline payments, reviews, and messaging.',
+        fulfilmentOptions: [
+          VendorFulfilmentType.VENDOR_DELIVERY,
+          VendorFulfilmentType.BUYER_PICKUP,
+        ],
+        isActive: true,
+      },
+    });
+
+    await tx.vendorProfileCategory.upsert({
+      where: {
+        profileId_categoryId: {
+          profileId: profile.id,
+          categoryId: category.id,
+        },
+      },
+      update: {},
+      create: {
+        profileId: profile.id,
+        categoryId: category.id,
+      },
+    });
+
+    const location = await tx.vendorLocation.upsert({
+      where: { id: DEMO_VENDOR_IDS.LOCATION_ID },
+      update: {
+        profileId: profile.id,
+        name: 'Demo Sydney Warehouse',
+        address: '100 Demo Logistics Way, Sydney NSW 2000',
+        postcode: '2000',
+        timezone: 'Australia/Sydney',
+        isActive: true,
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.LOCATION_ID,
+        profileId: profile.id,
+        name: 'Demo Sydney Warehouse',
+        address: '100 Demo Logistics Way, Sydney NSW 2000',
+        postcode: '2000',
+        timezone: 'Australia/Sydney',
+        isActive: true,
+      },
+    });
+
+    const offering1 = await tx.vendorOffering.upsert({
+      where: { id: DEMO_VENDOR_IDS.OFFERING_1_ID },
+      update: {
+        vendorAccountId: vendorAccount.id,
+        profileId: profile.id,
+        categoryId: category.id,
+        type: VendorOfferingType.PRODUCT,
+        name: 'Demo Eco-Linen Bulk Pack (50x)',
+        sku: 'DEMO-LINEN-50',
+        description: 'Fictional demo hospitality linen pack for B2B testing.',
+        unitOfMeasure: 'CARTON',
+        pricingModel: VendorPricingModel.FIXED,
+        basePriceMinor: 12500,
+        currency: 'AUD',
+        minOrderQty: 1,
+        status: VendorOfferingStatus.PUBLISHED,
+        isActive: true,
+        deletedAt: null,
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.OFFERING_1_ID,
+        vendorAccountId: vendorAccount.id,
+        profileId: profile.id,
+        categoryId: category.id,
+        type: VendorOfferingType.PRODUCT,
+        name: 'Demo Eco-Linen Bulk Pack (50x)',
+        sku: 'DEMO-LINEN-50',
+        description: 'Fictional demo hospitality linen pack for B2B testing.',
+        unitOfMeasure: 'CARTON',
+        pricingModel: VendorPricingModel.FIXED,
+        basePriceMinor: 12500,
+        currency: 'AUD',
+        minOrderQty: 1,
+        status: VendorOfferingStatus.PUBLISHED,
+        isActive: true,
+      },
+    });
+
+    const offering2 = await tx.vendorOffering.upsert({
+      where: { id: DEMO_VENDOR_IDS.OFFERING_2_ID },
+      update: {
+        vendorAccountId: vendorAccount.id,
+        profileId: profile.id,
+        categoryId: category.id,
+        type: VendorOfferingType.SERVICE,
+        name: 'Demo Commercial Kitchen Deep Clean',
+        sku: 'DEMO-CLEAN-01',
+        description:
+          'Fictional demo B2B maintenance service offering for RFQ testing.',
+        unitOfMeasure: 'SERVICE',
+        pricingModel: VendorPricingModel.QUOTE_REQUIRED,
+        basePriceMinor: null,
+        currency: 'AUD',
+        minOrderQty: 1,
+        status: VendorOfferingStatus.PUBLISHED,
+        isActive: true,
+        deletedAt: null,
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.OFFERING_2_ID,
+        vendorAccountId: vendorAccount.id,
+        profileId: profile.id,
+        categoryId: category.id,
+        type: VendorOfferingType.SERVICE,
+        name: 'Demo Commercial Kitchen Deep Clean',
+        sku: 'DEMO-CLEAN-01',
+        description:
+          'Fictional demo B2B maintenance service offering for RFQ testing.',
+        unitOfMeasure: 'SERVICE',
+        pricingModel: VendorPricingModel.QUOTE_REQUIRED,
+        basePriceMinor: null,
+        currency: 'AUD',
+        minOrderQty: 1,
+        status: VendorOfferingStatus.PUBLISHED,
+        isActive: true,
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        actorId: user.id,
+        actorType: ActorType.USER,
+        action: 'VENDOR_DEMO_SEEDED',
+        resourceType: 'VendorAccount',
+        resourceId: vendorAccount.id,
+        changes: {
+          organizationId: organization.id,
+          profileId: profile.id,
+          locationId: location.id,
+          isDemo: true,
+        },
+      },
+    });
+
+    return {
+      organization,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        accountStatus: user.accountStatus,
+        emailVerified: user.emailVerified,
+      },
+      orgStaff,
+      vendorAccount,
+      profile,
+      category,
+      location,
+      offerings: [offering1, offering2],
+    };
+  });
+
+  return {
+    ...result,
+    generatedOrProvidedPassword: plainPasswordToReport,
+  };
+}
+
+if (require.main === module) {
+  seedDemoVendor()
+    .then((res) => {
+      console.log('=== Demo Vendor Seed Complete ===');
+      console.log(`Organization ID:   ${res.organization.id}`);
+      console.log(`User ID:           ${res.user.id}`);
+      console.log(`Login Email:       ${res.user.email}`);
+      console.log(`User Role:         ${res.user.role} (OrgStaff role: ${res.orgStaff.role})`);
+      console.log(`VendorAccount ID:  ${res.vendorAccount.id} (${res.vendorAccount.status})`);
+      console.log(`VendorProfile ID:  ${res.profile.id} (${res.profile.slug})`);
+      console.log(`VendorLocation ID: ${res.location.id}`);
+      console.log(`Offerings:         ${res.offerings.map((o) => o.id).join(', ')}`);
+      if (res.generatedOrProvidedPassword) {
+        console.log(`Login Password:    ${res.generatedOrProvidedPassword}`);
+      } else {
+        console.log('Login Password:    (unchanged from existing demo user)');
+      }
+      return prisma.$disconnect();
+    })
+    .catch(async (err) => {
+      console.error('Demo Vendor Seed failed:', err);
+      await prisma.$disconnect();
+      process.exit(1);
+    });
+}
