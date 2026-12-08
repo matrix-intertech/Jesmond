@@ -559,10 +559,14 @@ export class VendorInvoicesService {
         profile: { select: { id: true, name: true } },
         order: {
           include: {
+            location: {
+              select: { name: true, address: true, postcode: true },
+            },
             items: {
               select: {
                 id: true,
                 offeringName: true,
+                description: true,
                 sku: true,
                 unitOfMeasure: true,
                 quantity: true,
@@ -813,9 +817,15 @@ export class VendorInvoicesService {
       vendorProfileName: invoice.profile.name,
       vendorOrganizationName: invoice.vendorAccount.organization.name,
       vendorAbn: invoice.vendorAccount.organization.abn,
+      vendorLocationName: (invoice.order as any)?.location?.name ?? null,
+      vendorLocationAddress: (invoice.order as any)?.location?.address ?? null,
+      vendorPostcode: (invoice.order as any)?.location?.postcode ?? null,
       buyerOrganizationName: invoice.buyerOrganization.name,
       buyerAbn: invoice.buyerOrganization.abn,
       items: invoice.order.items,
+      payments: (invoice.order.payments ?? []).filter(
+        (p: any) => p.status !== 'CANCELLED',
+      ),
     });
     return {
       filename: `${invoice.invoiceNumber}.pdf`,
@@ -873,10 +883,14 @@ export class VendorInvoicesService {
         profile: { select: { id: true, name: true } },
         order: {
           include: {
+            location: {
+              select: { name: true, address: true, postcode: true },
+            },
             items: {
               select: {
                 id: true,
                 offeringName: true,
+                description: true,
                 sku: true,
                 unitOfMeasure: true,
                 quantity: true,
@@ -934,9 +948,15 @@ export class VendorInvoicesService {
       vendorProfileName: invoice.profile.name,
       vendorOrganizationName: invoice.vendorAccount.organization.name,
       vendorAbn: invoice.vendorAccount.organization.abn,
+      vendorLocationName: (invoice.order as any)?.location?.name ?? null,
+      vendorLocationAddress: (invoice.order as any)?.location?.address ?? null,
+      vendorPostcode: (invoice.order as any)?.location?.postcode ?? null,
       buyerOrganizationName: invoice.buyerOrganization.name,
       buyerAbn: invoice.buyerOrganization.abn,
       items: invoice.order.items,
+      payments: (invoice.order.payments ?? []).filter(
+        (p: any) => p.status !== 'CANCELLED',
+      ),
     });
     return {
       filename: `${invoice.invoiceNumber}.pdf`,
