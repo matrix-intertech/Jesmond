@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 import {
+  AbnExemptionStatus,
   ActorType,
+  BusinessVerificationStatus,
+  CredentialStatus,
+  OrgStatus,
   Prisma,
   VendorAccountStatus,
   VendorInvitationStatus,
@@ -435,7 +439,7 @@ export class VendorOnboardingService {
   async getOnboardingStatus(user: AuthenticatedOrgUser) {
     const organizationId = this.assertOrgContext(user);
 
-    const [account, organization, completion] = await Promise.all([
+    const [account, organization, completion, credentials] = await Promise.all([
       this.prisma.vendorAccount.findUnique({
         where: { organizationId },
         include: {
@@ -459,6 +463,10 @@ export class VendorOnboardingService {
       this.prisma.businessProfileCompletion.findUnique({
         where: { organizationId },
       }),
+      this.prisma.businessCredential?.findMany({
+        where: { organizationId, deletedAt: null, isDraft: false },
+        select: { id: true, status: true, expiresAt: true },
+      }) ?? Promise.resolve([]),
     ]);
 
     if (!account) {
@@ -481,6 +489,15 @@ export class VendorOnboardingService {
           completion.abnExemptionStatus !== 'REJECTED'),
     );
 
+    const vendorAccountStatusSummary =
+      this.resolveVendorAccountStatusSummary(account);
+    const businessVerificationSummary =
+      this.resolveBusinessVerificationSummary(
+        organization,
+        completion,
+        credentials ?? [],
+      );
+
     return {
       vendorAccount: account,
       organization,
@@ -493,6 +510,10 @@ export class VendorOnboardingService {
             overallStatus: completion.overallStatus,
           }
         : null,
+      statusSummary: {
+        vendorAccount: vendorAccountStatusSummary,
+        businessVerification: businessVerificationSummary,
+      },
       checklist: {
         hasActiveProfile: activeProfiles.length > 0,
         hasProfileWithCategory,
@@ -504,6 +525,179 @@ export class VendorOnboardingService {
           hasActiveLocation &&
           hasAbnOrExemption,
       },
+    };
+  }
+
+  /**
+   * Maps the authoritative VendorAccount.status and latest status history
+   * into a clear user-facing account status summary.
+   */
+  private resolveVendorAccountStatusSummary(account: {
+    status?: VendorAccountStatus | null;
+    rejectedReason?: string | null;
+    suspendedReason?: string | null;
+    deactivatedReason?: string | null;
+    statusHistory?: Array<{ reason?: string | null }>;
+  }) {
+    const latestHistoryReason = account.statusHistory?.[0]?.reason ?? null;
+    switch (account.status) {
+      case VendorAccountStatus.APPROVED:
+        return {
+          code: 'APPROVED' as const,
+          label: 'Approved',
+          tone: 'green' as const,
+          reason: null,
+        };
+      case VendorAccountStatus.PENDING_ONBOARDING:
+      case VendorAccountStatus.PENDING_VERIFICATION:
+        return {
+          code: 'PENDING_APPROVAL' as const,
+          label: 'Pending Approval',
+          tone: 'amber' as const,
+          reason: latestHistoryReason,
+        };
+      case VendorAccountStatus.REJECTED:
+        return {
+          code: 'MORE_INFO_REQUIRED' as const,
+          label: 'More Info Required',
+          tone: 'red' as const,
+          reason: account.rejectedReason ?? latestHistoryReason,
+        };
+      case VendorAccountStatus.SUSPENDED:
+        return {
+          code: 'SUSPENDED' as const,
+          label: 'Suspended',
+          tone: 'red' as const,
+          reason: account.suspendedReason ?? latestHistoryReason,
+        };
+      case VendorAccountStatus.DEACTIVATED:
+        return {
+          code: 'DEACTIVATED' as const,
+          label: 'Deactivated',
+          tone: 'red' as const,
+          reason: account.deactivatedReason ?? latestHistoryReason,
+        };
+      default:
+        return {
+          code: 'UNAVAILABLE' as const,
+          label: 'Status unavailable',
+          tone: 'amber' as const,
+          reason: 'Unable to determine vendor account status at this time.',
+        };
+    }
+  }
+
+  /**
+   * Resolves business verification status solely from Organization.status,
+   * BusinessProfileCompletion, and BusinessCredential records.
+   */
+  private resolveBusinessVerificationSummary(
+    organization: { status?: OrgStatus | null } | null,
+    completion: {
+      overallStatus?: BusinessVerificationStatus | null;
+      abnExemptionStatus?: AbnExemptionStatus | null;
+    } | null,
+    credentials: Array<{
+      status: CredentialStatus;
+      expiresAt?: Date | string | null;
+    }>,
+  ) {
+    if (!organization) {
+      return {
+        code: 'UNAVAILABLE' as const,
+        label: 'Status unavailable',
+        tone: 'amber' as const,
+        guidance: 'Unable to determine business verification status at this time.',
+      };
+    }
+
+    const now = new Date();
+    const hasExpiredCredential = credentials.some((cred) => {
+      if (cred.status === CredentialStatus.EXPIRED) {
+        return true;
+      }
+      if (cred.status === CredentialStatus.VERIFIED && cred.expiresAt) {
+        const exp =
+          cred.expiresAt instanceof Date
+            ? cred.expiresAt
+            : new Date(cred.expiresAt);
+        return !Number.isNaN(exp.getTime()) && exp <= now;
+      }
+      return false;
+    });
+
+    if (hasExpiredCredential) {
+      return {
+        code: 'VERIFICATION_EXPIRED' as const,
+        label: 'Verification Expired',
+        tone: 'red' as const,
+        guidance:
+          'One or more business credentials have expired. Renew them on Verification & Licences.',
+      };
+    }
+
+    const hasActionRequiredCredential = credentials.some(
+      (cred) =>
+        cred.status === CredentialStatus.REJECTED ||
+        cred.status === CredentialStatus.NEEDS_INFORMATION ||
+        cred.status === CredentialStatus.UNABLE_TO_VERIFY,
+    );
+
+    if (
+      organization.status === OrgStatus.REJECTED ||
+      organization.status === OrgStatus.SUSPENDED ||
+      completion?.overallStatus === BusinessVerificationStatus.ACTION_REQUIRED ||
+      completion?.overallStatus === BusinessVerificationStatus.REJECTED ||
+      completion?.abnExemptionStatus === AbnExemptionStatus.REJECTED ||
+      completion?.abnExemptionStatus === AbnExemptionStatus.MORE_INFO_REQUIRED ||
+      hasActionRequiredCredential
+    ) {
+      return {
+        code: 'ACTION_REQUIRED' as const,
+        label: 'Action Required',
+        tone: 'red' as const,
+        guidance:
+          'Action is required on your business verification or credentials. Review details on Verification & Licences.',
+      };
+    }
+
+    if (
+      organization.status === OrgStatus.VERIFIED ||
+      completion?.overallStatus === BusinessVerificationStatus.VERIFIED
+    ) {
+      return {
+        code: 'VERIFIED' as const,
+        label: 'Verified',
+        tone: 'green' as const,
+        guidance: 'Your business verification and credentials are complete.',
+      };
+    }
+
+    const hasPendingCredential = credentials.some(
+      (cred) => cred.status === CredentialStatus.PENDING,
+    );
+
+    if (
+      completion?.overallStatus === BusinessVerificationStatus.PENDING_REVIEW ||
+      completion?.overallStatus ===
+        BusinessVerificationStatus.PARTIALLY_VERIFIED ||
+      completion?.abnExemptionStatus === AbnExemptionStatus.PENDING_REVIEW ||
+      hasPendingCredential
+    ) {
+      return {
+        code: 'UNDER_REVIEW' as const,
+        label: 'Under Review',
+        tone: 'amber' as const,
+        guidance: 'Your business verification documents are currently under review.',
+      };
+    }
+
+    return {
+      code: 'NOT_VERIFIED' as const,
+      label: 'Not Verified',
+      tone: 'amber' as const,
+      guidance:
+        'Complete your business verification and ABN details on Verification & Licences.',
     };
   }
 
