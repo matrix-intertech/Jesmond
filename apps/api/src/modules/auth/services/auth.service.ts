@@ -451,18 +451,42 @@ export class AuthService {
       activeRole?.organization?.vendorAccount?.status ?? null;
     const hasRetailBranches =
       (activeRole?.organization?._count?.RetailBranch ?? 0) > 0;
-    const organizations = user.orgStaffRoles.map((staff) => ({
-      organizationId: staff.organizationId,
-      organizationName: staff.organization?.name,
-      orgType: staff.organization?.type,
-      businessCategory: staff.organization?.businessCategory,
-      role: staff.role,
-      permissions: staff.permissions,
-      retailBranchId: staff.retailBranchId,
-      hasVendorAccount: Boolean(staff.organization?.vendorAccount),
-      vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
-      hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
-    }));
+    const anyVendorAccount =
+      hasVendorAccount ||
+      user.orgStaffRoles.some((staff) =>
+        Boolean(staff.organization?.vendorAccount),
+      );
+    const vendorSubscriptionsEnabledFlag = anyVendorAccount
+      ? Boolean(
+          (
+            await this.prisma.featureFlag?.findUnique({
+              where: { key: 'VENDOR_SUBSCRIPTIONS_ENABLED' },
+              select: { enabled: true },
+            })
+          )?.enabled,
+        )
+      : false;
+    const vendorSubscriptionsEnabled = hasVendorAccount
+      ? vendorSubscriptionsEnabledFlag
+      : false;
+    const organizations = user.orgStaffRoles.map((staff) => {
+      const orgHasVendorAccount = Boolean(staff.organization?.vendorAccount);
+      return {
+        organizationId: staff.organizationId,
+        organizationName: staff.organization?.name,
+        orgType: staff.organization?.type,
+        businessCategory: staff.organization?.businessCategory,
+        role: staff.role,
+        permissions: staff.permissions,
+        retailBranchId: staff.retailBranchId,
+        hasVendorAccount: orgHasVendorAccount,
+        vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
+        hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
+        vendorSubscriptionsEnabled: orgHasVendorAccount
+          ? vendorSubscriptionsEnabledFlag
+          : false,
+      };
+    });
 
     const payload = {
       sub: user.id,
@@ -492,6 +516,7 @@ export class AuthService {
         hasVendorAccount,
         vendorAccountStatus,
         hasRetailBranches,
+        vendorSubscriptionsEnabled,
       },
     };
   }
@@ -1081,18 +1106,42 @@ export class AuthService {
       activeRole?.organization?.vendorAccount?.status ?? null;
     const hasRetailBranches =
       (activeRole?.organization?._count?.RetailBranch ?? 0) > 0;
-    const organizations = user.orgStaffRoles.map((staff) => ({
-      organizationId: staff.organizationId,
-      organizationName: staff.organization?.name,
-      orgType: staff.organization?.type,
-      businessCategory: staff.organization?.businessCategory,
-      role: staff.role,
-      permissions: staff.permissions,
-      retailBranchId: staff.retailBranchId,
-      hasVendorAccount: Boolean(staff.organization?.vendorAccount),
-      vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
-      hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
-    }));
+    const anyVendorAccount =
+      hasVendorAccount ||
+      user.orgStaffRoles.some((staff) =>
+        Boolean(staff.organization?.vendorAccount),
+      );
+    const vendorSubscriptionsEnabledFlag = anyVendorAccount
+      ? Boolean(
+          (
+            await this.prisma.featureFlag?.findUnique({
+              where: { key: 'VENDOR_SUBSCRIPTIONS_ENABLED' },
+              select: { enabled: true },
+            })
+          )?.enabled,
+        )
+      : false;
+    const vendorSubscriptionsEnabled = hasVendorAccount
+      ? vendorSubscriptionsEnabledFlag
+      : false;
+    const organizations = user.orgStaffRoles.map((staff) => {
+      const orgHasVendorAccount = Boolean(staff.organization?.vendorAccount);
+      return {
+        organizationId: staff.organizationId,
+        organizationName: staff.organization?.name,
+        orgType: staff.organization?.type,
+        businessCategory: staff.organization?.businessCategory,
+        role: staff.role,
+        permissions: staff.permissions,
+        retailBranchId: staff.retailBranchId,
+        hasVendorAccount: orgHasVendorAccount,
+        vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
+        hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
+        vendorSubscriptionsEnabled: orgHasVendorAccount
+          ? vendorSubscriptionsEnabledFlag
+          : false,
+      };
+    });
 
     const payload = {
       sub: user.id,
@@ -1119,6 +1168,10 @@ export class AuthService {
         orgRole,
         permissions,
         retailBranchId,
+        hasVendorAccount,
+        vendorAccountStatus,
+        hasRetailBranches,
+        vendorSubscriptionsEnabled,
       },
     };
   }

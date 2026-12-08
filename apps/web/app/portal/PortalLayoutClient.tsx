@@ -125,6 +125,17 @@ export default function PortalLayoutClient({
       return false;
     }
 
+    const isVendorSubscriptionRoute =
+      pathname === "/vendor/subscription" ||
+      pathname.startsWith("/vendor/subscription/") ||
+      pathname === "/portal/vendor/subscription" ||
+      pathname.startsWith("/portal/vendor/subscription/");
+
+    if (isVendorSubscriptionRoute && !usr.vendorSubscriptionsEnabled) {
+      router.replace("/vendor");
+      return false;
+    }
+
     if (isRetailBusiness && (isAccommodationRoute || isFoodRoute || isAppointmentOrRentalRoute)) {
       router.replace(targetDashboard);
       return false;

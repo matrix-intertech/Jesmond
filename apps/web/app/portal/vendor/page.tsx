@@ -5,7 +5,7 @@ import Link from "next/link";
 import PageHeader from "@/components/ui/PageHeader";
 import VendorPortalGuard from "@/components/vendor/VendorPortalGuard";
 import { getApiUrl } from "@/utils/api";
-import { buildAuthHeaders } from "@/utils/auth";
+import { buildAuthHeaders, getCurrentUser, restoreUserSession } from "@/utils/auth";
 
 export default function VendorDashboardPage() {
   const apiBase = getApiUrl();
@@ -18,12 +18,19 @@ export default function VendorDashboardPage() {
   const [rfqsCount, setRfqsCount] = useState<number>(0);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState<number>(0);
   const [subscriptionOverview, setSubscriptionOverview] = useState<any>(null);
+  const [subscriptionsEnabled, setSubscriptionsEnabled] = useState<boolean>(() =>
+    Boolean(getCurrentUser()?.vendorSubscriptionsEnabled),
+  );
   const [reviewsCount, setReviewsCount] = useState<number>(0);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
+      const currentUser = getCurrentUser() ?? (await restoreUserSession()).user;
+      const isSubEnabled = Boolean(currentUser?.vendorSubscriptionsEnabled);
+      setSubscriptionsEnabled(isSubEnabled);
+
       const headers = buildAuthHeaders();
       const [accRes, profRes, ordRes, rfqRes, msgRes, subRes, revRes] =
         await Promise.all([
@@ -32,7 +39,9 @@ export default function VendorDashboardPage() {
           fetch(`${apiBase}/api/v1/vendor/orders`, { headers }),
           fetch(`${apiBase}/api/v1/vendor/rfqs`, { headers }),
           fetch(`${apiBase}/api/v1/vendor/conversations`, { headers }),
-          fetch(`${apiBase}/api/v1/vendor/subscription`, { headers }),
+          isSubEnabled
+            ? fetch(`${apiBase}/api/v1/vendor/subscription`, { headers })
+            : Promise.resolve(null),
           fetch(`${apiBase}/api/v1/vendor/reviews`, { headers }),
         ]);
 
@@ -78,8 +87,12 @@ export default function VendorDashboardPage() {
         );
         setUnreadMessagesCount(totalUnread);
       }
-      if (subRes.ok) {
-        setSubscriptionOverview(await subRes.json());
+      if (subRes && subRes.ok) {
+        const subData = await subRes.json();
+        setSubscriptionOverview(subData);
+        if (typeof subData?.subscriptionsEnabled === "boolean") {
+          setSubscriptionsEnabled(subData.subscriptionsEnabled);
+        }
       }
       if (revRes.ok) {
         const revData = await revRes.json();
@@ -105,7 +118,15 @@ export default function VendorDashboardPage() {
     { href: "/vendor/payments", title: "Offline Payments", desc: "Confirm or dispute offline payment and refund records." },
     { href: "/vendor/reviews", title: "Reviews", desc: "View approved buyer ratings and post vendor responses." },
     { href: "/vendor/messages", title: "B2B Messages", desc: "Communicate directly with buyers on orders and RFQs." },
-    { href: "/vendor/subscription", title: "Vendor Subscription", desc: "View trial, plan status, and Stripe billing." },
+    ...(subscriptionsEnabled
+      ? [
+          {
+            href: "/vendor/subscription",
+            title: "Vendor Subscription",
+            desc: "View trial, plan status, and Stripe billing.",
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -169,16 +190,16 @@ export default function VendorDashboardPage() {
 
               <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <p className="text-xs font-medium uppercase text-slate-500">
-                  Messages & Plan
+                  {subscriptionsEnabled ? "Messages & Plan" : "B2B Messages"}
                 </p>
                 <p className="mt-2 text-2xl font-semibold text-slate-900">
                   {unreadMessagesCount} unread
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  {subscriptionOverview?.subscriptionsEnabled
-                    ? subscriptionOverview?.subscription?.status || "No active plan"
-                    : "Subscriptions disabled (Free access)"}
-                </p>
+                {subscriptionsEnabled ? (
+                  <p className="mt-1 text-xs text-slate-500">
+                    {subscriptionOverview?.subscription?.status || "No active plan"}
+                  </p>
+                ) : null}
               </div>
             </div>
 

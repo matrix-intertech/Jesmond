@@ -366,19 +366,38 @@ export class SsoService {
       user.role === UserRole.ADMIN || user.role === UserRole.SUPER_ADMIN;
 
     const staffRoles = ((user as any)?.orgStaffRoles || []) as Array<any>;
-    const activeOrgs = staffRoles.map((staff) => ({
-      organizationId: staff.organizationId,
-      organizationName: staff.organization?.name,
-      orgType: staff.organization?.type,
-      businessCategory: staff.organization?.businessCategory,
-      status: staff.organization?.status,
-      role: staff.role,
-      permissions: staff.permissions,
-      retailBranchId: staff.retailBranchId,
-      hasVendorAccount: Boolean(staff.organization?.vendorAccount),
-      vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
-      hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
-    }));
+    const anyVendorAccount = staffRoles.some((staff) =>
+      Boolean(staff.organization?.vendorAccount),
+    );
+    const vendorSubscriptionsEnabledFlag = anyVendorAccount
+      ? Boolean(
+          (
+            await this.prisma.featureFlag?.findUnique({
+              where: { key: 'VENDOR_SUBSCRIPTIONS_ENABLED' },
+              select: { enabled: true },
+            })
+          )?.enabled,
+        )
+      : false;
+    const activeOrgs = staffRoles.map((staff) => {
+      const orgHasVendorAccount = Boolean(staff.organization?.vendorAccount);
+      return {
+        organizationId: staff.organizationId,
+        organizationName: staff.organization?.name,
+        orgType: staff.organization?.type,
+        businessCategory: staff.organization?.businessCategory,
+        status: staff.organization?.status,
+        role: staff.role,
+        permissions: staff.permissions,
+        retailBranchId: staff.retailBranchId,
+        hasVendorAccount: orgHasVendorAccount,
+        vendorAccountStatus: staff.organization?.vendorAccount?.status ?? null,
+        hasRetailBranches: (staff.organization?._count?.RetailBranch ?? 0) > 0,
+        vendorSubscriptionsEnabled: orgHasVendorAccount
+          ? vendorSubscriptionsEnabledFlag
+          : false,
+      };
+    });
 
     const hasBusinessAccess = isAdmin || activeOrgs.length > 0;
     const normalizedRequestedOrgId = requestedOrgId?.trim();

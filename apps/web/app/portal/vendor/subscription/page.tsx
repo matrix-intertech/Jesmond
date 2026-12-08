@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import PageHeader from "@/components/ui/PageHeader";
 import { getApiUrl } from "@/utils/api";
-import { buildAuthHeaders, hasBrowserAuth } from "@/utils/auth";
+import { buildAuthHeaders, hasBrowserAuth, restoreUserSession } from "@/utils/auth";
 
 interface PlanPrice {
   id: string;
@@ -50,6 +50,7 @@ export default function VendorSubscriptionPage() {
   const router = useRouter();
   const apiBase = getApiUrl();
   const [data, setData] = useState<OverviewResponse | null>(null);
+  const [subscriptionsAllowed, setSubscriptionsAllowed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -61,6 +62,17 @@ export default function VendorSubscriptionPage() {
       return;
     }
     try {
+      const session = await restoreUserSession();
+      const user = session.user;
+      if (!user) {
+        router.push("/login");
+        return;
+      }
+      if (!user.vendorSubscriptionsEnabled) {
+        router.replace("/vendor");
+        return;
+      }
+
       const res = await fetch(`${apiBase}/api/v1/vendor/subscription`, {
         headers: buildAuthHeaders(),
       });
@@ -69,6 +81,11 @@ export default function VendorSubscriptionPage() {
         throw new Error(err.message || "Failed to load subscription overview");
       }
       const json: OverviewResponse = await res.json();
+      if (!json.subscriptionsEnabled) {
+        router.replace("/vendor");
+        return;
+      }
+      setSubscriptionsAllowed(true);
       setData(json);
       setError("");
     } catch (err: any) {
@@ -175,6 +192,10 @@ export default function VendorSubscriptionPage() {
 
   const formatPrice = (minor: number, currency: string) =>
     `${currency.toUpperCase()} ${(minor / 100).toFixed(2)}`;
+
+  if (!subscriptionsAllowed) {
+    return null;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">

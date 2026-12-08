@@ -204,6 +204,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       activeRole?.organization?.vendorAccount?.status ?? null;
     const hasRetailBranches =
       (activeRole?.organization?._count?.RetailBranch ?? 0) > 0;
+    const vendorSubscriptionsEnabled = hasVendorAccount
+      ? Boolean(
+          (
+            await this.prisma.featureFlag?.findUnique({
+              where: { key: 'VENDOR_SUBSCRIPTIONS_ENABLED' },
+              select: { enabled: true },
+            })
+          )?.enabled,
+        )
+      : false;
 
     return {
       id: user.id,
@@ -219,6 +229,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       hasVendorAccount,
       vendorAccountStatus,
       hasRetailBranches,
+      vendorSubscriptionsEnabled,
       branchIds: activeRole?.branches?.map(({ branchId }) => branchId),
     };
   }

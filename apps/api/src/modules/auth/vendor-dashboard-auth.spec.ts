@@ -58,6 +58,7 @@ describe('Vendor Dashboard Auth & Organization Context', () => {
     expect(result.hasVendorAccount).toBe(true);
     expect(result.vendorAccountStatus).toBe(VendorAccountStatus.APPROVED);
     expect(result.hasRetailBranches).toBe(false);
+    expect(result.vendorSubscriptionsEnabled).toBe(false);
 
     // Unauthorized X-Organization-Id must still be rejected with 403
     await expect(
@@ -134,6 +135,83 @@ describe('Vendor Dashboard Auth & Organization Context', () => {
       hasVendorAccount: false,
       vendorAccountStatus: null,
       hasRetailBranches: true,
+      vendorSubscriptionsEnabled: false,
     });
+  });
+
+  it('exposes vendorSubscriptionsEnabled from FeatureFlag VENDOR_SUBSCRIPTIONS_ENABLED in JwtStrategy and SsoService', async () => {
+    const featureFlagFindUnique = jest
+      .fn()
+      .mockResolvedValueOnce({ enabled: false })
+      .mockResolvedValueOnce({ enabled: true })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ enabled: true });
+
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'vendor-user-1',
+          email: 'vendor@example.com',
+          role: UserRole.ORG_STAFF,
+          accountStatus: 'ACTIVE',
+          deletedAt: null,
+          orgStaffRoles: [
+            {
+              organizationId: 'org-vendor-1',
+              role: 'ADMIN',
+              permissions: ['*'],
+              retailBranchId: null,
+              deletedAt: null,
+              branches: [],
+              organization: {
+                id: 'org-vendor-1',
+                name: 'Vendor Org',
+                type: OrgType.RETAIL,
+                businessCategory: 'RETAIL',
+                status: 'PENDING',
+                deletedAt: null,
+                vendorAccount: {
+                  id: 'va-1',
+                  status: VendorAccountStatus.APPROVED,
+                },
+                _count: { RetailBranch: 0 },
+              },
+            },
+          ],
+        }),
+      },
+      session: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'sess-1',
+          isRevoked: false,
+          expiresAt: new Date(Date.now() + 60000),
+        }),
+      },
+      featureFlag: {
+        findUnique: featureFlagFindUnique,
+      },
+    };
+
+    const strategy = new JwtStrategy(prisma);
+    const jwtOff = await strategy.validate(
+      { headers: {} } as any,
+      { sub: 'vendor-user-1', sessionId: 'sess-1' },
+    );
+    expect(jwtOff.vendorSubscriptionsEnabled).toBe(false);
+
+    const jwtOn = await strategy.validate(
+      { headers: {} } as any,
+      { sub: 'vendor-user-1', sessionId: 'sess-1' },
+    );
+    expect(jwtOn.vendorSubscriptionsEnabled).toBe(true);
+
+    const ssoService = new SsoService(prisma, {} as any, {} as any);
+    const ssoMissing = await ssoService.checkBusinessAccess('vendor-user-1');
+    expect(ssoMissing.activeOrganization?.vendorSubscriptionsEnabled).toBe(
+      false,
+    );
+
+    const ssoOn = await ssoService.checkBusinessAccess('vendor-user-1');
+    expect(ssoOn.activeOrganization?.vendorSubscriptionsEnabled).toBe(true);
   });
 });

@@ -16,6 +16,7 @@ export interface User {
   hasVendorAccount?: boolean;
   vendorAccountStatus?: string | null;
   hasRetailBranches?: boolean;
+  vendorSubscriptionsEnabled?: boolean;
 }
 
 let inMemoryBusinessToken: string | null = null;
@@ -493,6 +494,7 @@ async function performRestoreUserSession(options?: {
             hasVendorAccount: Boolean(bffData.user.hasVendorAccount),
             vendorAccountStatus: bffData.user.vendorAccountStatus ?? null,
             hasRetailBranches: bffData.user.hasRetailBranches,
+            vendorSubscriptionsEnabled: Boolean(bffData.user.vendorSubscriptionsEnabled),
           };
           if (bffUser.organizationId) {
             setSelectedOrganizationId(bffUser.organizationId);
@@ -627,6 +629,10 @@ async function performRestoreUserSession(options?: {
       permissions: Array.isArray(fetchedUser.permissions) ? fetchedUser.permissions : undefined,
       retailBranchId: fetchedUser.retailBranchId ?? undefined,
       accountStatus: fetchedUser.accountStatus ?? undefined,
+      hasVendorAccount: Boolean(fetchedUser.hasVendorAccount),
+      vendorAccountStatus: fetchedUser.vendorAccountStatus ?? null,
+      hasRetailBranches: fetchedUser.hasRetailBranches,
+      vendorSubscriptionsEnabled: Boolean(fetchedUser.vendorSubscriptionsEnabled),
     };
 
     setCurrentUser(validatedUser);

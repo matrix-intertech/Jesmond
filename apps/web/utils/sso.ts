@@ -30,6 +30,7 @@ export interface BusinessOrganizationSummary {
   hasVendorAccount?: boolean;
   vendorAccountStatus?: string | null;
   hasRetailBranches?: boolean;
+  vendorSubscriptionsEnabled?: boolean;
 }
 
 export interface BusinessAccessStatus {
@@ -354,6 +355,7 @@ export function applyActiveOrganizationToUser(
     hasVendorAccount: Boolean(org.hasVendorAccount),
     vendorAccountStatus: org.vendorAccountStatus ?? null,
     hasRetailBranches: org.hasRetailBranches,
+    vendorSubscriptionsEnabled: Boolean(org.vendorSubscriptionsEnabled),
   };
   setCurrentUser(updatedUser);
   return updatedUser;
