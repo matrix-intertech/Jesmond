@@ -18,6 +18,7 @@ import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
 import {
   CreateVendorInvoiceDto,
+  ListVendorCreditSalesQueryDto,
   ListVendorInvoicesQueryDto,
   UpdateVendorInvoiceDto,
 } from '../dto/vendor-invoice.dto';
@@ -54,21 +55,34 @@ export class VendorInvoicesService {
 
   private computePaymentAndEffectiveStatus(invoice: {
     status: VendorInvoiceStatus;
+    currency?: string;
     totalMinor: number;
     dueDate: Date | string;
     order?: {
-      payments?: Array<{ amountMinor: number; status: VendorOrderPaymentStatus }>;
-      refunds?: Array<{ amountMinor: number; status: VendorOrderRefundStatus }>;
+      payments?: Array<{
+        amountMinor: number;
+        currency?: string;
+        status: VendorOrderPaymentStatus;
+      }>;
+      refunds?: Array<{
+        amountMinor: number;
+        currency?: string;
+        status: VendorOrderRefundStatus;
+      }>;
     } | null;
   }) {
     const payments = invoice.order?.payments ?? [];
     const refunds = invoice.order?.refunds ?? [];
+    const invoiceCurrency = invoice.currency?.toUpperCase();
 
     let confirmedPaidMinor = 0;
     let pendingVerificationMinor = 0;
     let disputedMinor = 0;
 
     for (const p of payments) {
+      if (invoiceCurrency && p.currency && p.currency.toUpperCase() !== invoiceCurrency) {
+        continue;
+      }
       if (p.status === VendorOrderPaymentStatus.CONFIRMED) {
         confirmedPaidMinor += p.amountMinor;
       } else if (p.status === VendorOrderPaymentStatus.PENDING_VERIFICATION) {
@@ -80,6 +94,9 @@ export class VendorInvoicesService {
 
     let refundedMinor = 0;
     for (const r of refunds) {
+      if (invoiceCurrency && r.currency && r.currency.toUpperCase() !== invoiceCurrency) {
+        continue;
+      }
       if (r.status === VendorOrderRefundStatus.CONFIRMED_BY_BUYER) {
         refundedMinor += r.amountMinor;
       }
@@ -91,6 +108,7 @@ export class VendorInvoicesService {
       : Math.max(0, invoice.totalMinor - confirmedPaidMinor);
 
     let effectiveStatus: VendorInvoiceStatus = invoice.status;
+    let isOverdue = false;
     if (
       invoice.status !== VendorInvoiceStatus.DRAFT &&
       invoice.status !== VendorInvoiceStatus.CANCELLED
@@ -99,12 +117,15 @@ export class VendorInvoicesService {
         invoice.dueDate instanceof Date
           ? invoice.dueDate
           : new Date(invoice.dueDate);
+      const pastDue = !Number.isNaN(due.getTime()) && due.getTime() < Date.now();
       if (confirmedPaidMinor >= invoice.totalMinor && invoice.totalMinor > 0) {
         effectiveStatus = VendorInvoiceStatus.PAID;
       } else if (confirmedPaidMinor > 0) {
         effectiveStatus = VendorInvoiceStatus.PARTIALLY_PAID;
-      } else if (!Number.isNaN(due.getTime()) && due.getTime() < Date.now()) {
+        isOverdue = pastDue;
+      } else if (pastDue) {
         effectiveStatus = VendorInvoiceStatus.OVERDUE;
+        isOverdue = true;
       } else {
         effectiveStatus = VendorInvoiceStatus.SUBMITTED;
       }
@@ -112,6 +133,7 @@ export class VendorInvoicesService {
 
     return {
       effectiveStatus,
+      isOverdue,
       amountPaidMinor: confirmedPaidMinor,
       pendingVerificationMinor,
       disputedMinor,
@@ -124,6 +146,7 @@ export class VendorInvoicesService {
   private formatInvoiceSummary<
     T extends {
       status: VendorInvoiceStatus;
+      currency?: string;
       totalMinor: number;
       dueDate: Date | string;
       order?: {
@@ -136,6 +159,7 @@ export class VendorInvoicesService {
     return {
       ...invoice,
       effectiveStatus: computed.effectiveStatus,
+      isOverdue: computed.isOverdue,
       amountPaidMinor: computed.amountPaidMinor,
       pendingVerificationMinor: computed.pendingVerificationMinor,
       disputedMinor: computed.disputedMinor,
@@ -320,6 +344,7 @@ export class VendorInvoicesService {
               select: {
                 id: true,
                 amountMinor: true,
+                currency: true,
                 status: true,
                 paymentMethod: true,
                 externalReference: true,
@@ -363,6 +388,115 @@ export class VendorInvoicesService {
       : formatted;
 
     return { items, total: items.length, summary };
+  }
+
+  async listVendorCreditSales(
+    user: AuthenticatedOrgUser,
+    query: ListVendorCreditSalesQueryDto,
+  ) {
+    const { vendorAccountId } = await this.assertVendorOrgContext(user);
+
+    const where: Prisma.VendorInvoiceWhereInput = {
+      vendorAccountId,
+      status: {
+        notIn: [VendorInvoiceStatus.DRAFT, VendorInvoiceStatus.CANCELLED],
+      },
+    };
+
+    if (query.dueFrom || query.dueTo) {
+      where.dueDate = {};
+      if (query.dueFrom) {
+        const from = new Date(query.dueFrom);
+        if (!Number.isNaN(from.getTime())) where.dueDate.gte = from;
+      }
+      if (query.dueTo) {
+        const to = new Date(query.dueTo);
+        if (!Number.isNaN(to.getTime())) {
+          to.setUTCHours(23, 59, 59, 999);
+          where.dueDate.lte = to;
+        }
+      }
+    }
+
+    if (query.search?.trim()) {
+      const q = query.search.trim();
+      where.OR = [
+        { invoiceNumber: { contains: q, mode: 'insensitive' } },
+        { buyerOrganization: { name: { contains: q, mode: 'insensitive' } } },
+        { order: { orderNumber: { contains: q, mode: 'insensitive' } } },
+      ];
+    }
+
+    const rawInvoices = await this.prisma.vendorInvoice.findMany({
+      where,
+      orderBy: [{ dueDate: 'asc' }, { invoiceDate: 'desc' }],
+      include: {
+        buyerOrganization: { select: { id: true, name: true, abn: true } },
+        profile: { select: { id: true, name: true } },
+        order: {
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            payments: {
+              orderBy: { paidAt: 'desc' },
+              select: {
+                id: true,
+                amountMinor: true,
+                currency: true,
+                status: true,
+                paymentMethod: true,
+                externalReference: true,
+                paidAt: true,
+              },
+            },
+            refunds: { select: { amountMinor: true, currency: true, status: true } },
+          },
+        },
+      },
+    });
+
+    const formatted = rawInvoices.map((inv) => this.formatInvoiceSummary(inv));
+    const currency = formatted[0]?.currency || 'AUD';
+
+    const summary = {
+      totalCreditSalesMinor: 0,
+      totalOutstandingMinor: 0,
+      partiallyPaidCount: 0,
+      partiallyPaidBalanceMinor: 0,
+      overdueAmountMinor: 0,
+      overdueCount: 0,
+      fullyPaidCount: 0,
+      fullyPaidAmountMinor: 0,
+    };
+
+    for (const inv of formatted) {
+      summary.totalCreditSalesMinor += inv.totalMinor;
+      if (inv.effectiveStatus === VendorInvoiceStatus.PAID) {
+        summary.fullyPaidCount += 1;
+        summary.fullyPaidAmountMinor += inv.totalMinor;
+      } else {
+        summary.totalOutstandingMinor += inv.balanceDueMinor;
+      }
+      if (inv.effectiveStatus === VendorInvoiceStatus.PARTIALLY_PAID) {
+        summary.partiallyPaidCount += 1;
+        summary.partiallyPaidBalanceMinor += inv.balanceDueMinor;
+      }
+      if (inv.isOverdue && inv.balanceDueMinor > 0) {
+        summary.overdueCount += 1;
+        summary.overdueAmountMinor += inv.balanceDueMinor;
+      }
+    }
+
+    let items = formatted;
+    if (query.status) {
+      items = items.filter((inv) => inv.effectiveStatus === query.status);
+    }
+    if (query.overdueOnly === 'true') {
+      items = items.filter((inv) => inv.isOverdue && inv.balanceDueMinor > 0);
+    }
+
+    return { items, total: items.length, currency, summary };
   }
 
   async getVendorInvoice(user: AuthenticatedOrgUser, invoiceId: string) {

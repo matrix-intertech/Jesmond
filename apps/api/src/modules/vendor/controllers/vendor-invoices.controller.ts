@@ -21,6 +21,7 @@ import { VendorInvoicesService } from '../services/vendor-invoices.service';
 import {
   CancelVendorInvoiceDto,
   CreateVendorInvoiceDto,
+  ListVendorCreditSalesQueryDto,
   ListVendorInvoicesQueryDto,
   UpdateVendorInvoiceDto,
 } from '../dto/vendor-invoice.dto';
@@ -37,6 +38,14 @@ export class VendorInvoicesController {
     @Query() query: ListVendorInvoicesQueryDto,
   ) {
     return this.invoicesService.listVendorInvoices(req.user, query);
+  }
+
+  @Get('credit-sales')
+  async listCreditSales(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Query() query: ListVendorCreditSalesQueryDto,
+  ) {
+    return this.invoicesService.listVendorCreditSales(req.user, query);
   }
 
   @Post()

@@ -261,6 +261,8 @@ export default function VendorDashboardPage() {
   const quickLinks = [
     { href: "/vendor/catalogue", title: "Catalogue & Inventory", desc: "Manage offerings, pricing tiers, and stock levels." },
     { href: "/vendor/orders", title: "Procurement Orders", desc: "Accept, prepare, dispatch, and complete B2B orders." },
+    { href: "/vendor/invoices", title: "Invoice History", desc: "Create, submit, and download B2B procurement invoices." },
+    { href: "/vendor/credit-sales", title: "Credit Sales", desc: "Track outstanding buyer balances, partial payments, and overdue invoices." },
     { href: "/vendor/rfqs", title: "RFQs & Quotations", desc: "Respond to buyer RFQ invitations and submit quotes." },
     { href: "/vendor/payments", title: "Vendor Payments", desc: "Confirm or dispute offline payment and refund records." },
     { href: "/vendor/reviews", title: "Reviews", desc: "View approved buyer ratings and post vendor responses." },

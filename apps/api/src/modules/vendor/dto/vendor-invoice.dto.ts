@@ -79,3 +79,31 @@ export class ListVendorInvoicesQueryDto {
   @IsDateString()
   toDate?: string;
 }
+
+export class ListVendorCreditSalesQueryDto {
+  @ApiPropertyOptional({ enum: VendorInvoiceStatus })
+  @IsOptional()
+  @IsEnum(VendorInvoiceStatus)
+  status?: VendorInvoiceStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  search?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  dueFrom?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  dueTo?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  overdueOnly?: string;
+}

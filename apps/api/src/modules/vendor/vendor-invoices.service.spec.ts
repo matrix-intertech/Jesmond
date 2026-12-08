@@ -331,4 +331,79 @@ describe('VendorInvoicesService', () => {
     expect(pdf.buffer.subarray(0, 8).toString('utf8')).toBe('%PDF-1.4');
     expect(pdf.buffer.toString('utf8')).not.toContain('Vendor ABN:');
   });
+
+  it('computes Credit Sales outstanding balances, overdue amounts, and ignores mismatched currency or non-confirmed payments', async () => {
+    const prisma = makePrisma();
+    const pastDue = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    const futureDue = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    prisma.vendorInvoice.findMany.mockResolvedValue([
+      {
+        id: 'inv-paid',
+        invoiceNumber: 'INV-PAID',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        totalMinor: 24000,
+        invoiceDate: new Date(),
+        dueDate: futureDue,
+        order: {
+          payments: [
+            { amountMinor: 24000, currency: 'AUD', status: VendorOrderPaymentStatus.CONFIRMED },
+          ],
+          refunds: [],
+        },
+      },
+      {
+        id: 'inv-overdue',
+        invoiceNumber: 'INV-OVERDUE',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        totalMinor: 48000,
+        invoiceDate: new Date(),
+        dueDate: pastDue,
+        order: {
+          payments: [
+            { amountMinor: 48000, currency: 'AUD', status: VendorOrderPaymentStatus.PENDING_VERIFICATION },
+            { amountMinor: 10000, currency: 'USD', status: VendorOrderPaymentStatus.CONFIRMED },
+          ],
+          refunds: [],
+        },
+      },
+      {
+        id: 'inv-partial',
+        invoiceNumber: 'INV-PARTIAL',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        totalMinor: 60000,
+        invoiceDate: new Date(),
+        dueDate: futureDue,
+        order: {
+          payments: [
+            { amountMinor: 35000, currency: 'AUD', status: VendorOrderPaymentStatus.CONFIRMED },
+            { amountMinor: 25000, currency: 'AUD', status: VendorOrderPaymentStatus.DISPUTED },
+          ],
+          refunds: [],
+        },
+      },
+    ]);
+
+    const service = new VendorInvoicesService(prisma);
+    const res = await service.listVendorCreditSales(vendorUser, {});
+
+    expect(res.summary).toEqual({
+      totalCreditSalesMinor: 132000,
+      totalOutstandingMinor: 73000,
+      partiallyPaidCount: 1,
+      partiallyPaidBalanceMinor: 25000,
+      overdueAmountMinor: 48000,
+      overdueCount: 1,
+      fullyPaidCount: 1,
+      fullyPaidAmountMinor: 24000,
+    });
+
+    const overdueOnly = await service.listVendorCreditSales(vendorUser, {
+      overdueOnly: 'true',
+    });
+    expect(overdueOnly.items.map((i) => i.invoiceNumber)).toEqual(['INV-OVERDUE']);
+  });
 });

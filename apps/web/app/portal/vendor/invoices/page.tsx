@@ -281,8 +281,8 @@ export default function VendorInvoicesPage() {
       <div className="space-y-6" data-testid="vendor-invoices-page">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <PageHeader
-            title="Invoices"
-            description="Create, submit, and track B2B procurement invoices reconciled with offline payments."
+            title="Invoice History"
+            description="View all procurement invoices, create drafts, submit to buyers, and download PDFs."
           />
           <button
             type="button"
