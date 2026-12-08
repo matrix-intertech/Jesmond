@@ -72,10 +72,16 @@ export default function PortalLayoutClient({
       pathname === "/vendor" ||
       pathname.startsWith("/vendor/") ||
       pathname.startsWith("/portal/vendor");
+    const isSharedOrgManagementRoute =
+      pathname === "/portal/retail/business" ||
+      pathname.startsWith("/portal/retail/business/") ||
+      pathname === "/portal/retail/branches" ||
+      pathname.startsWith("/portal/retail/branches/");
     const isRetailRoute =
-      pathname === "/retail" ||
-      pathname.startsWith("/retail/") ||
-      pathname.startsWith("/portal/retail");
+      !isSharedOrgManagementRoute &&
+      (pathname === "/retail" ||
+        pathname.startsWith("/retail/") ||
+        pathname.startsWith("/portal/retail"));
     const isFoodRoute =
       pathname === "/food" ||
       pathname.startsWith("/portal/business/orders") ||
@@ -115,7 +121,14 @@ export default function PortalLayoutClient({
       return false;
     }
 
-    if (isVendorOnlyBusiness && (isRetailRoute || isAccommodationRoute || isFoodRoute || isAppointmentOrRentalRoute)) {
+    if (
+      isVendorOnlyBusiness &&
+      (isRetailRoute ||
+        isSharedOrgManagementRoute ||
+        isAccommodationRoute ||
+        isFoodRoute ||
+        isAppointmentOrRentalRoute)
+    ) {
       router.replace("/vendor");
       return false;
     }
