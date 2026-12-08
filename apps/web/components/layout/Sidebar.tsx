@@ -1,7 +1,7 @@
 // apps/web/components/layout/Sidebar.tsx
 "use client";
 import { ReactNode } from "react";
-import { MessageCircle } from "lucide-react";
+import { FileText, MessageCircle } from "lucide-react";
 
 import Link from "next/link";
 import Image from "next/image";
@@ -1141,6 +1141,14 @@ const navConfig: NavItem[] = [
         <rect x="9" y="3" width="6" height="4" rx="1" />
       </svg>
     ),
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/vendor/invoices",
+    label: "Invoices",
+    section: "operations",
+    requiresVendorAccount: true,
+    icon: <FileText className="w-5 h-5" />,
     roles: ["ORG_STAFF"],
   },
   {

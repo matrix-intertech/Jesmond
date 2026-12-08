@@ -133,6 +133,8 @@ model User {
   vendorReviewResponses           VendorReviewResponse[]            @relation("VendorReviewResponder")
   archivedVendorConversations     VendorConversation[]              @relation("VendorConversationArchiver")
   vendorConversationParticipants  VendorConversationParticipant[]   @relation("VendorConversationParticipantUser")
+  createdVendorInvoices           VendorInvoice[]                   @relation("VendorInvoiceCreator")
+  submittedVendorInvoices         VendorInvoice[]                   @relation("VendorInvoiceSubmitter")
   sentVendorMessages              VendorMessage[]                   @relation("VendorMessageSender")
   vendorMessageReadStates         VendorMessageReadState[]          @relation("VendorMessageReadUser")
 
@@ -232,6 +234,7 @@ model Organization {
   vendorReviewsWritten        VendorReview[]              @relation("BuyerVendorReviews")
   buyerVendorConversations    VendorConversation[]        @relation("BuyerVendorConversations")
   sentVendorMessages          VendorMessage[]             @relation("VendorMessageSenderOrg")
+  buyerVendorInvoices         VendorInvoice[]             @relation("BuyerVendorInvoices")
 
   @@index([abn])
   @@index([isPubliclyVisible])
@@ -3090,6 +3093,7 @@ model VendorAccount {
   reviewResponses      VendorReviewResponse[]
   conversations        VendorConversation[]
   trialHistory         VendorTrialHistory?
+  invoices             VendorInvoice[]
 
   @@unique([id, organizationId])
   @@index([status])
@@ -3155,6 +3159,7 @@ model VendorBusinessProfile {
   quotations       VendorQuotation[]
   reviews          VendorReview[]
   conversations    VendorConversation[]
+  invoices         VendorInvoice[]
 
   @@unique([id, vendorAccountId])
   @@index([vendorAccountId, isActive])
@@ -3582,6 +3587,7 @@ model VendorOrder {
   refunds                   VendorOrderRefundRecord[]
   review                    VendorReview?
   conversation              VendorConversation?
+  invoices                  VendorInvoice[]
 
   @@unique([id, buyerOrganizationId, vendorAccountId])
 
@@ -4214,4 +4220,46 @@ model VendorTrialHistory {
 
   @@unique([vendorAccountId, organizationId])
   @@index([endsAt, expiredAt])
+}
+
+enum VendorInvoiceStatus {
+  DRAFT
+  SUBMITTED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+model VendorInvoice {
+  id                  String                @id @default(uuid())
+  invoiceNumber       String                @unique
+  orderId             String
+  vendorAccountId     String
+  buyerOrganizationId String
+  profileId           String
+  order               VendorOrder           @relation(fields: [orderId, buyerOrganizationId, vendorAccountId], references: [id, buyerOrganizationId, vendorAccountId], onDelete: Restrict)
+  vendorAccount       VendorAccount         @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
+  buyerOrganization   Organization          @relation("BuyerVendorInvoices", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  profile             VendorBusinessProfile @relation(fields: [profileId, vendorAccountId], references: [id, vendorAccountId], onDelete: Restrict)
+  status              VendorInvoiceStatus   @default(DRAFT)
+  currency            String                @default("AUD") @db.VarChar(3)
+  subtotalMinor       Int
+  totalMinor          Int
+  invoiceDate         DateTime              @default(now())
+  dueDate             DateTime
+  notes               String?
+  submittedAt         DateTime?
+  cancelledAt         DateTime?
+  cancellationReason  String?
+  createdByUserId     String
+  createdByUser       User                  @relation("VendorInvoiceCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  submittedByUserId   String?
+  submittedByUser     User?                 @relation("VendorInvoiceSubmitter", fields: [submittedByUserId], references: [id], onDelete: SetNull)
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  @@index([vendorAccountId, status, invoiceDate(sort: Desc)])
+  @@index([buyerOrganizationId, status, invoiceDate(sort: Desc)])
+  @@index([orderId, status])
 }

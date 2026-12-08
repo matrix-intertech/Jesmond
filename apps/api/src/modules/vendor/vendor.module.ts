@@ -58,6 +58,11 @@ import { VendorMessagingService } from './services/vendor-messaging.service';
 import { VendorTrialService } from './services/vendor-trial.service';
 import { VendorEntitlementService } from './services/vendor-entitlement.service';
 import { VendorSubscriptionJobsService } from './services/vendor-subscription-jobs.service';
+import { VendorInvoicesService } from './services/vendor-invoices.service';
+import {
+  BuyerInvoicesController,
+  VendorInvoicesController,
+} from './controllers/vendor-invoices.controller';
 
 @Module({
   imports: [PrismaModule, AdminModule, CredentialsModule, NotificationsModule, EmailModule],
@@ -81,6 +86,8 @@ import { VendorSubscriptionJobsService } from './services/vendor-subscription-jo
     BuyerMessagingController,
     VendorMessagingController,
     VendorSubscriptionsController,
+    VendorInvoicesController,
+    BuyerInvoicesController,
   ],
   providers: [
     StorageService,
@@ -112,6 +119,7 @@ import { VendorSubscriptionJobsService } from './services/vendor-subscription-jo
     VendorTrialService,
     VendorEntitlementService,
     VendorSubscriptionJobsService,
+    VendorInvoicesService,
   ],
   exports: [
     VendorAccountGuard,
