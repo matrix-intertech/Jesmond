@@ -12,6 +12,14 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { EmailModule } from '../email/email.module';
 import { StorageService } from '../properties/core/storage.service';
 import { VendorAccountGuard } from './guards/vendor-account.guard';
+import { VendorPermissionGuard } from './guards/vendor-permission.guard';
+import { VendorEmployeesService } from './services/vendor-employees.service';
+import {
+  VendorActivityLogsController,
+  VendorEmployeeInviteAcceptController,
+  VendorEmployeesController,
+  VendorRolesController,
+} from './controllers/vendor-employees.controller';
 import { VendorAccessService } from './services/vendor-access.service';
 import { VendorOnboardingService } from './services/vendor-onboarding.service';
 import { VendorProfilesService } from './services/vendor-profiles.service';
@@ -88,10 +96,16 @@ import {
     VendorSubscriptionsController,
     VendorInvoicesController,
     BuyerInvoicesController,
+    VendorEmployeeInviteAcceptController,
+    VendorEmployeesController,
+    VendorRolesController,
+    VendorActivityLogsController,
   ],
   providers: [
     StorageService,
     VendorAccountGuard,
+    VendorPermissionGuard,
+    VendorEmployeesService,
     VendorAccessService,
     VendorOnboardingService,
     VendorProfilesService,
@@ -123,6 +137,8 @@ import {
   ],
   exports: [
     VendorAccountGuard,
+    VendorPermissionGuard,
+    VendorEmployeesService,
     VendorAccessService,
     VendorOnboardingService,
     VendorProfilesService,

@@ -17,6 +17,11 @@ export interface User {
   vendorAccountStatus?: string | null;
   hasRetailBranches?: boolean;
   vendorSubscriptionsEnabled?: boolean;
+  isVendorOwner?: boolean;
+  vendorRoleSlug?: string | null;
+  vendorPermissions?: string[];
+  vendorBranchScope?: string;
+  vendorBranchIds?: string[];
 }
 
 let inMemoryBusinessToken: string | null = null;
@@ -495,6 +500,11 @@ async function performRestoreUserSession(options?: {
             vendorAccountStatus: bffData.user.vendorAccountStatus ?? null,
             hasRetailBranches: bffData.user.hasRetailBranches,
             vendorSubscriptionsEnabled: Boolean(bffData.user.vendorSubscriptionsEnabled),
+            isVendorOwner: bffData.user.isVendorOwner,
+            vendorRoleSlug: bffData.user.vendorRoleSlug ?? null,
+            vendorPermissions: Array.isArray(bffData.user.vendorPermissions) ? bffData.user.vendorPermissions : undefined,
+            vendorBranchScope: bffData.user.vendorBranchScope,
+            vendorBranchIds: Array.isArray(bffData.user.vendorBranchIds) ? bffData.user.vendorBranchIds : undefined,
           };
           if (bffUser.organizationId) {
             setSelectedOrganizationId(bffUser.organizationId);
@@ -633,6 +643,11 @@ async function performRestoreUserSession(options?: {
       vendorAccountStatus: fetchedUser.vendorAccountStatus ?? null,
       hasRetailBranches: fetchedUser.hasRetailBranches,
       vendorSubscriptionsEnabled: Boolean(fetchedUser.vendorSubscriptionsEnabled),
+      isVendorOwner: fetchedUser.isVendorOwner,
+      vendorRoleSlug: fetchedUser.vendorRoleSlug ?? null,
+      vendorPermissions: Array.isArray(fetchedUser.vendorPermissions) ? fetchedUser.vendorPermissions : undefined,
+      vendorBranchScope: fetchedUser.vendorBranchScope,
+      vendorBranchIds: Array.isArray(fetchedUser.vendorBranchIds) ? fetchedUser.vendorBranchIds : undefined,
     };
 
     setCurrentUser(validatedUser);

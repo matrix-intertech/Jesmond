@@ -137,6 +137,8 @@ model User {
   submittedVendorInvoices         VendorInvoice[]                   @relation("VendorInvoiceSubmitter")
   sentVendorMessages              VendorMessage[]                   @relation("VendorMessageSender")
   vendorMessageReadStates         VendorMessageReadState[]          @relation("VendorMessageReadUser")
+  vendorEmployeeMemberships       VendorEmployee[]                  @relation("VendorEmployeeUser")
+  invitedVendorEmployees          VendorEmployee[]                  @relation("VendorEmployeeInviter")
 
   @@index([email])
   @@index([phone])
@@ -296,6 +298,7 @@ model OrgStaff {
   appointments       Appointment[]
   vendorProfileStaff VendorProfileStaff[]
   vendorConversationParticipations VendorConversationParticipant[]
+  vendorEmployees    VendorEmployee[]
 
   customRoleId String?
   customRole   AgencyCustomRole? @relation(fields: [customRoleId], references: [id])
@@ -3094,6 +3097,8 @@ model VendorAccount {
   conversations        VendorConversation[]
   trialHistory         VendorTrialHistory?
   invoices             VendorInvoice[]
+  vendorRoles          VendorRole[]
+  employees            VendorEmployee[]
 
   @@unique([id, organizationId])
   @@index([status])
@@ -3223,6 +3228,7 @@ model VendorLocation {
   rfqInvitations   VendorRfqRecipient[]
   quotations       VendorQuotation[]
   conversations    VendorConversation[]
+  employeeBranches VendorEmployeeBranch[]
 
   @@index([profileId, isActive])
   @@index([stateId])
@@ -4262,4 +4268,84 @@ model VendorInvoice {
   @@index([vendorAccountId, status, invoiceDate(sort: Desc)])
   @@index([buyerOrganizationId, status, invoiceDate(sort: Desc)])
   @@index([orderId, status])
+}
+
+enum VendorEmployeeStatus {
+  INVITED
+  ACTIVE
+  DEACTIVATED
+}
+
+enum VendorBranchScope {
+  ALL_BRANCHES
+  ASSIGNED_BRANCHES
+}
+
+model VendorRole {
+  id              String           @id @default(uuid())
+  vendorAccountId String
+  vendorAccount   VendorAccount    @relation(fields: [vendorAccountId], references: [id], onDelete: Cascade)
+  name            String
+  slug            String
+  description     String?
+  isSystem        Boolean          @default(false)
+  isProtected     Boolean          @default(false)
+  permissions     String[]
+  createdByUserId String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  employees VendorEmployee[]
+
+  @@unique([vendorAccountId, slug])
+  @@index([vendorAccountId])
+}
+
+model VendorEmployee {
+  id                String               @id @default(uuid())
+  vendorAccountId   String
+  vendorAccount     VendorAccount        @relation(fields: [vendorAccountId], references: [id], onDelete: Cascade)
+  userId            String?
+  user              User?                @relation("VendorEmployeeUser", fields: [userId], references: [id], onDelete: SetNull)
+  orgStaffId        String?
+  orgStaff          OrgStaff?            @relation(fields: [orgStaffId], references: [id], onDelete: SetNull)
+  vendorRoleId      String
+  vendorRole        VendorRole           @relation(fields: [vendorRoleId], references: [id], onDelete: Restrict)
+  email             String
+  firstName         String?
+  lastName          String?
+  status            VendorEmployeeStatus @default(INVITED)
+  isOwner           Boolean              @default(false)
+  branchScope       VendorBranchScope    @default(ALL_BRANCHES)
+  invitedByUserId   String?
+  invitedByUser     User?                @relation("VendorEmployeeInviter", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+  inviteTokenHash   String?              @unique
+  inviteExpiresAt   DateTime?
+  invitationMessage String?
+  acceptedAt        DateTime?
+  deactivatedAt     DateTime?
+  deactivatedReason String?
+  lastLoginAt       DateTime?
+  lastActiveAt      DateTime?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  branches VendorEmployeeBranch[]
+
+  @@unique([vendorAccountId, email])
+  @@unique([vendorAccountId, userId])
+  @@index([vendorAccountId, status])
+  @@index([userId, status])
+}
+
+model VendorEmployeeBranch {
+  id               String         @id @default(uuid())
+  vendorEmployeeId String
+  vendorEmployee   VendorEmployee @relation(fields: [vendorEmployeeId], references: [id], onDelete: Cascade)
+  locationId       String
+  location         VendorLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  createdAt        DateTime       @default(now())
+
+  @@unique([vendorEmployeeId, locationId])
+  @@index([locationId])
 }

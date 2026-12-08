@@ -19,6 +19,10 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { VendorAccountGuard } from '../guards/vendor-account.guard';
 import {
+  RequireVendorPermission,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
+import {
   AddConversationParticipantDto,
   CreateOrGetVendorConversationDto,
   ListVendorConversationsQueryDto,
@@ -32,12 +36,13 @@ import { AuthenticatedOrgUser } from '../services/vendor-onboarding.service';
 @ApiTags('Vendor Messaging')
 @ApiBearerAuth()
 @Controller('vendor/conversations')
-@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard, VendorPermissionGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class VendorMessagingController {
   constructor(private readonly messagingService: VendorMessagingService) {}
 
   @Post()
+  @RequireVendorPermission('vendor.messages.send')
   async createOrGet(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: CreateOrGetVendorConversationDto,
@@ -50,6 +55,7 @@ export class VendorMessagingController {
   }
 
   @Get()
+  @RequireVendorPermission('vendor.messages.view')
   async list(
     @Request() req: { user: AuthenticatedOrgUser },
     @Query() query: ListVendorConversationsQueryDto,
@@ -58,6 +64,7 @@ export class VendorMessagingController {
   }
 
   @Get(':id')
+  @RequireVendorPermission('vendor.messages.view')
   async getOne(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('id') id: string,
@@ -66,6 +73,7 @@ export class VendorMessagingController {
   }
 
   @Get(':id/messages')
+  @RequireVendorPermission('vendor.messages.view')
   async listMessages(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('id') id: string,
@@ -75,6 +83,7 @@ export class VendorMessagingController {
   }
 
   @Post(':id/messages')
+  @RequireVendorPermission('vendor.messages.send')
   @UseInterceptors(
     FilesInterceptor('attachments', 5, {
       limits: { fileSize: 10 * 1024 * 1024 },

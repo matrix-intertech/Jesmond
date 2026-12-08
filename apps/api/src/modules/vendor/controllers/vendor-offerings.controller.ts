@@ -23,6 +23,10 @@ import {
   VendorAccountGuard,
 } from '../guards/vendor-account.guard';
 import {
+  RequireVendorPermission,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
+import {
   CreateVendorOfferingDto,
   ListVendorOfferingsQueryDto,
   UpdateVendorOfferingDto,
@@ -35,7 +39,7 @@ import { VendorOfferingMediaService } from '../services/vendor-offering-media.se
 @ApiTags('Vendor Catalogue')
 @ApiBearerAuth()
 @Controller('vendor')
-@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard, VendorPermissionGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class VendorOfferingsController {
   constructor(
@@ -44,6 +48,7 @@ export class VendorOfferingsController {
   ) {}
 
   @Post('profiles/:profileId/offerings')
+  @RequireVendorPermission('vendor.catalogue.create')
   async createOffering(
     @Param('profileId') profileId: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -53,6 +58,7 @@ export class VendorOfferingsController {
   }
 
   @Get('profiles/:profileId/offerings')
+  @RequireVendorPermission('vendor.catalogue.view')
   async listOfferings(
     @Param('profileId') profileId: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -62,6 +68,7 @@ export class VendorOfferingsController {
   }
 
   @Get('offerings/:offeringId')
+  @RequireVendorPermission('vendor.catalogue.view')
   async getOffering(
     @Param('offeringId') offeringId: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -70,6 +77,7 @@ export class VendorOfferingsController {
   }
 
   @Patch('offerings/:offeringId')
+  @RequireVendorPermission('vendor.catalogue.update')
   async updateOffering(
     @Param('offeringId') offeringId: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -80,6 +88,7 @@ export class VendorOfferingsController {
 
   @Post('offerings/:offeringId/publish')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.catalogue.update')
   async publishOffering(
     @Param('offeringId') offeringId: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -88,6 +97,7 @@ export class VendorOfferingsController {
   }
 
   @Post('offerings/:offeringId/unpublish')
+  @RequireVendorPermission('vendor.catalogue.update')
   async unpublishOffering(
     @Param('offeringId') offeringId: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -96,6 +106,7 @@ export class VendorOfferingsController {
   }
 
   @Post('offerings/:offeringId/archive')
+  @RequireVendorPermission('vendor.catalogue.delete')
   async archiveOffering(
     @Param('offeringId') offeringId: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -104,6 +115,7 @@ export class VendorOfferingsController {
   }
 
   @Delete('offerings/:offeringId')
+  @RequireVendorPermission('vendor.catalogue.delete')
   async softDeleteOffering(
     @Param('offeringId') offeringId: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -112,6 +124,7 @@ export class VendorOfferingsController {
   }
 
   @Post('offerings/:offeringId/media')
+  @RequireVendorPermission('vendor.catalogue.update')
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
   )
@@ -125,6 +138,7 @@ export class VendorOfferingsController {
   }
 
   @Delete('offerings/:offeringId/media/:mediaId')
+  @RequireVendorPermission('vendor.catalogue.update')
   async deleteMedia(
     @Param('offeringId') offeringId: string,
     @Param('mediaId') mediaId: string,

@@ -215,6 +215,46 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         )
       : false;
 
+    let vendorContext: Record<string, unknown> = {};
+    if (hasVendorAccount && activeRole?.organization?.vendorAccount?.id) {
+      const emp = await this.prisma.vendorEmployee?.findFirst({
+        where: {
+          vendorAccountId: activeRole.organization.vendorAccount.id,
+          userId: user.id,
+        },
+        include: {
+          vendorRole: { select: { slug: true, permissions: true } },
+          branches: { select: { locationId: true } },
+        },
+      });
+      if (emp) {
+        if (emp.status === 'DEACTIVATED') {
+          throw new ForbiddenException(
+            'Your vendor employee membership has been deactivated.',
+          );
+        }
+        vendorContext = {
+          isVendorOwner: emp.isOwner,
+          vendorRoleSlug: emp.vendorRole?.slug ?? null,
+          vendorPermissions: emp.isOwner
+            ? ['*']
+            : (emp.vendorRole?.permissions ?? []),
+          vendorBranchScope: emp.isOwner ? 'ALL_BRANCHES' : emp.branchScope,
+          vendorBranchIds: emp.branches?.map((b) => b.locationId) ?? [],
+        };
+      } else {
+        const isLegacyAdmin =
+          orgRole === 'ADMIN' || permissions.includes('*');
+        vendorContext = {
+          isVendorOwner: isLegacyAdmin,
+          vendorRoleSlug: isLegacyAdmin ? 'owner' : null,
+          vendorPermissions: isLegacyAdmin ? ['*'] : permissions,
+          vendorBranchScope: 'ALL_BRANCHES',
+          vendorBranchIds: [],
+        };
+      }
+    }
+
     return {
       id: user.id,
       email: user.email,
@@ -230,6 +270,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       vendorAccountStatus,
       hasRetailBranches,
       vendorSubscriptionsEnabled,
+      ...vendorContext,
       branchIds: activeRole?.branches?.map(({ branchId }) => branchId),
     };
   }

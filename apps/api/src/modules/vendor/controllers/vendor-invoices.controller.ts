@@ -16,6 +16,10 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { VendorAccountGuard } from '../guards/vendor-account.guard';
+import {
+  RequireVendorPermission,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
 import { AuthenticatedOrgUser } from '../services/vendor-onboarding.service';
 import { VendorInvoicesService } from '../services/vendor-invoices.service';
 import {
@@ -27,12 +31,13 @@ import {
 } from '../dto/vendor-invoice.dto';
 
 @Controller('vendor/invoices')
-@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard, VendorPermissionGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class VendorInvoicesController {
   constructor(private readonly invoicesService: VendorInvoicesService) {}
 
   @Get()
+  @RequireVendorPermission('vendor.invoices.view')
   async listInvoices(
     @Request() req: { user: AuthenticatedOrgUser },
     @Query() query: ListVendorInvoicesQueryDto,
@@ -41,6 +46,7 @@ export class VendorInvoicesController {
   }
 
   @Get('credit-sales')
+  @RequireVendorPermission('vendor.credit_sales.view')
   async listCreditSales(
     @Request() req: { user: AuthenticatedOrgUser },
     @Query() query: ListVendorCreditSalesQueryDto,
@@ -49,6 +55,7 @@ export class VendorInvoicesController {
   }
 
   @Post()
+  @RequireVendorPermission('vendor.invoices.create')
   async createInvoice(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: CreateVendorInvoiceDto,
@@ -57,6 +64,7 @@ export class VendorInvoicesController {
   }
 
   @Get(':id')
+  @RequireVendorPermission('vendor.invoices.view')
   async getInvoice(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('id') id: string,
@@ -65,6 +73,7 @@ export class VendorInvoicesController {
   }
 
   @Patch(':id')
+  @RequireVendorPermission('vendor.invoices.update')
   async updateDraftInvoice(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('id') id: string,
@@ -74,6 +83,7 @@ export class VendorInvoicesController {
   }
 
   @Post(':id/submit')
+  @RequireVendorPermission('vendor.invoices.submit')
   async submitInvoice(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('id') id: string,
@@ -82,6 +92,7 @@ export class VendorInvoicesController {
   }
 
   @Post(':id/cancel')
+  @RequireVendorPermission('vendor.invoices.cancel')
   async cancelInvoice(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('id') id: string,
@@ -91,6 +102,7 @@ export class VendorInvoicesController {
   }
 
   @Get(':id/pdf')
+  @RequireVendorPermission('vendor.invoices.view')
   async downloadPdf(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('id') id: string,

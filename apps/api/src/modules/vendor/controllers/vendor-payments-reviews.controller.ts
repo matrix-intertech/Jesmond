@@ -18,6 +18,10 @@ import {
   VendorAccountGuard,
 } from '../guards/vendor-account.guard';
 import {
+  RequireVendorPermission,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
+import {
   ConfirmVendorPaymentDto,
   CreateVendorReviewResponseDto,
   DisputeVendorPaymentDto,
@@ -32,7 +36,7 @@ import { VendorReviewsService } from '../services/vendor-reviews.service';
 @ApiTags('Vendor Payments & Reviews')
 @ApiBearerAuth()
 @Controller('vendor')
-@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard, VendorPermissionGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class VendorPaymentsReviewsController {
   constructor(
@@ -41,6 +45,7 @@ export class VendorPaymentsReviewsController {
   ) {}
 
   @Get('payments')
+  @RequireVendorPermission('vendor.payments.view')
   async listPayments(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Query() query: ListVendorPaymentsQueryDto,
@@ -53,6 +58,7 @@ export class VendorPaymentsReviewsController {
   }
 
   @Get('payments/:paymentId')
+  @RequireVendorPermission('vendor.payments.view')
   async getPayment(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('paymentId') paymentId: string,
@@ -65,6 +71,7 @@ export class VendorPaymentsReviewsController {
   }
 
   @Get('payments/:paymentId/proof/download')
+  @RequireVendorPermission('vendor.payments.view')
   async downloadProof(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('paymentId') paymentId: string,
@@ -78,6 +85,7 @@ export class VendorPaymentsReviewsController {
 
   @Post('payments/:paymentId/confirm')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.payments.confirm')
   async confirmPayment(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('paymentId') paymentId: string,
@@ -93,6 +101,7 @@ export class VendorPaymentsReviewsController {
 
   @Post('payments/:paymentId/dispute')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.payments.dispute')
   async disputePayment(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('paymentId') paymentId: string,
@@ -108,6 +117,7 @@ export class VendorPaymentsReviewsController {
 
   @Post('orders/:orderId/refunds')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.payments.confirm')
   async recordRefund(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('orderId') orderId: string,
@@ -122,6 +132,7 @@ export class VendorPaymentsReviewsController {
   }
 
   @Get('orders/:orderId/refunds')
+  @RequireVendorPermission('vendor.payments.view')
   async listOrderRefunds(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('orderId') orderId: string,
@@ -134,6 +145,7 @@ export class VendorPaymentsReviewsController {
   }
 
   @Get('orders/:orderId/payment-summary')
+  @RequireVendorPermission('vendor.payments.view')
   async getOrderPaymentSummary(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('orderId') orderId: string,
@@ -146,6 +158,7 @@ export class VendorPaymentsReviewsController {
   }
 
   @Get('reviews')
+  @RequireVendorPermission('vendor.reviews.view')
   async listReviews(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Query() query: ListVendorReviewsQueryDto,
@@ -159,6 +172,7 @@ export class VendorPaymentsReviewsController {
 
   @Post('reviews/:reviewId/response')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.reviews.reply')
   async respondToReview(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('reviewId') reviewId: string,

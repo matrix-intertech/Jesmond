@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Post,
@@ -18,6 +19,11 @@ import {
   VendorAccountGuard,
 } from '../guards/vendor-account.guard';
 import {
+  RequireVendorPermission,
+  VendorAccessContext,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
+import {
   AcceptVendorOrderDto,
   CancelVendorOrderDto,
   CompleteVendorOrderDto,
@@ -31,37 +37,72 @@ import { VendorOrdersService } from '../services/vendor-orders.service';
 @ApiTags('Vendor Orders')
 @ApiBearerAuth()
 @Controller('vendor/orders')
-@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard, VendorPermissionGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class VendorOrdersController {
   constructor(private readonly ordersService: VendorOrdersService) {}
 
   @Get()
+  @RequireVendorPermission('vendor.orders.view')
   async listOrders(
-    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccount: VendorAccount;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Query() query: ListVendorOrdersQueryDto,
   ) {
-    return this.ordersService.listVendorOrders(
+    const res = await this.ordersService.listVendorOrders(
       req.user,
       req.vendorAccount.id,
       query,
     );
+    const ctx = req.vendorAccessContext;
+    if (ctx && !ctx.isOwner && ctx.branchScope === 'ASSIGNED_BRANCHES') {
+      const allowed = new Set(ctx.assignedLocationIds);
+      const filtered = (res.items || []).filter(
+        (o: any) => !o.locationId || allowed.has(o.locationId),
+      );
+      return { ...res, items: filtered, total: filtered.length };
+    }
+    return res;
   }
 
   @Get(':orderId')
+  @RequireVendorPermission('vendor.orders.view')
   async getOrder(
-    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccount: VendorAccount;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Param('orderId') orderId: string,
   ) {
-    return this.ordersService.getVendorOrder(
+    const order = await this.ordersService.getVendorOrder(
       req.user,
       req.vendorAccount.id,
       orderId,
     );
+    const ctx = req.vendorAccessContext;
+    if (
+      ctx &&
+      !ctx.isOwner &&
+      ctx.branchScope === 'ASSIGNED_BRANCHES' &&
+      (order as any)?.locationId &&
+      !ctx.assignedLocationIds.includes((order as any).locationId)
+    ) {
+      throw new ForbiddenException(
+        'You do not have branch access to this procurement order.',
+      );
+    }
+    return order;
   }
 
   @Post(':orderId/accept')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.orders.accept')
   async acceptOrder(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('orderId') orderId: string,
@@ -76,6 +117,7 @@ export class VendorOrdersController {
   }
 
   @Post(':orderId/reject')
+  @RequireVendorPermission('vendor.orders.reject')
   async rejectOrder(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('orderId') orderId: string,

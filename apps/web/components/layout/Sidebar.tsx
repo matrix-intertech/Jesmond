@@ -1,7 +1,7 @@
 // apps/web/components/layout/Sidebar.tsx
 "use client";
 import { ReactNode } from "react";
-import { FileText, MessageCircle, Receipt } from "lucide-react";
+import { Activity, FileText, MessageCircle, Receipt, Shield, Users } from "lucide-react";
 
 import Link from "next/link";
 import Image from "next/image";
@@ -41,6 +41,7 @@ interface NavItem {
   requiredCapabilities?: import("@/utils/capabilities").BusinessCapability[];
   requiresVendorAccount?: boolean;
   requiresVendorSubscriptionsEnabled?: boolean;
+  requiredVendorPermission?: string;
 }
 
 const navConfig: NavItem[] = [
@@ -1082,6 +1083,7 @@ const navConfig: NavItem[] = [
     label: "Vendor Overview",
     section: "overview",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.overview.view",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -1097,6 +1099,7 @@ const navConfig: NavItem[] = [
     label: "Business Profile",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.profile.view",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -1110,6 +1113,7 @@ const navConfig: NavItem[] = [
     label: "Business Branches",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.branches.view",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
@@ -1123,6 +1127,7 @@ const navConfig: NavItem[] = [
     label: "Catalogue",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.catalogue.view",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
@@ -1135,6 +1140,7 @@ const navConfig: NavItem[] = [
     label: "Procurement Orders",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.orders.view",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
@@ -1148,6 +1154,7 @@ const navConfig: NavItem[] = [
     label: "Invoice History",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.invoices.view",
     icon: <FileText className="w-5 h-5" />,
     roles: ["ORG_STAFF"],
   },
@@ -1156,6 +1163,7 @@ const navConfig: NavItem[] = [
     label: "Credit Sales",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.credit_sales.view",
     icon: <Receipt className="w-5 h-5" />,
     roles: ["ORG_STAFF"],
   },
@@ -1164,6 +1172,7 @@ const navConfig: NavItem[] = [
     label: "RFQs & Quotations",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.rfqs.view",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -1179,6 +1188,7 @@ const navConfig: NavItem[] = [
     label: "Vendor Payments",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.payments.view",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="5" width="20" height="14" rx="2" />
@@ -1192,6 +1202,7 @@ const navConfig: NavItem[] = [
     label: "Reviews",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.reviews.view",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -1204,7 +1215,35 @@ const navConfig: NavItem[] = [
     label: "B2B Messages",
     section: "operations",
     requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.messages.view",
     icon: <MessageCircle className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/vendor/employees",
+    label: "Employees",
+    section: "settings",
+    requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.employees.view",
+    icon: <Users className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/vendor/roles",
+    label: "Roles & Permissions",
+    section: "settings",
+    requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.roles.view",
+    icon: <Shield className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/vendor/activity-logs",
+    label: "Activity Logs",
+    section: "settings",
+    requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.activity_logs.view",
+    icon: <Activity className="w-5 h-5" />,
     roles: ["ORG_STAFF"],
   },
   {
@@ -1213,6 +1252,7 @@ const navConfig: NavItem[] = [
     section: "settings",
     requiresVendorAccount: true,
     requiresVendorSubscriptionsEnabled: true,
+    requiredVendorPermission: "vendor.subscriptions.manage",
     icon: (
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <path d="M12 2l3 7h7l-5.5 4.2 2 7L12 16l-6.5 4.2 2-7L2 9h7z" />
@@ -1291,6 +1331,20 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
       if (!user?.hasVendorAccount) return false;
       if (i.requiresVendorSubscriptionsEnabled && !user?.vendorSubscriptionsEnabled) {
         return false;
+      }
+      if (i.requiredVendorPermission) {
+        if (user?.isVendorOwner) return true;
+        if (Array.isArray(user?.vendorPermissions)) {
+          return (
+            user.vendorPermissions.includes("*") ||
+            user.vendorPermissions.includes("vendor.*") ||
+            user.vendorPermissions.includes(i.requiredVendorPermission)
+          );
+        }
+        if (user?.orgRole === "ADMIN" || user?.permissions?.includes("*")) {
+          return true;
+        }
+        return Boolean(user?.permissions?.includes(i.requiredVendorPermission));
       }
       return true;
     }

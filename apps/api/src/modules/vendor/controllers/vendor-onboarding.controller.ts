@@ -23,6 +23,10 @@ import {
   VendorAccountGuard,
 } from '../guards/vendor-account.guard';
 import {
+  RequireVendorPermission,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
+import {
   AuthenticatedOrgUser,
   VendorOnboardingService,
 } from '../services/vendor-onboarding.service';
@@ -46,13 +50,15 @@ export class VendorOnboardingController {
   }
 
   @Get('account')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.overview.view')
   async getOnboardingStatus(@Request() req: { user: AuthenticatedOrgUser }) {
     return this.onboardingService.getOnboardingStatus(req.user);
   }
 
   @Post('onboarding/submit')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.verification.update')
   async submitForVerification(
     @Request() req: { user: AuthenticatedOrgUser },
   ) {
@@ -60,7 +66,8 @@ export class VendorOnboardingController {
   }
 
   @Post('account/deactivate')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.account.security')
   async deactivate(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: UpdateVendorAccountStatusDto,
@@ -69,8 +76,9 @@ export class VendorOnboardingController {
   }
 
   @Post('account/reactivate')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
   @AllowDeactivatedVendor()
+  @RequireVendorPermission('vendor.account.security')
   async reactivate(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: UpdateVendorAccountStatusDto,
@@ -79,7 +87,8 @@ export class VendorOnboardingController {
   }
 
   @Post('abn-exemption/request')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.verification.upload')
   async requestAbnExemption(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: RequestAbnExemptionDto,

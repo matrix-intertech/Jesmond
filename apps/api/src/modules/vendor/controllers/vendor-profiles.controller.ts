@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -24,6 +25,11 @@ import {
   UpdateVendorProfileDto,
 } from '../dto/vendor.dto';
 import { VendorAccountGuard } from '../guards/vendor-account.guard';
+import {
+  RequireVendorPermission,
+  VendorAccessContext,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
 import { AuthenticatedOrgUser } from '../services/vendor-onboarding.service';
 import { VendorProfilesService } from '../services/vendor-profiles.service';
 import { VendorLocationsService } from '../services/vendor-locations.service';
@@ -45,13 +51,15 @@ export class VendorProfilesController {
   }
 
   @Get('profiles')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.profile.view')
   async listProfiles(@Request() req: { user: AuthenticatedOrgUser }) {
     return this.profilesService.listProfiles(req.user);
   }
 
   @Post('profiles')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.profile.update')
   async createProfile(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: CreateVendorProfileDto,
@@ -60,7 +68,8 @@ export class VendorProfilesController {
   }
 
   @Get('profiles/:id')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.profile.view')
   async getProfile(
     @Param('id') id: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -69,7 +78,8 @@ export class VendorProfilesController {
   }
 
   @Patch('profiles/:id')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.profile.update')
   async updateProfile(
     @Param('id') id: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -79,7 +89,8 @@ export class VendorProfilesController {
   }
 
   @Put('profiles/:id/categories')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.profile.update')
   async setProfileCategories(
     @Param('id') id: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -93,7 +104,8 @@ export class VendorProfilesController {
   }
 
   @Patch('profiles/:id/status')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.profile.update')
   async setProfileActive(
     @Param('id') id: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -103,16 +115,28 @@ export class VendorProfilesController {
   }
 
   @Get('profiles/:id/locations')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.branches.view')
   async listLocations(
     @Param('id') id: string,
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccessContext?: VendorAccessContext;
+    },
   ) {
-    return this.locationsService.listLocations(id, req.user);
+    const locations = await this.locationsService.listLocations(id, req.user);
+    const ctx = req.vendorAccessContext;
+    if (ctx && !ctx.isOwner && ctx.branchScope === 'ASSIGNED_BRANCHES') {
+      const allowed = new Set(ctx.assignedLocationIds);
+      return locations.filter((l: any) => allowed.has(l.id));
+    }
+    return locations;
   }
 
   @Post('profiles/:id/locations')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.branches.create')
   async createLocation(
     @Param('id') id: string,
     @Request() req: { user: AuthenticatedOrgUser },
@@ -122,13 +146,29 @@ export class VendorProfilesController {
   }
 
   @Patch('profiles/:id/locations/:locationId')
-  @UseGuards(VendorAccountGuard)
+  @UseGuards(VendorAccountGuard, VendorPermissionGuard)
+  @RequireVendorPermission('vendor.branches.update')
   async updateLocation(
     @Param('id') id: string,
     @Param('locationId') locationId: string,
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Body() dto: UpdateVendorLocationDto,
   ) {
+    const ctx = req.vendorAccessContext;
+    if (
+      ctx &&
+      !ctx.isOwner &&
+      ctx.branchScope === 'ASSIGNED_BRANCHES' &&
+      !ctx.assignedLocationIds.includes(locationId)
+    ) {
+      throw new ForbiddenException(
+        'You do not have access to modify this branch.',
+      );
+    }
     return this.locationsService.updateLocation(
       id,
       locationId,

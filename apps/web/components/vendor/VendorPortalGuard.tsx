@@ -8,10 +8,28 @@ import {
   restoreUserSession,
 } from "@/utils/auth";
 
+function hasVendorPermissionClient(user: any, requiredPermission?: string): boolean {
+  if (!requiredPermission) return true;
+  if (user?.isVendorOwner) return true;
+  if (Array.isArray(user?.vendorPermissions)) {
+    return (
+      user.vendorPermissions.includes('*') ||
+      user.vendorPermissions.includes('vendor.*') ||
+      user.vendorPermissions.includes(requiredPermission)
+    );
+  }
+  if (user?.orgRole === 'ADMIN' || user?.permissions?.includes('*')) {
+    return true;
+  }
+  return Array.isArray(user?.permissions) && user.permissions.includes(requiredPermission);
+}
+
 export default function VendorPortalGuard({
   children,
+  requiredPermission,
 }: {
   children: React.ReactNode;
+  requiredPermission?: string;
 }) {
   const router = useRouter();
   const [ready, setReady] = useState(false);
@@ -36,6 +54,10 @@ export default function VendorPortalGuard({
           router.replace(getDashboardRouteForUser(res.user));
           return;
         }
+        if (!hasVendorPermissionClient(res.user, requiredPermission)) {
+          setError(`Access restricted: missing permission (${requiredPermission}).`);
+          return;
+        }
         setReady(true);
         return;
       }
@@ -45,7 +67,7 @@ export default function VendorPortalGuard({
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [requiredPermission, router]);
 
   if (error) {
     return (

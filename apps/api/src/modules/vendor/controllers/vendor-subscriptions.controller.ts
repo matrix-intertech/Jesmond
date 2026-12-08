@@ -16,6 +16,10 @@ import { Roles } from '../../auth/decorators/roles.decorator';
 import { SubscriptionBillingService } from '../../subscriptions/services/subscription-billing.service';
 import { VendorAccountGuard } from '../guards/vendor-account.guard';
 import {
+  RequireVendorPermission,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
+import {
   CreateVendorBillingPortalDto,
   StartVendorCheckoutDto,
 } from '../dto/vendor-subscription.dto';
@@ -27,7 +31,8 @@ import { VendorTrialService } from '../services/vendor-trial.service';
 @ApiTags('Vendor Subscriptions')
 @ApiBearerAuth()
 @Controller('vendor/subscription')
-@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard, VendorPermissionGuard)
+@RequireVendorPermission('vendor.subscriptions.manage')
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class VendorSubscriptionsController {
   constructor(

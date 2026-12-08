@@ -18,6 +18,10 @@ import {
   VendorAccountGuard,
 } from '../guards/vendor-account.guard';
 import {
+  RequireVendorPermission,
+  VendorPermissionGuard,
+} from '../guards/vendor-permission.guard';
+import {
   CreateOrSubmitQuotationDto,
   DeclineRfqInvitationDto,
   ListVendorQuotationsQueryDto,
@@ -31,7 +35,7 @@ import { VendorQuotationsService } from '../services/vendor-quotations.service';
 @ApiTags('Vendor RFQs & Quotations')
 @ApiBearerAuth()
 @Controller('vendor')
-@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard, VendorPermissionGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class VendorRfqController {
   constructor(
@@ -40,6 +44,7 @@ export class VendorRfqController {
   ) {}
 
   @Get('rfqs')
+  @RequireVendorPermission('vendor.rfqs.view')
   async listInvitations(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Query() query: ListVendorRfqsQueryDto,
@@ -52,6 +57,7 @@ export class VendorRfqController {
   }
 
   @Get('rfqs/:rfqId')
+  @RequireVendorPermission('vendor.rfqs.view')
   async getRfqDetail(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('rfqId') rfqId: string,
@@ -64,6 +70,7 @@ export class VendorRfqController {
   }
 
   @Get('rfqs/:rfqId/attachments/:attachmentId/download')
+  @RequireVendorPermission('vendor.rfqs.view')
   async downloadAttachment(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('rfqId') rfqId: string,
@@ -79,6 +86,7 @@ export class VendorRfqController {
 
   @Post('rfqs/invitations/:recipientId/accept')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.rfqs.update')
   async acceptInvitation(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('recipientId') recipientId: string,
@@ -91,6 +99,7 @@ export class VendorRfqController {
   }
 
   @Post('rfqs/invitations/:recipientId/decline')
+  @RequireVendorPermission('vendor.rfqs.update')
   async declineInvitation(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('recipientId') recipientId: string,
@@ -106,6 +115,7 @@ export class VendorRfqController {
 
   @Post('rfqs/invitations/:recipientId/quotations')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.rfqs.create')
   async createOrSubmitQuotation(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('recipientId') recipientId: string,
@@ -120,6 +130,7 @@ export class VendorRfqController {
   }
 
   @Get('quotations')
+  @RequireVendorPermission('vendor.rfqs.view')
   async listQuotations(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Query() query: ListVendorQuotationsQueryDto,
@@ -132,6 +143,7 @@ export class VendorRfqController {
   }
 
   @Get('quotations/:quotationId')
+  @RequireVendorPermission('vendor.rfqs.view')
   async getQuotation(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('quotationId') quotationId: string,
@@ -145,6 +157,7 @@ export class VendorRfqController {
 
   @Post('quotations/:quotationId/submit')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.rfqs.submit')
   async submitDraftQuotation(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('quotationId') quotationId: string,
@@ -158,6 +171,7 @@ export class VendorRfqController {
 
   @Post('quotations/:quotationId/revise')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.rfqs.update')
   async reviseQuotation(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('quotationId') quotationId: string,
@@ -172,6 +186,7 @@ export class VendorRfqController {
   }
 
   @Post('quotations/:quotationId/withdraw')
+  @RequireVendorPermission('vendor.rfqs.update')
   async withdrawQuotation(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('quotationId') quotationId: string,
