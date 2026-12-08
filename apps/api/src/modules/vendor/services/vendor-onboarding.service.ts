@@ -649,7 +649,6 @@ export class VendorOnboardingService {
       completion?.overallStatus === BusinessVerificationStatus.ACTION_REQUIRED ||
       completion?.overallStatus === BusinessVerificationStatus.REJECTED ||
       completion?.abnExemptionStatus === AbnExemptionStatus.REJECTED ||
-      completion?.abnExemptionStatus === AbnExemptionStatus.MORE_INFO_REQUIRED ||
       hasActionRequiredCredential
     ) {
       return {

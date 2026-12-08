@@ -282,4 +282,74 @@ describe('VendorOnboardingService — Account & Business Verification Statuses',
       tone: 'amber',
     });
   });
+
+  it('maps supported AbnExemptionStatus values (NOT_REQUESTED, PENDING_REVIEW, APPROVED, REJECTED) accurately', async () => {
+    const notRequested = await makeService({
+      accountStatus: VendorAccountStatus.APPROVED,
+      organization: {
+        id: 'org-1',
+        name: 'Not Requested Org',
+        abn: null,
+        status: OrgStatus.PENDING,
+      },
+      completion: {
+        abnExemptionStatus: AbnExemptionStatus.NOT_REQUESTED,
+        overallStatus: BusinessVerificationStatus.NOT_SUBMITTED,
+      },
+    }).getOnboardingStatus(user);
+    expect(notRequested.statusSummary.businessVerification.code).toBe(
+      'NOT_VERIFIED',
+    );
+
+    const pendingReview = await makeService({
+      accountStatus: VendorAccountStatus.APPROVED,
+      organization: {
+        id: 'org-1',
+        name: 'Pending Exemption Org',
+        abn: null,
+        status: OrgStatus.PENDING,
+      },
+      completion: {
+        abnExemptionStatus: AbnExemptionStatus.PENDING_REVIEW,
+        overallStatus: BusinessVerificationStatus.NOT_SUBMITTED,
+      },
+    }).getOnboardingStatus(user);
+    expect(pendingReview.statusSummary.businessVerification.code).toBe(
+      'UNDER_REVIEW',
+    );
+
+    const approvedExemption = await makeService({
+      accountStatus: VendorAccountStatus.APPROVED,
+      organization: {
+        id: 'org-1',
+        name: 'Approved Exemption Org',
+        abn: null,
+        status: OrgStatus.PENDING,
+      },
+      completion: {
+        abnExemptionStatus: AbnExemptionStatus.APPROVED,
+        overallStatus: BusinessVerificationStatus.VERIFIED,
+      },
+    }).getOnboardingStatus(user);
+    expect(approvedExemption.statusSummary.businessVerification.code).toBe(
+      'VERIFIED',
+    );
+
+    const rejectedExemption = await makeService({
+      accountStatus: VendorAccountStatus.APPROVED,
+      organization: {
+        id: 'org-1',
+        name: 'Rejected Exemption Org',
+        abn: null,
+        status: OrgStatus.PENDING,
+      },
+      completion: {
+        abnExemptionStatus: AbnExemptionStatus.REJECTED,
+        overallStatus: BusinessVerificationStatus.ACTION_REQUIRED,
+      },
+    }).getOnboardingStatus(user);
+    expect(rejectedExemption.statusSummary.businessVerification.code).toBe(
+      'ACTION_REQUIRED',
+    );
+  });
 });
