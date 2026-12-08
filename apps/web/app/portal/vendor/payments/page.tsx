@@ -20,7 +20,7 @@ export default function VendorPaymentsPage() {
       const res = await fetch(`${apiBase}/api/v1/vendor/payments`, {
         headers: buildAuthHeaders(),
       });
-      if (!res.ok) throw new Error("Failed to load offline payment records");
+      if (!res.ok) throw new Error("Failed to load vendor payment records");
       const data = await res.json();
       setPayments(Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : []);
       setError("");
@@ -61,7 +61,7 @@ export default function VendorPaymentsPage() {
       );
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.message || `Payment ${action} failed`);
-      setNotice(`Offline payment ${action}ed.`);
+      setNotice(`Vendor payment ${action}ed.`);
       await loadPayments();
     } catch (err: any) {
       setError(err?.message || "Payment action failed");
@@ -74,8 +74,8 @@ export default function VendorPaymentsPage() {
     <VendorPortalGuard>
       <div className="space-y-6">
         <PageHeader
-          title="Offline Procurement Payments"
-          description="Confirm or dispute buyer-recorded offline bank transfers, invoices, and cash settlements."
+          title="Vendor Payments"
+          description="Confirm or dispute buyer-recorded bank transfers, partial payments, and cash settlements for your procurement orders."
         />
 
         {error ? (
@@ -93,7 +93,7 @@ export default function VendorPaymentsPage() {
           <div className="h-40 animate-pulse rounded-xl bg-slate-200" />
         ) : payments.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-            No offline payment records submitted yet.
+            No vendor payment records submitted yet.
           </div>
         ) : (
           <div className="space-y-3">
@@ -109,10 +109,15 @@ export default function VendorPaymentsPage() {
                   </p>
                   <p className="text-xs text-slate-500">
                     Order #{p.order?.orderNumber || p.orderId} · Ref:{" "}
-                    {p.referenceNumber || "—"} · Status: {p.status}
+                    {p.externalReference || p.referenceNumber || "—"} · Status: {p.status}
                   </p>
+                  {p.disputeReason ? (
+                    <p className="mt-1 text-xs text-red-600">
+                      Dispute reason: {p.disputeReason}
+                    </p>
+                  ) : null}
                 </div>
-                {p.status === "SUBMITTED" ? (
+                {p.status === "PENDING_VERIFICATION" ? (
                   <div className="flex gap-2">
                     <button
                       type="button"

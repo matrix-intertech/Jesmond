@@ -10,6 +10,9 @@ import {
   VendorFulfilmentType,
   VendorOfferingStatus,
   VendorOfferingType,
+  VendorOfflinePaymentMethod,
+  VendorOrderPaymentStatus,
+  VendorOrderStatus,
   VendorPricingModel,
 } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
@@ -27,6 +30,26 @@ export const DEMO_VENDOR_IDS = {
   LOCATION_ID: '90000000-0000-4000-8000-000000000007',
   OFFERING_1_ID: '90000000-0000-4000-8000-000000000008',
   OFFERING_2_ID: '90000000-0000-4000-8000-000000000009',
+  BUYER_ORG_ID: '90000000-0000-4000-8000-000000000010',
+  BUYER_USER_ID: '90000000-0000-4000-8000-000000000011',
+  ORDER_1_ID: '90000000-0000-4000-8000-000000000021',
+  ORDER_2_ID: '90000000-0000-4000-8000-000000000022',
+  ORDER_3_ID: '90000000-0000-4000-8000-000000000023',
+  ORDER_4_ID: '90000000-0000-4000-8000-000000000024',
+  ORDER_ITEM_1_ID: '90000000-0000-4000-8000-000000000025',
+  ORDER_ITEM_2_ID: '90000000-0000-4000-8000-000000000026',
+  ORDER_ITEM_3_ID: '90000000-0000-4000-8000-000000000027',
+  ORDER_ITEM_4_ID: '90000000-0000-4000-8000-000000000028',
+  PAYMENT_1_ID: '90000000-0000-4000-8000-000000000031',
+  PAYMENT_2_ID: '90000000-0000-4000-8000-000000000032',
+  PAYMENT_3_ID: '90000000-0000-4000-8000-000000000033',
+  PAYMENT_4_ID: '90000000-0000-4000-8000-000000000034',
+  PAYMENT_5_ID: '90000000-0000-4000-8000-000000000035',
+  PAYMENT_HIST_1_ID: '90000000-0000-4000-8000-000000000041',
+  PAYMENT_HIST_2_ID: '90000000-0000-4000-8000-000000000042',
+  PAYMENT_HIST_3_ID: '90000000-0000-4000-8000-000000000043',
+  PAYMENT_HIST_4_ID: '90000000-0000-4000-8000-000000000044',
+  PAYMENT_HIST_5_ID: '90000000-0000-4000-8000-000000000045',
 } as const;
 
 export async function seedDemoVendor(options?: {
@@ -362,6 +385,301 @@ export async function seedDemoVendor(options?: {
       },
     });
 
+    const buyerOrganization = await tx.organization.upsert({
+      where: { id: DEMO_VENDOR_IDS.BUYER_ORG_ID },
+      update: {
+        name: 'Jesmond Demo Buyer Hospitality (DEMO)',
+        type: OrgType.RETAIL,
+        businessCategory: BusinessCategory.RETAIL,
+        status: OrgStatus.PENDING,
+        isPubliclyVisible: false,
+        deletedAt: null,
+        settings: {
+          isDemo: true,
+          demoPurpose: 'Demo buyer organization for Vendor Payments & Orders',
+        },
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.BUYER_ORG_ID,
+        name: 'Jesmond Demo Buyer Hospitality (DEMO)',
+        type: OrgType.RETAIL,
+        businessCategory: BusinessCategory.RETAIL,
+        status: OrgStatus.PENDING,
+        isPubliclyVisible: false,
+        settings: {
+          isDemo: true,
+          demoPurpose: 'Demo buyer organization for Vendor Payments & Orders',
+        },
+      },
+    });
+
+    const buyerPasswordHash = await bcrypt.hash(
+      crypto.randomBytes(24).toString('base64url'),
+      10,
+    );
+    const buyerUser = await tx.user.upsert({
+      where: { id: DEMO_VENDOR_IDS.BUYER_USER_ID },
+      update: {
+        email: 'demo-buyer@jesmond.demo',
+        firstName: 'Demo',
+        lastName: 'Buyer',
+        role: UserRole.ORG_STAFF,
+        accountStatus: AccountStatus.ACTIVE,
+        emailVerified: true,
+        deletedAt: null,
+      },
+      create: {
+        id: DEMO_VENDOR_IDS.BUYER_USER_ID,
+        email: 'demo-buyer@jesmond.demo',
+        password: buyerPasswordHash,
+        firstName: 'Demo',
+        lastName: 'Buyer',
+        role: UserRole.ORG_STAFF,
+        accountStatus: AccountStatus.ACTIVE,
+        emailVerified: true,
+      },
+    });
+
+    const demoOrders = [
+      {
+        id: DEMO_VENDOR_IDS.ORDER_1_ID,
+        orderNumber: 'VO-DEMO-2026-0001',
+        status: VendorOrderStatus.COMPLETED,
+        subtotalMinor: 24000,
+        totalMinor: 24000,
+        itemId: DEMO_VENDOR_IDS.ORDER_ITEM_1_ID,
+        quantity: 2,
+      },
+      {
+        id: DEMO_VENDOR_IDS.ORDER_2_ID,
+        orderNumber: 'VO-DEMO-2026-0002',
+        status: VendorOrderStatus.ACCEPTED,
+        subtotalMinor: 48000,
+        totalMinor: 48000,
+        itemId: DEMO_VENDOR_IDS.ORDER_ITEM_2_ID,
+        quantity: 4,
+      },
+      {
+        id: DEMO_VENDOR_IDS.ORDER_3_ID,
+        orderNumber: 'VO-DEMO-2026-0003',
+        status: VendorOrderStatus.IN_FULFILMENT,
+        subtotalMinor: 36000,
+        totalMinor: 36000,
+        itemId: DEMO_VENDOR_IDS.ORDER_ITEM_3_ID,
+        quantity: 3,
+      },
+      {
+        id: DEMO_VENDOR_IDS.ORDER_4_ID,
+        orderNumber: 'VO-DEMO-2026-0004',
+        status: VendorOrderStatus.IN_FULFILMENT,
+        subtotalMinor: 60000,
+        totalMinor: 60000,
+        itemId: DEMO_VENDOR_IDS.ORDER_ITEM_4_ID,
+        quantity: 5,
+      },
+    ];
+
+    for (const o of demoOrders) {
+      await tx.vendorOrder.upsert({
+        where: { id: o.id },
+        update: {
+          orderNumber: o.orderNumber,
+          buyerOrganizationId: buyerOrganization.id,
+          vendorAccountId: vendorAccount.id,
+          profileId: profile.id,
+          locationId: location.id,
+          status: o.status,
+          currency: 'AUD',
+          subtotalMinor: o.subtotalMinor,
+          totalMinor: o.totalMinor,
+        },
+        create: {
+          id: o.id,
+          orderNumber: o.orderNumber,
+          buyerOrganizationId: buyerOrganization.id,
+          vendorAccountId: vendorAccount.id,
+          profileId: profile.id,
+          locationId: location.id,
+          status: o.status,
+          currency: 'AUD',
+          subtotalMinor: o.subtotalMinor,
+          totalMinor: o.totalMinor,
+          createdByUserId: buyerUser.id,
+          acceptedByUserId: user.id,
+          acceptedAt: new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000),
+        },
+      });
+
+      await tx.vendorOrderItem.upsert({
+        where: { id: o.itemId },
+        update: {
+          orderId: o.id,
+          offeringId: offering1.id,
+          offeringName: offering1.name,
+          offeringType: offering1.type,
+          sku: offering1.sku,
+          unitOfMeasure: offering1.unitOfMeasure,
+          pricingModel: offering1.pricingModel,
+          quantity: o.quantity,
+          unitPriceMinor: 12000,
+          currency: 'AUD',
+          appliedPriceSource: 'BASE_PRICE',
+          lineTotalMinor: o.totalMinor,
+        },
+        create: {
+          id: o.itemId,
+          orderId: o.id,
+          offeringId: offering1.id,
+          offeringName: offering1.name,
+          offeringType: offering1.type,
+          sku: offering1.sku,
+          unitOfMeasure: offering1.unitOfMeasure,
+          pricingModel: offering1.pricingModel,
+          quantity: o.quantity,
+          unitPriceMinor: 12000,
+          currency: 'AUD',
+          appliedPriceSource: 'BASE_PRICE',
+          lineTotalMinor: o.totalMinor,
+        },
+      });
+    }
+
+    const demoPayments = [
+      {
+        id: DEMO_VENDOR_IDS.PAYMENT_1_ID,
+        histId: DEMO_VENDOR_IDS.PAYMENT_HIST_1_ID,
+        orderId: DEMO_VENDOR_IDS.ORDER_1_ID,
+        amountMinor: 24000,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        status: VendorOrderPaymentStatus.CONFIRMED,
+        externalReference: 'EFT-DEMO-88412',
+        paidAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000),
+        notes: 'Confirmed full bank transfer settlement.',
+        disputeReason: null,
+        verifiedByUserId: user.id,
+        verifiedAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000),
+        disputedAt: null,
+      },
+      {
+        id: DEMO_VENDOR_IDS.PAYMENT_2_ID,
+        histId: DEMO_VENDOR_IDS.PAYMENT_HIST_2_ID,
+        orderId: DEMO_VENDOR_IDS.ORDER_2_ID,
+        amountMinor: 48000,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        status: VendorOrderPaymentStatus.PENDING_VERIFICATION,
+        externalReference: 'EFT-DEMO-88495',
+        paidAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000),
+        notes: 'Awaiting vendor bank statement confirmation.',
+        disputeReason: null,
+        verifiedByUserId: null,
+        verifiedAt: null,
+        disputedAt: null,
+      },
+      {
+        id: DEMO_VENDOR_IDS.PAYMENT_3_ID,
+        histId: DEMO_VENDOR_IDS.PAYMENT_HIST_3_ID,
+        orderId: DEMO_VENDOR_IDS.ORDER_3_ID,
+        amountMinor: 36000,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        status: VendorOrderPaymentStatus.DISPUTED,
+        externalReference: 'EFT-DEMO-88510',
+        paidAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
+        notes: 'Buyer submitted EFT transfer slip.',
+        disputeReason: 'Transfer reference does not match bank statement.',
+        verifiedByUserId: null,
+        verifiedAt: null,
+        disputedAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+      },
+      {
+        id: DEMO_VENDOR_IDS.PAYMENT_4_ID,
+        histId: DEMO_VENDOR_IDS.PAYMENT_HIST_4_ID,
+        orderId: DEMO_VENDOR_IDS.ORDER_4_ID,
+        amountMinor: 35000,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        status: VendorOrderPaymentStatus.CONFIRMED,
+        externalReference: 'EFT-DEMO-88540',
+        paidAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+        notes: 'Initial partial deposit via bank transfer.',
+        disputeReason: null,
+        verifiedByUserId: user.id,
+        verifiedAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000),
+        disputedAt: null,
+      },
+      {
+        id: DEMO_VENDOR_IDS.PAYMENT_5_ID,
+        histId: DEMO_VENDOR_IDS.PAYMENT_HIST_5_ID,
+        orderId: DEMO_VENDOR_IDS.ORDER_4_ID,
+        amountMinor: 25000,
+        paymentMethod: VendorOfflinePaymentMethod.CASH,
+        status: VendorOrderPaymentStatus.PENDING_VERIFICATION,
+        externalReference: 'CASH-DEMO-019',
+        paidAt: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000),
+        notes: 'Remaining balance paid via cash settlement on delivery.',
+        disputeReason: null,
+        verifiedByUserId: null,
+        verifiedAt: null,
+        disputedAt: null,
+      },
+    ];
+
+    for (const p of demoPayments) {
+      await tx.vendorOrderPayment.upsert({
+        where: { id: p.id },
+        update: {
+          orderId: p.orderId,
+          buyerOrganizationId: buyerOrganization.id,
+          vendorAccountId: vendorAccount.id,
+          amountMinor: p.amountMinor,
+          currency: 'AUD',
+          paymentMethod: p.paymentMethod,
+          status: p.status,
+          externalReference: p.externalReference,
+          paidAt: p.paidAt,
+          notes: p.notes,
+          disputeReason: p.disputeReason,
+          verifiedByUserId: p.verifiedByUserId,
+          verifiedAt: p.verifiedAt,
+          disputedAt: p.disputedAt,
+        },
+        create: {
+          id: p.id,
+          orderId: p.orderId,
+          buyerOrganizationId: buyerOrganization.id,
+          vendorAccountId: vendorAccount.id,
+          amountMinor: p.amountMinor,
+          currency: 'AUD',
+          paymentMethod: p.paymentMethod,
+          status: p.status,
+          externalReference: p.externalReference,
+          paidAt: p.paidAt,
+          notes: p.notes,
+          disputeReason: p.disputeReason,
+          recordedByUserId: buyerUser.id,
+          verifiedByUserId: p.verifiedByUserId,
+          verifiedAt: p.verifiedAt,
+          disputedAt: p.disputedAt,
+        },
+      });
+
+      await tx.vendorOrderPaymentStatusHistory.upsert({
+        where: { id: p.histId },
+        update: {
+          paymentId: p.id,
+          newStatus: p.status,
+          reason: p.disputeReason || p.notes,
+          actorUserId: p.verifiedByUserId || buyerUser.id,
+        },
+        create: {
+          id: p.histId,
+          paymentId: p.id,
+          previousStatus: null,
+          newStatus: p.status,
+          reason: p.disputeReason || p.notes,
+          actorUserId: p.verifiedByUserId || buyerUser.id,
+        },
+      });
+    }
+
     await tx.auditLog.create({
       data: {
         actorId: user.id,
@@ -393,6 +711,8 @@ export async function seedDemoVendor(options?: {
       category,
       location,
       offerings: [offering1, offering2],
+      demoOrdersCount: demoOrders.length,
+      demoPaymentsCount: demoPayments.length,
     };
   });
 

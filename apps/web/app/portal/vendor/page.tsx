@@ -262,7 +262,7 @@ export default function VendorDashboardPage() {
     { href: "/vendor/catalogue", title: "Catalogue & Inventory", desc: "Manage offerings, pricing tiers, and stock levels." },
     { href: "/vendor/orders", title: "Procurement Orders", desc: "Accept, prepare, dispatch, and complete B2B orders." },
     { href: "/vendor/rfqs", title: "RFQs & Quotations", desc: "Respond to buyer RFQ invitations and submit quotes." },
-    { href: "/vendor/payments", title: "Offline Payments", desc: "Confirm or dispute offline payment and refund records." },
+    { href: "/vendor/payments", title: "Vendor Payments", desc: "Confirm or dispute offline payment and refund records." },
     { href: "/vendor/reviews", title: "Reviews", desc: "View approved buyer ratings and post vendor responses." },
     { href: "/vendor/messages", title: "B2B Messages", desc: "Communicate directly with buyers on orders and RFQs." },
     ...(subscriptionsEnabled

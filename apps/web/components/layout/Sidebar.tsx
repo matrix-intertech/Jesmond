@@ -1168,7 +1168,7 @@ const navConfig: NavItem[] = [
   },
   {
     href: "/vendor/payments",
-    label: "Offline Payments",
+    label: "Vendor Payments",
     section: "operations",
     requiresVendorAccount: true,
     icon: (

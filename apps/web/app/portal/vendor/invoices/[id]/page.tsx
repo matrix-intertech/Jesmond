@@ -277,22 +277,22 @@ export default function VendorInvoiceDetailPage() {
               </div>
             </div>
 
-            {/* Offline Payments Integration */}
+            {/* Vendor Payments Integration */}
             <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-base font-semibold text-slate-900">
-                    Offline Payment Reconciliation
+                    Vendor Payments Reconciliation
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Payments are settled offline and reconciled via Jesmond Offline Payments.
+                    Payments are settled offline and reconciled via Vendor Payments.
                   </p>
                 </div>
                 <Link
                   href="/vendor/payments"
                   className="inline-flex rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                 >
-                  Reconcile Offline Payments →
+                  Reconcile Vendor Payments →
                 </Link>
               </div>
 
