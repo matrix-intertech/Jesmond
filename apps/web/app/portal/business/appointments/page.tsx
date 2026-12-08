@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { getApiUrl } from "@/utils/api";
-import { getAccessToken, getCurrentUser, getDashboardRouteForUser, buildAuthHeaders } from "@/utils/auth";
+import { getAccessToken, getCurrentUser, getDashboardRouteForUser, buildAuthHeaders, restoreUserSession } from "@/utils/auth";
 import PageHeader from "@/components/ui/PageHeader";
 import StatCard from "@/components/ui/StatCard";
 import {
@@ -34,6 +34,7 @@ export default function BusinessAppointmentsDashboard() {
   const initialTab = searchParams.get("tab") === "list" ? "LIST" : "OVERVIEW";
 
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [appointments, setAppointments] = useState<any[]>([]);
   const [timezone, setTimezone] = useState(DEFAULT_APPOINTMENT_TIMEZONE);
   const [error, setError] = useState<string | null>(null);
@@ -69,19 +70,67 @@ export default function BusinessAppointmentsDashboard() {
     try {
       setLoading(true);
       setError(null);
-      const token = getAccessToken();
-      const [res, timezoneRes] = await Promise.all([
-        fetch("/api/v1/business-appointments", { headers: buildAuthHeaders() }),
-        fetch("/api/v1/business-appointments/timezone", { headers: buildAuthHeaders() }),
+      const buildFetchOptions = (): RequestInit => ({
+        headers: buildAuthHeaders(),
+        credentials: "include",
+        cache: "no-store",
+      });
+
+      let [res, timezoneRes] = await Promise.all([
+        fetch(`${getApiUrl()}/api/v1/business-appointments`, buildFetchOptions()),
+        fetch(`${getApiUrl()}/api/v1/business-appointments/timezone`, buildFetchOptions()),
       ]);
-      if (!res.ok) throw new Error("Failed to fetch appointments");
-      if (!timezoneRes.ok) throw new Error("Failed to load the business timezone");
-      const data = await res.json();
-      const settings = await timezoneRes.json() as { timezone: string };
-      setTimezone(settings.timezone);
-      setAppointments(data);
+
+      if (res.status === 401) {
+        const refreshed = await restoreUserSession({ forceRefresh: true });
+        if (refreshed.status === "ok" && refreshed.user) {
+          [res, timezoneRes] = await Promise.all([
+            fetch(`${getApiUrl()}/api/v1/business-appointments`, buildFetchOptions()),
+            fetch(`${getApiUrl()}/api/v1/business-appointments/timezone`, buildFetchOptions()),
+          ]);
+        }
+      }
+
+      if (!res.ok) {
+        const errBody = await res.json().catch((): null => null);
+        const detail =
+          typeof errBody?.message === "string"
+            ? errBody.message
+            : Array.isArray(errBody?.message)
+              ? errBody.message.join(", ")
+              : "";
+        throw new Error(
+          detail
+            ? `Failed to fetch appointments: ${detail}`
+            : `Failed to fetch appointments (HTTP ${res.status})`,
+        );
+      }
+
+      const rawData = await res.json();
+      const list = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray(rawData?.items)
+          ? rawData.items
+          : null;
+
+      if (list === null) {
+        throw new Error("Failed to fetch appointments: unexpected response format");
+      }
+
+      if (timezoneRes.ok) {
+        const settings = (await timezoneRes.json().catch((): null => null)) as {
+          timezone?: string;
+        } | null;
+        if (settings?.timezone) {
+          setTimezone(settings.timezone);
+        }
+      }
+
+      setAppointments(list);
+      setHasLoaded(true);
     } catch (err: any) {
-      setError(err.message || "An error occurred fetching appointments");
+      setAppointments([]);
+      setError(err?.message || "An error occurred fetching appointments");
     } finally {
       setLoading(false);
     }
@@ -212,7 +261,7 @@ export default function BusinessAppointmentsDashboard() {
     }
   };
 
-  if (loading && appointments.length === 0) {
+  if (loading && !hasLoaded) {
     return (
       <div className="flex h-64 items-center justify-center">
         <Loader2 className="animate-spin text-accent" size={32} />
@@ -285,37 +334,57 @@ export default function BusinessAppointmentsDashboard() {
         </div>
       </div>
 
-      {error && (
-        <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm flex items-center gap-2">
-          <AlertCircle size={18} />
-          {error}
-        </div>
-      )}
-
-      {/* Tabs */}
-      <div className="flex min-w-0 border-b border-border-strong overflow-x-auto">
-        {[
-          { id: "OVERVIEW", label: "Overview" },
-          { id: "LIST", label: `All Appointments (${appointments.length})` },
-          {
-            id: "PENDING",
-            label: `Pending Requests (${pendingRequests.length})`,
-          },
-          { id: "CALENDAR", label: "Calendar View" },
-        ].map((tab) => (
+      {error ? (
+        <div
+          data-testid="appointments-error-state"
+          className="p-6 bg-red-50 border border-red-200 text-red-800 rounded-2xl text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle size={20} className="shrink-0 mt-0.5 text-red-600" />
+            <div>
+              <p className="font-semibold text-red-900">Unable to load appointments</p>
+              <p className="mt-0.5 text-red-700">{error}</p>
+            </div>
+          </div>
           <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id as any)}
-            className={`min-h-11 shrink-0 px-3.5 sm:px-5 py-3 font-semibold text-sm whitespace-nowrap transition-colors border-b-2 ${
-              activeTab === tab.id
-                ? "border-accent text-accent"
-                : "border-transparent text-text-secondary hover:text-primary"
-            }`}
+            type="button"
+            onClick={fetchAppointments}
+            disabled={loading}
+            data-testid="appointments-retry-btn"
+            className="min-h-10 shrink-0 inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
           >
-            {tab.label}
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+            Retry
           </button>
-        ))}
-      </div>
+        </div>
+      ) : null}
+
+      {!error && hasLoaded && (
+        <>
+          {/* Tabs */}
+          <div className="flex min-w-0 border-b border-border-strong overflow-x-auto">
+            {[
+              { id: "OVERVIEW", label: "Overview" },
+              { id: "LIST", label: `All Appointments (${appointments.length})` },
+              {
+                id: "PENDING",
+                label: `Pending Requests (${pendingRequests.length})`,
+              },
+              { id: "CALENDAR", label: "Calendar View" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`min-h-11 shrink-0 px-3.5 sm:px-5 py-3 font-semibold text-sm whitespace-nowrap transition-colors border-b-2 ${
+                  activeTab === tab.id
+                    ? "border-accent text-accent"
+                    : "border-transparent text-text-secondary hover:text-primary"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
       {/* OVERVIEW TAB */}
       {activeTab === "OVERVIEW" && (
@@ -1000,6 +1069,8 @@ export default function BusinessAppointmentsDashboard() {
             )}
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Review & Assignment Modal */}

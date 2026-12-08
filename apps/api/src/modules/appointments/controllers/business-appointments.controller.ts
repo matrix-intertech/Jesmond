@@ -54,15 +54,19 @@ export class BusinessAppointmentsController {
         'User is not associated with an organization',
       );
     }
-    const branchIds = new Set(user.branchIds);
+    const branchIds = new Set(user.branchIds || []);
     if (user.retailBranchId) branchIds.add(user.retailBranchId);
+    const permissions = Array.isArray(user.permissions) ? user.permissions : [];
     const organizationWide =
-      user.orgRole === UserRole.ADMIN || user.permissions.includes('*');
+      user.role === UserRole.ADMIN ||
+      user.role === UserRole.SUPER_ADMIN ||
+      user.orgRole === UserRole.ADMIN ||
+      permissions.includes('*');
     return {
       userId: user.id,
       organizationId: user.organizationId,
       branchIds: organizationWide ? undefined : [...branchIds],
-      permissions: user.permissions,
+      permissions,
       organizationRole: user.orgRole ?? user.role,
     };
   }
