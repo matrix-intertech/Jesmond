@@ -1,7 +1,12 @@
-import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { BusinessCategory, UserRole } from '@prisma/client';
 import { BusinessCapabilityGuard } from '../../auth/guards/business-capability.guard';
+import { AppointmentFeatureGateGuard } from '../guards/appointment-feature-gate.guard';
 import { BusinessAppointmentsController } from './business-appointments.controller';
 
 describe('BusinessAppointmentsController & BusinessCapabilityGuard', () => {
@@ -157,5 +162,67 @@ describe('BusinessAppointmentsController & BusinessCapabilityGuard', () => {
       },
     } as any);
     expect(res).toEqual({ timezone: 'Australia/Perth' });
+  });
+});
+
+describe('AppointmentFeatureGateGuard', () => {
+  const originalEnabled = process.env.APPOINTMENTS_ENABLED;
+  const originalCompatible = process.env.APPOINTMENT_QUEUE_COMPATIBLE;
+
+  afterEach(() => {
+    if (originalEnabled === undefined) {
+      delete process.env.APPOINTMENTS_ENABLED;
+    } else {
+      process.env.APPOINTMENTS_ENABLED = originalEnabled;
+    }
+    if (originalCompatible === undefined) {
+      delete process.env.APPOINTMENT_QUEUE_COMPATIBLE;
+    } else {
+      process.env.APPOINTMENT_QUEUE_COMPATIBLE = originalCompatible;
+    }
+  });
+
+  const makeHttpContext = (method: string): ExecutionContext =>
+    ({
+      switchToHttp: () => ({
+        getRequest: () => ({ method }),
+      }),
+    }) as any;
+
+  it('allows read-only GET requests for SERVICES/MECHANICS even when write gate is closed', () => {
+    const guard = new AppointmentFeatureGateGuard();
+    process.env.APPOINTMENTS_ENABLED = 'false';
+    expect(guard.canActivate(makeHttpContext('GET'))).toBe(true);
+
+    delete process.env.APPOINTMENTS_ENABLED;
+    process.env.APPOINTMENT_QUEUE_COMPATIBLE = 'false';
+    expect(guard.canActivate(makeHttpContext('GET'))).toBe(true);
+    expect(guard.canActivate(makeHttpContext('HEAD'))).toBe(true);
+  });
+
+  it('blocks write requests with 503 ServiceUnavailableException when APPOINTMENTS_ENABLED=false or APPOINTMENT_QUEUE_COMPATIBLE=false', () => {
+    const guard = new AppointmentFeatureGateGuard();
+    process.env.APPOINTMENTS_ENABLED = 'false';
+    expect(() => guard.canActivate(makeHttpContext('POST'))).toThrow(
+      new ServiceUnavailableException(
+        'Appointment operations are temporarily unavailable',
+      ),
+    );
+
+    delete process.env.APPOINTMENTS_ENABLED;
+    process.env.APPOINTMENT_QUEUE_COMPATIBLE = 'false';
+    expect(() => guard.canActivate(makeHttpContext('PUT'))).toThrow(
+      new ServiceUnavailableException(
+        'Appointment operations are temporarily unavailable',
+      ),
+    );
+  });
+
+  it('allows both read and write requests when gates are unset or true', () => {
+    const guard = new AppointmentFeatureGateGuard();
+    delete process.env.APPOINTMENTS_ENABLED;
+    delete process.env.APPOINTMENT_QUEUE_COMPATIBLE;
+    expect(guard.canActivate(makeHttpContext('GET'))).toBe(true);
+    expect(guard.canActivate(makeHttpContext('POST'))).toBe(true);
   });
 });
