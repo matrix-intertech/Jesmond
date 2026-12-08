@@ -88,6 +88,11 @@ export default function VendorInvoicesPage() {
     cancelled: 0,
   });
   const [orders, setOrders] = useState<EligibleOrder[]>([]);
+  const [eligibleOrders, setEligibleOrders] = useState<EligibleOrder[]>([]);
+  const [duplicateConflict, setDuplicateConflict] = useState<{
+    id: string;
+    invoiceNumber: string;
+  } | null>(null);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -116,12 +121,17 @@ export default function VendorInvoicesPage() {
       if (toDate) params.set("toDate", toDate);
 
       const headers = buildAuthHeaders();
-      const [invRes, ordRes] = await Promise.all([
+      const [invRes, ordRes, eligRes] = await Promise.all([
         fetch(
           `${apiBase}/api/v1/vendor/invoices${params.toString() ? `?${params.toString()}` : ""}`,
           { headers, credentials: "include", cache: "no-store" },
         ),
         fetch(`${apiBase}/api/v1/vendor/orders`, {
+          headers,
+          credentials: "include",
+          cache: "no-store",
+        }),
+        fetch(`${apiBase}/api/v1/vendor/invoices/eligible-orders`, {
           headers,
           credentials: "include",
           cache: "no-store",
@@ -147,6 +157,16 @@ export default function VendorInvoicesPage() {
             : [];
         setOrders(rawOrders);
       }
+
+      if (eligRes.ok) {
+        const eligJson = await eligRes.json();
+        const rawElig: EligibleOrder[] = Array.isArray(eligJson?.items)
+          ? eligJson.items
+          : [];
+        setEligibleOrders(rawElig);
+      } else {
+        setEligibleOrders([]);
+      }
     } catch (err: any) {
       setError(err?.message || "Unable to load invoices");
     } finally {
@@ -157,10 +177,6 @@ export default function VendorInvoicesPage() {
   useEffect(() => {
     void loadInvoices();
   }, [loadInvoices]);
-
-  const eligibleOrders = orders.filter((o) =>
-    ["ACCEPTED", "IN_FULFILMENT", "COMPLETED"].includes(o.status),
-  );
 
   const openCreateModal = () => {
     setEditingInvoice(null);
@@ -173,6 +189,7 @@ export default function VendorInvoicesPage() {
     setSubmitImmediately(false);
     setShowCreate(true);
     setError("");
+    setDuplicateConflict(null);
     setMessage("");
   };
 
@@ -222,13 +239,45 @@ export default function VendorInvoicesPage() {
           }),
         });
         const json = await res.json().catch((): null => null);
-        if (!res.ok) throw new Error(json?.message || "Failed to create invoice");
+        if (!res.ok) {
+          if (res.status === 409 && json?.existingInvoiceId) {
+            setDuplicateConflict({
+              id: json.existingInvoiceId,
+              invoiceNumber: json.existingInvoiceNumber || "Existing Invoice",
+            });
+          }
+          throw new Error(json?.message || "Failed to create invoice");
+        }
+        setDuplicateConflict(null);
         setShowCreate(false);
         setMessage(`Invoice ${json.invoiceNumber} created.`);
       }
       await loadInvoices();
     } catch (err: any) {
       setError(err?.message || "Unable to save invoice");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelInvoice = async (inv: VendorInvoiceRow) => {
+    setBusy(true);
+    setError("");
+    setDuplicateConflict(null);
+    setMessage("");
+    try {
+      const res = await fetch(`${apiBase}/api/v1/vendor/invoices/${inv.id}/cancel`, {
+        method: "POST",
+        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+        credentials: "include",
+        body: JSON.stringify({ reason: "Cancelled by vendor" }),
+      });
+      const json = await res.json().catch((): null => null);
+      if (!res.ok) throw new Error(json?.message || "Failed to cancel invoice");
+      setMessage(`Invoice ${inv.invoiceNumber} cancelled.`);
+      await loadInvoices();
+    } catch (err: any) {
+      setError(err?.message || "Unable to cancel invoice");
     } finally {
       setBusy(false);
     }
@@ -287,16 +336,25 @@ export default function VendorInvoicesPage() {
           <button
             type="button"
             onClick={openCreateModal}
-            disabled={eligibleOrders.length === 0}
-            className="inline-flex min-h-10 items-center justify-center rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+            className="inline-flex min-h-10 items-center justify-center rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
           >
             + Create Invoice
           </button>
         </div>
 
         {error ? (
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            <span>{error}</span>
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{error}</span>
+              {duplicateConflict ? (
+                <Link
+                  href={`/vendor/invoices/${duplicateConflict.id}`}
+                  className="font-semibold text-red-900 underline hover:text-red-700"
+                >
+                  View {duplicateConflict.invoiceNumber} →
+                </Link>
+              ) : null}
+            </div>
             <button
               type="button"
               onClick={loadInvoices}
@@ -416,19 +474,28 @@ export default function VendorInvoicesPage() {
                 <label className="block text-xs font-semibold uppercase text-slate-600">
                   Procurement Order *
                 </label>
-                <select
-                  required
-                  value={selectedOrderId}
-                  onChange={(e) => setSelectedOrderId(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  {eligibleOrders.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.orderNumber} — {o.buyerOrganization?.name || "Buyer"} (
-                      {formatMoney(o.totalMinor, o.currency)})
-                    </option>
-                  ))}
-                </select>
+                {eligibleOrders.length === 0 ? (
+                  <div
+                    data-testid="no-eligible-orders-notice"
+                    className="mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900"
+                  >
+                    All accepted, in-fulfilment, or completed procurement orders already have an active invoice. Cancel an unpaid invoice or accept a new order to create another invoice.
+                  </div>
+                ) : (
+                  <select
+                    required
+                    value={selectedOrderId}
+                    onChange={(e) => setSelectedOrderId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {eligibleOrders.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.orderNumber} — {o.buyerOrganization?.name || "Buyer"} (
+                        {formatMoney(o.totalMinor, o.currency)})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
 
@@ -476,7 +543,7 @@ export default function VendorInvoicesPage() {
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || (!editingInvoice && eligibleOrders.length === 0)}
                 className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 {busy
@@ -589,6 +656,17 @@ export default function VendorInvoicesPage() {
                               Submit
                             </button>
                           </>
+                        )}
+                        {(inv.status === "DRAFT" ||
+                          (inv.status === "SUBMITTED" && inv.amountPaidMinor === 0)) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleCancelInvoice(inv)}
+                            className="rounded border border-red-300 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
                         )}
                       </div>
                     </td>

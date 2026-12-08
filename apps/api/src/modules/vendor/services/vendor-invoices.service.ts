@@ -219,9 +219,11 @@ export class VendorInvoicesService {
         select: { id: true, invoiceNumber: true },
       });
       if (existingActive) {
-        throw new ConflictException(
-          `An active invoice (${existingActive.invoiceNumber}) already exists for this procurement order.`,
-        );
+        throw new ConflictException({
+          message: `An active invoice (${existingActive.invoiceNumber}) already exists for this procurement order.`,
+          existingInvoiceId: existingActive.id,
+          existingInvoiceNumber: existingActive.invoiceNumber,
+        });
       }
 
       const invoiceNumber = await this.generateInvoiceNumber(tx);
@@ -497,6 +499,48 @@ export class VendorInvoicesService {
     }
 
     return { items, total: items.length, currency, summary };
+  }
+
+  async listEligibleOrders(
+    user: AuthenticatedOrgUser,
+    allowedLocationIds?: string[],
+  ) {
+    const { vendorAccountId } = await this.assertVendorOrgContext(user);
+
+    const where: Prisma.VendorOrderWhereInput = {
+      vendorAccountId,
+      status: { in: INVOICE_ELIGIBLE_ORDER_STATUSES },
+      invoices: {
+        none: {
+          status: { not: VendorInvoiceStatus.CANCELLED },
+        },
+      },
+      ...(allowedLocationIds
+        ? {
+            OR: [
+              { locationId: null },
+              { locationId: { in: allowedLocationIds } },
+            ],
+          }
+        : {}),
+    };
+
+    const orders = await this.prisma.vendorOrder.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        orderNumber: true,
+        status: true,
+        currency: true,
+        subtotalMinor: true,
+        totalMinor: true,
+        createdAt: true,
+        buyerOrganization: { select: { id: true, name: true } },
+      },
+    });
+
+    return { items: orders, total: orders.length };
   }
 
   async getVendorInvoice(user: AuthenticatedOrgUser, invoiceId: string) {

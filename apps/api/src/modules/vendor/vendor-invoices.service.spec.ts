@@ -45,6 +45,7 @@ describe('VendorInvoicesService', () => {
       },
       vendorOrder: {
         findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       vendorInvoice: {
         count: jest.fn().mockResolvedValue(0),
@@ -405,5 +406,92 @@ describe('VendorInvoicesService', () => {
       overdueOnly: 'true',
     });
     expect(overdueOnly.items.map((i) => i.invoiceNumber)).toEqual(['INV-OVERDUE']);
+  });
+
+  it('includes ConflictException metadata (existingInvoiceId and existingInvoiceNumber) on duplicate active invoice', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.findUnique.mockResolvedValue({
+      id: 'ord-2',
+      orderNumber: 'VO-DEMO-2026-0002',
+      vendorAccountId: 'va-1',
+      buyerOrganizationId: 'org-buyer-1',
+      profileId: 'prof-1',
+      status: VendorOrderStatus.ACCEPTED,
+      currency: 'AUD',
+      subtotalMinor: 48000,
+      totalMinor: 48000,
+    });
+    prisma.vendorInvoice.findFirst.mockResolvedValue({
+      id: 'inv-existing-2',
+      invoiceNumber: 'INV-DEMO-2026-0002',
+      status: VendorInvoiceStatus.SUBMITTED,
+    });
+
+    const service = new VendorInvoicesService(prisma);
+    try {
+      await service.createInvoice(vendorUser, {
+        orderId: 'ord-2',
+        dueDate: '2026-12-22T23:59:59.000Z',
+      });
+      fail('Expected ConflictException');
+    } catch (err: any) {
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toEqual({
+        message: 'An active invoice (INV-DEMO-2026-0002) already exists for this procurement order.',
+        existingInvoiceId: 'inv-existing-2',
+        existingInvoiceNumber: 'INV-DEMO-2026-0002',
+      });
+    }
+  });
+
+  it('listEligibleOrders filters out orders with active invoices and respects ASSIGNED_BRANCHES scoping', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.findMany.mockResolvedValue([
+      {
+        id: 'ord-6',
+        orderNumber: 'VO-DEMO-2026-0006',
+        status: VendorOrderStatus.ACCEPTED,
+        currency: 'AUD',
+        totalMinor: 36000,
+        createdAt: new Date('2026-12-08T00:00:00Z'),
+        buyerOrganization: { id: 'org-buyer-1', name: 'Jesmond Retail Partner' },
+      },
+    ]);
+
+    const service = new VendorInvoicesService(prisma);
+    const result = await service.listEligibleOrders(vendorUser, ['loc-1']);
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].orderNumber).toBe('VO-DEMO-2026-0006');
+    expect(prisma.vendorOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          vendorAccountId: 'va-1',
+          status: {
+            in: [
+              VendorOrderStatus.ACCEPTED,
+              VendorOrderStatus.IN_FULFILMENT,
+              VendorOrderStatus.COMPLETED,
+            ],
+          },
+          invoices: {
+            none: {
+              status: { not: VendorInvoiceStatus.CANCELLED },
+            },
+          },
+          OR: [{ locationId: null }, { locationId: { in: ['loc-1'] } }],
+        }),
+      }),
+    );
+
+    prisma.vendorOrder.findMany.mockClear();
+    await service.listEligibleOrders(vendorUser, []);
+    expect(prisma.vendorOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [{ locationId: null }, { locationId: { in: [] } }],
+        }),
+      }),
+    );
   });
 });

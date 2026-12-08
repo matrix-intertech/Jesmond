@@ -18,6 +18,7 @@ import { Roles } from '../../auth/decorators/roles.decorator';
 import { VendorAccountGuard } from '../guards/vendor-account.guard';
 import {
   RequireVendorPermission,
+  VendorAccessContext,
   VendorPermissionGuard,
 } from '../guards/vendor-permission.guard';
 import { AuthenticatedOrgUser } from '../services/vendor-onboarding.service';
@@ -52,6 +53,23 @@ export class VendorInvoicesController {
     @Query() query: ListVendorCreditSalesQueryDto,
   ) {
     return this.invoicesService.listVendorCreditSales(req.user, query);
+  }
+
+  @Get('eligible-orders')
+  @RequireVendorPermission('vendor.invoices.view')
+  async listEligibleOrders(
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccessContext?: VendorAccessContext;
+    },
+  ) {
+    const ctx = req.vendorAccessContext;
+    const allowedLocationIds =
+      ctx && !ctx.isOwner && ctx.branchScope === 'ASSIGNED_BRANCHES'
+        ? ctx.assignedLocationIds
+        : undefined;
+    return this.invoicesService.listEligibleOrders(req.user, allowedLocationIds);
   }
 
   @Post()
