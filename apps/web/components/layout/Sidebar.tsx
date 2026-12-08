@@ -1093,6 +1093,32 @@ const navConfig: NavItem[] = [
     roles: ["ORG_STAFF"],
   },
   {
+    href: "/vendor/profile",
+    label: "Business Profile",
+    section: "operations",
+    requiresVendorAccount: true,
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        <polyline points="9 22 9 12 15 12 15 22" />
+      </svg>
+    ),
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/vendor/branches",
+    label: "Business Branches",
+    section: "operations",
+    requiresVendorAccount: true,
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+        <circle cx="12" cy="10" r="3" />
+      </svg>
+    ),
+    roles: ["ORG_STAFF"],
+  },
+  {
     href: "/vendor/catalogue",
     label: "Catalogue",
     section: "operations",
@@ -1263,6 +1289,13 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
       if (!hasCap) return false;
     }
     if (i.orgTypes) {
+      if (
+        user?.hasVendorAccount &&
+        user?.hasRetailBranches === false &&
+        i.href.startsWith("/portal/retail")
+      ) {
+        return false;
+      }
       // Determine effective organization type
       let userOrgType = user?.orgType;
       const userCat = (user?.businessCategory || "").toUpperCase();
@@ -1405,10 +1438,12 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
             const isSettingsItem = item.href === "/settings/profile";
             const isActive =
               pathname === item.href ||
+              (item.href === "/vendor" && pathname === "/portal/vendor") ||
               (isSettingsItem && !!pathname?.startsWith("/settings/")) ||
               (item.href !== "/admin" &&
                 item.href !== "/portal" &&
                 item.href !== "/student" &&
+                item.href !== "/vendor" &&
                 !isSettingsItem &&
                 !!pathname?.startsWith(`${item.href}/`));
             return (
