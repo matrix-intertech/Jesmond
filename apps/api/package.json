@@ -6,7 +6,9 @@
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && tsc -p tsconfig.seed.json",
+    "build:seed": "tsc -p tsconfig.seed.json",
+    "seed:demo-vendor": "node dist/seed/packages/db/prisma/seed-demo-vendor.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "dev": "nest start --watch",
