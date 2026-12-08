@@ -187,5 +187,12 @@ describe('buildVendorInvoicePdfBuffer', () => {
     const descHeaderMatches = text.match(/\(DESCRIPTION\) Tj/g) ?? [];
     expect(descHeaderMatches.length).toBeGreaterThanOrEqual(2);
     expect(text).toContain('(AUD 10,150.00) Tj');
+
+    // Actual Jesmond logo Image XObject (1059x254 with alpha SMask) & watermark on all 3 pages
+    expect(text).toContain('/Subtype /Image /Width 1059 /Height 254');
+    expect(text).toContain('/SMask');
+    expect(text).toContain('/ca 0.055 /CA 0.055');
+    const watermarkMatches = text.match(/\/GS1 gs .* \/Im1 Do/g) ?? [];
+    expect(watermarkMatches).toHaveLength(3);
   });
 });

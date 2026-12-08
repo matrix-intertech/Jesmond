@@ -1,3 +1,7 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import * as zlib from 'zlib';
+
 export interface InvoicePdfInput {
   invoiceNumber: string;
   effectiveStatus: string;
@@ -51,7 +55,6 @@ const MAX_CONTENT_Y = PAGE_H - BOTTOM_MARGIN;
 // Jesmond Brand & UI Palette (0..1 RGB)
 type Rgb = readonly [number, number, number];
 const COLOR_INDIGO: Rgb = [0.184, 0.102, 0.659]; // #2F1AA8
-const COLOR_PURPLE: Rgb = [0.318, 0.22, 0.784]; // #5138C8
 const COLOR_INK: Rgb = [0.09, 0.071, 0.302]; // #17124D
 const COLOR_BODY: Rgb = [0.176, 0.192, 0.259]; // #2D3142
 const COLOR_MUTED: Rgb = [0.392, 0.455, 0.545]; // #64748B
@@ -59,7 +62,6 @@ const COLOR_GOLD: Rgb = [0.773, 0.608, 0.153]; // #C59B27
 const COLOR_LAVENDER_BG: Rgb = [0.961, 0.949, 1.0]; // #F5F2FF
 const COLOR_SURFACE_ALT: Rgb = [0.976, 0.98, 0.992]; // #F9FAFD
 const COLOR_BORDER: Rgb = [0.863, 0.886, 0.922]; // #DCE2EB
-const COLOR_WHITE: Rgb = [1, 1, 1];
 
 interface StatusStyle {
   label: string;
@@ -107,7 +109,150 @@ const STATUS_STYLES: Record<string, StatusStyle> = {
   },
 };
 
-// Standard Adobe Helvetica (F1/F3) and Helvetica-Bold (F2) character widths (1/1000 em) for ASCII 32..126
+// =========================================================================
+// PNG -> PDF Image XObject (with /SMask alpha support, zero external deps)
+// =========================================================================
+
+interface EmbeddedPngXObject {
+  width: number;
+  height: number;
+  rgbCompressed: Buffer;
+  alphaCompressed: Buffer | null;
+}
+
+let cachedLogoXObject: EmbeddedPngXObject | null | undefined;
+
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function decodePngToPdfStreams(pngBuffer: Buffer): EmbeddedPngXObject | null {
+  const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (pngBuffer.length < 33 || !pngBuffer.subarray(0, 8).equals(PNG_SIG)) {
+    return null;
+  }
+
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idatChunks: Buffer[] = [];
+
+  while (offset + 12 <= pngBuffer.length) {
+    const length = pngBuffer.readUInt32BE(offset);
+    const type = pngBuffer.toString('ascii', offset + 4, offset + 8);
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + length;
+    if (dataEnd + 4 > pngBuffer.length) break;
+
+    if (type === 'IHDR' && length >= 13) {
+      width = pngBuffer.readUInt32BE(dataStart);
+      height = pngBuffer.readUInt32BE(dataStart + 4);
+      bitDepth = pngBuffer[dataStart + 8];
+      colorType = pngBuffer[dataStart + 9];
+    } else if (type === 'IDAT') {
+      idatChunks.push(pngBuffer.subarray(dataStart, dataEnd));
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset = dataEnd + 4;
+  }
+
+  if (!width || !height || bitDepth !== 8 || (colorType !== 6 && colorType !== 2)) {
+    return null;
+  }
+
+  const channels = colorType === 6 ? 4 : 3;
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  const stride = width * channels;
+  const unfiltered = Buffer.alloc(height * stride);
+
+  let srcOffset = 0;
+  for (let row = 0; row < height; row += 1) {
+    const filterType = raw[srcOffset++];
+    const rowStart = row * stride;
+    const prevRowStart = (row - 1) * stride;
+
+    for (let x = 0; x < stride; x += 1) {
+      const val = raw[srcOffset++];
+      const a = x >= channels ? unfiltered[rowStart + x - channels] : 0;
+      const b = row > 0 ? unfiltered[prevRowStart + x] : 0;
+      const c = row > 0 && x >= channels ? unfiltered[prevRowStart + x - channels] : 0;
+
+      let recon = val;
+      if (filterType === 1) recon = (val + a) & 0xff;
+      else if (filterType === 2) recon = (val + b) & 0xff;
+      else if (filterType === 3) recon = (val + Math.floor((a + b) / 2)) & 0xff;
+      else if (filterType === 4) recon = (val + paethPredictor(a, b, c)) & 0xff;
+
+      unfiltered[rowStart + x] = recon;
+    }
+  }
+
+  const pixelCount = width * height;
+  const rgb = Buffer.allocUnsafe(pixelCount * 3);
+  const alpha = colorType === 6 ? Buffer.allocUnsafe(pixelCount) : null;
+
+  for (let i = 0; i < pixelCount; i += 1) {
+    const srcIdx = i * channels;
+    const dstIdx = i * 3;
+    rgb[dstIdx] = unfiltered[srcIdx];
+    rgb[dstIdx + 1] = unfiltered[srcIdx + 1];
+    rgb[dstIdx + 2] = unfiltered[srcIdx + 2];
+    if (alpha) {
+      alpha[i] = unfiltered[srcIdx + 3];
+    }
+  }
+
+  return {
+    width,
+    height,
+    rgbCompressed: zlib.deflateSync(rgb),
+    alphaCompressed: alpha ? zlib.deflateSync(alpha) : null,
+  };
+}
+
+function getJesmondLogoXObject(): EmbeddedPngXObject | null {
+  if (cachedLogoXObject !== undefined) {
+    return cachedLogoXObject;
+  }
+
+  const candidates = [
+    path.resolve(__dirname, '../assets/jesmond-logo.png'),
+    path.resolve(process.cwd(), 'apps/api/src/modules/vendor/assets/jesmond-logo.png'),
+    path.resolve(process.cwd(), 'src/modules/vendor/assets/jesmond-logo.png'),
+    path.resolve(process.cwd(), 'apps/web/public/assets/logo_navbar.png'),
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = decodePngToPdfStreams(fs.readFileSync(candidate));
+        if (parsed) {
+          cachedLogoXObject = parsed;
+          return parsed;
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  cachedLogoXObject = null;
+  return null;
+}
+
+// =========================================================================
+// Standard Adobe Helvetica (F1/F3) and Helvetica-Bold (F2) character widths
+// =========================================================================
+
 const HELVETICA_WIDTHS: number[] = [
   278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
   556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
@@ -174,7 +319,6 @@ function wrapText(text: string, maxWidth: number, fontSize: number, bold = false
       if (measureTextWidth(word, fontSize, bold) <= maxWidth) {
         current = word;
       } else {
-        // Hard-break an overly long token
         let chunk = '';
         for (const ch of word) {
           if (measureTextWidth(chunk + ch, fontSize, bold) > maxWidth && chunk) {
@@ -238,6 +382,13 @@ class PdfPageCanvas {
     );
   }
 
+  rectStroke(x: number, topY: number, w: number, h: number, stroke: Rgb, lineWidth = 0.75): void {
+    const bottomY = PAGE_H - (topY + h);
+    this.ops.push(
+      `q ${lineWidth} w ${fmtRgb(stroke)} RG ${x.toFixed(2)} ${bottomY.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re S Q`,
+    );
+  }
+
   rectFillStroke(
     x: number,
     topY: number,
@@ -284,58 +435,49 @@ class PdfPageCanvas {
     this.text(str, rightX - w, baselineTopY, opts);
   }
 
-  drawJesmondBrandMark(x: number, topY: number): void {
-    // Clean geometric Jesmond emblem: gold sun disc + indigo house silhouette + bold wordmark
-    const cx = x + 11;
-    const cy = py(topY + 11);
-    const r = 8.5;
-    const k = 0.55228475 * r;
+  drawLogoImage(x: number, topY: number, targetHeight: number, logo: EmbeddedPngXObject): void {
+    const aspect = logo.width / logo.height;
+    const w = targetHeight * aspect;
+    const bottomY = PAGE_H - (topY + targetHeight);
     this.ops.push(
-      `q ${fmtRgb(COLOR_GOLD)} rg ` +
-        `${(cx + r).toFixed(2)} ${cy.toFixed(2)} m ` +
-        `${(cx + r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx + k).toFixed(2)} ${(cy + r).toFixed(2)} ${cx.toFixed(2)} ${(cy + r).toFixed(2)} c ` +
-        `${(cx - k).toFixed(2)} ${(cy + r).toFixed(2)} ${(cx - r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx - r).toFixed(2)} ${cy.toFixed(2)} c ` +
-        `${(cx - r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx - k).toFixed(2)} ${(cy - r).toFixed(2)} ${cx.toFixed(2)} ${(cy - r).toFixed(2)} c ` +
-        `${(cx + k).toFixed(2)} ${(cy - r).toFixed(2)} ${(cx + r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx + r).toFixed(2)} ${cy.toFixed(2)} c f Q`,
+      `q ${w.toFixed(2)} 0 0 ${targetHeight.toFixed(2)} ${x.toFixed(2)} ${bottomY.toFixed(2)} cm /Im1 Do Q`,
     );
+  }
 
-    // Indigo roof & base overlapping lower-right of gold sun
-    const rx = x + 6;
-    const baseBottom = py(topY + 25);
-    const eaveY = py(topY + 15);
-    const peakY = py(topY + 8);
+  drawCenteredWatermark(logo: EmbeddedPngXObject): void {
+    const wmW = 350;
+    const wmH = wmW * (logo.height / logo.width);
+    const wmX = (PAGE_W - wmW) / 2;
+    const wmBottomY = (PAGE_H - wmH) / 2;
     this.ops.push(
-      `q ${fmtRgb(COLOR_INDIGO)} rg ` +
-        `${rx.toFixed(2)} ${eaveY.toFixed(2)} m ` +
-        `${(rx + 9).toFixed(2)} ${peakY.toFixed(2)} l ` +
-        `${(rx + 18).toFixed(2)} ${eaveY.toFixed(2)} l ` +
-        `${(rx + 18).toFixed(2)} ${baseBottom.toFixed(2)} l ` +
-        `${rx.toFixed(2)} ${baseBottom.toFixed(2)} l h f Q`,
+      `q /GS1 gs ${wmW.toFixed(2)} 0 0 ${wmH.toFixed(2)} ${wmX.toFixed(2)} ${wmBottomY.toFixed(2)} cm /Im1 Do Q`,
     );
-    // White window cutout
-    this.rectFill(rx + 6.5, topY + 17, 5, 5, COLOR_WHITE);
-
-    // JESMOND wordmark + subtitle
-    this.text('JESMOND', x + 31, topY + 16, { size: 15, bold: true, color: COLOR_INK });
-    this.text('BUSINESS PROCUREMENT', x + 31.5, topY + 26, {
-      size: 6.8,
-      bold: true,
-      color: COLOR_PURPLE,
-    });
   }
 }
 
 /**
  * Generates a polished, multi-page A4 PDF 1.4 document representing an
- * Australian B2B vendor procurement invoice using built-in Type1 fonts.
+ * Australian B2B vendor procurement invoice with embedded Jesmond logo
+ * and low-opacity centered watermark on every page.
  */
 export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
+  const logo = getJesmondLogoXObject();
   const pages: PdfPageCanvas[] = [];
-  let page = new PdfPageCanvas();
+
+  const createPageCanvas = (): PdfPageCanvas => {
+    const p = new PdfPageCanvas();
+    // Draw centered low-opacity watermark FIRST so it remains behind all content
+    if (logo) {
+      p.drawCenteredWatermark(logo);
+    }
+    return p;
+  };
+
+  let page = createPageCanvas();
   pages.push(page);
 
   const startNewPage = (): PdfPageCanvas => {
-    page = new PdfPageCanvas();
+    page = createPageCanvas();
     pages.push(page);
     // Top brand accent strip on continuation pages
     page.rectFill(0, 0, PAGE_W, 3.5, COLOR_INDIGO);
@@ -359,7 +501,21 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   page.rectFill(0, 0, PAGE_W, 4, COLOR_INDIGO);
   page.rectFill(0, 4, PAGE_W, 1.5, COLOR_GOLD);
 
-  page.drawJesmondBrandMark(MARGIN_L, 26);
+  if (logo) {
+    page.drawLogoImage(MARGIN_L, 20, 32, logo);
+    page.text('AUSTRALIAN B2B PROCUREMENT', MARGIN_L + 2, 62, {
+      size: 6.8,
+      bold: true,
+      color: COLOR_MUTED,
+    });
+  } else {
+    page.text('JESMOND', MARGIN_L, 42, { size: 16, bold: true, color: COLOR_INK });
+    page.text('AUSTRALIAN B2B PROCUREMENT', MARGIN_L, 54, {
+      size: 7,
+      bold: true,
+      color: COLOR_MUTED,
+    });
+  }
 
   // Right-aligned INVOICE title + Status pill
   page.textRight('INVOICE', MARGIN_L + CONTENT_W, 42, {
@@ -401,10 +557,18 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   metaCols.forEach((col, idx) => {
     const cx = MARGIN_L + idx * colW + 10;
     if (idx > 0) {
-      page.line(MARGIN_L + idx * colW, metaTopY + 6, MARGIN_L + idx * colW, metaTopY + metaH - 6, COLOR_BORDER, 0.5);
+      page.line(
+        MARGIN_L + idx * colW,
+        metaTopY + 6,
+        MARGIN_L + idx * colW,
+        metaTopY + metaH - 6,
+        COLOR_BORDER,
+        0.5,
+      );
     }
     page.text(col.label, cx, metaTopY + 13, { size: 7, bold: true, color: COLOR_MUTED });
-    page.text(col.value, cx, metaTopY + 28, { size: 9, bold: true, color: COLOR_INK });
+    const valSize = measureTextWidth(col.value, 9, true) > colW - 18 ? 7.8 : 9;
+    page.text(col.value, cx, metaTopY + 28, { size: valSize, bold: true, color: COLOR_INK });
   });
 
   // =========================================================================
@@ -414,7 +578,6 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   const gap = 15;
   const cardW = (CONTENT_W - gap) / 2;
 
-  // Build vendor lines without duplicating identical profile & organization names
   const profileName = (input.vendorProfileName || '').trim();
   const orgName = (input.vendorOrganizationName || '').trim();
   const primaryVendorName = profileName || orgName || 'Vendor';
@@ -460,9 +623,9 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   const maxPartyLines = Math.max(vendorDetailLines.length, buyerDetailLines.length, 2);
   const partyCardH = 26 + maxPartyLines * 13 + 8;
 
-  // Draw Vendor Card
-  page.rectFillStroke(MARGIN_L, partyTopY, cardW, partyCardH, COLOR_WHITE, COLOR_BORDER, 0.75);
+  // Draw Vendor Card (border-only body so watermark stays subtly visible if overlapping)
   page.rectFill(MARGIN_L + 0.5, partyTopY + 0.5, cardW - 1, 20, COLOR_LAVENDER_BG);
+  page.rectStroke(MARGIN_L, partyTopY, cardW, partyCardH, COLOR_BORDER, 0.75);
   page.line(MARGIN_L, partyTopY + 20.5, MARGIN_L + cardW, partyTopY + 20.5, COLOR_BORDER, 0.5);
   page.text('FROM - VENDOR', MARGIN_L + 10, partyTopY + 13.5, {
     size: 7.5,
@@ -479,8 +642,8 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
 
   // Draw Buyer Card
   const buyerX = MARGIN_L + cardW + gap;
-  page.rectFillStroke(buyerX, partyTopY, cardW, partyCardH, COLOR_WHITE, COLOR_BORDER, 0.75);
   page.rectFill(buyerX + 0.5, partyTopY + 0.5, cardW - 1, 20, COLOR_LAVENDER_BG);
+  page.rectStroke(buyerX, partyTopY, cardW, partyCardH, COLOR_BORDER, 0.75);
   page.line(buyerX, partyTopY + 20.5, buyerX + cardW, partyTopY + 20.5, COLOR_BORDER, 0.5);
   page.text('BILL TO - BUYER', buyerX + 10, partyTopY + 13.5, {
     size: 7.5,
@@ -533,7 +696,6 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
 
   if (input.items.length === 0) {
     const emptyH = 28;
-    page.rectFill(MARGIN_L, cursorY, CONTENT_W, emptyH, COLOR_WHITE);
     page.text('No line items recorded on this procurement order.', colDescX, cursorY + 17, {
       size: 9,
       italic: true,
@@ -542,7 +704,7 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
     page.line(MARGIN_L, cursorY + emptyH, MARGIN_L + CONTENT_W, cursorY + emptyH, COLOR_BORDER, 0.6);
     cursorY += emptyH;
   } else {
-    input.items.forEach((item, idx) => {
+    input.items.forEach((item) => {
       const nameLines = wrapText(item.offeringName || 'Item', colDescW, 9, true);
       const subParts: string[] = [];
       if (item.sku) subParts.push(`SKU: ${item.sku}`);
@@ -550,16 +712,11 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
       const subText = subParts.join(' - ');
       const subLines = subText ? wrapText(subText, colDescW, 7.8, false) : [];
 
-      const textLineCount = nameLines.length + subLines.length;
       const rowH = Math.max(24, 10 + nameLines.length * 11.5 + subLines.length * 10 + 6);
 
       if (cursorY + rowH > MAX_CONTENT_Y) {
         page = startNewPage();
         cursorY = drawItemsTableHeader(page, 48);
-      }
-
-      if (idx % 2 === 1) {
-        page.rectFill(MARGIN_L, cursorY, CONTENT_W, rowH, COLOR_SURFACE_ALT);
       }
 
       let lineY = cursorY + 15;
@@ -640,7 +797,7 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   const rightX = MARGIN_L + leftW + 14;
 
   // Left: Payment Information Card
-  page.rectFillStroke(MARGIN_L, blockTopY, leftW, lowerSectionH, COLOR_SURFACE_ALT, COLOR_BORDER, 0.75);
+  page.rectStroke(MARGIN_L, blockTopY, leftW, lowerSectionH, COLOR_BORDER, 0.75);
   page.text('PAYMENT INFORMATION', MARGIN_L + 10, blockTopY + 15, {
     size: 7.8,
     bold: true,
@@ -695,7 +852,7 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   }
 
   // Right: Financial Summary Box
-  page.rectFillStroke(rightX, blockTopY, rightW, lowerSectionH, COLOR_WHITE, COLOR_BORDER, 0.75);
+  page.rectStroke(rightX, blockTopY, rightW, lowerSectionH, COLOR_BORDER, 0.75);
   let sumY = blockTopY + 18;
   summaryRows.forEach((row) => {
     if (row.highlight) {
@@ -734,7 +891,7 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   // =========================================================================
   if (noteLines.length > 0) {
     cursorY += 12;
-    page.rectFillStroke(MARGIN_L, cursorY, CONTENT_W, notesCardH, COLOR_WHITE, COLOR_BORDER, 0.75);
+    page.rectStroke(MARGIN_L, cursorY, CONTENT_W, notesCardH, COLOR_BORDER, 0.75);
     page.text('NOTES & INSTRUCTIONS', MARGIN_L + 10, cursorY + 14, {
       size: 7.5,
       bold: true,
@@ -768,61 +925,119 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   });
 
   // =========================================================================
-  // 7. ASSEMBLE MULTI-PAGE PDF 1.4 DOCUMENT
+  // 7. ASSEMBLE MULTI-PAGE PDF 1.4 DOCUMENT (Binary-safe Buffer assembly)
   // =========================================================================
-  // Object IDs:
+  // Fixed object IDs:
   // 1: Catalog
   // 2: Pages
-  // 3: Font F1 (Helvetica)
-  // 4: Font F2 (Helvetica-Bold)
-  // 5: Font F3 (Helvetica-Oblique)
-  // 6..: Pairs of (Page object, Content stream object)
-  const objects: string[] = [];
-  const pageObjIds: number[] = [];
+  // 3: Font /F1 (Helvetica)
+  // 4: Font /F2 (Helvetica-Bold)
+  // 5: Font /F3 (Helvetica-Oblique)
+  // 6: ExtGState /GS1 (5.5% opacity for watermark)
+  // 7: (optional) Image /SMask for logo alpha
+  // 8: (optional) Image /Im1 for logo RGB
+  const hasLogo = Boolean(logo);
+  const smaskObjId = hasLogo && logo!.alphaCompressed ? 7 : null;
+  const imgObjId = hasLogo ? (smaskObjId ? 8 : 7) : null;
+  const firstPageObjId = imgObjId ? imgObjId + 1 : 7;
 
-  for (let i = 0; i < pages.length; i += 1) {
-    pageObjIds.push(6 + i * 2);
+  const pageObjIds = pages.map((_, idx) => firstPageObjId + idx * 2);
+
+  const objectBuffers: Buffer[] = [];
+  objectBuffers.push(Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'utf8'));
+  objectBuffers.push(
+    Buffer.from(
+      `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>\nendobj\n`,
+      'utf8',
+    ),
+  );
+  objectBuffers.push(
+    Buffer.from(
+      '3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n',
+      'utf8',
+    ),
+  );
+  objectBuffers.push(
+    Buffer.from(
+      '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n',
+      'utf8',
+    ),
+  );
+  objectBuffers.push(
+    Buffer.from(
+      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>\nendobj\n',
+      'utf8',
+    ),
+  );
+  objectBuffers.push(
+    Buffer.from('6 0 obj\n<< /Type /ExtGState /ca 0.055 /CA 0.055 >>\nendobj\n', 'utf8'),
+  );
+
+  if (logo && imgObjId) {
+    if (logo.alphaCompressed && smaskObjId) {
+      objectBuffers.push(
+        Buffer.concat([
+          Buffer.from(
+            `${smaskObjId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${logo.alphaCompressed.length} >>\nstream\n`,
+            'utf8',
+          ),
+          logo.alphaCompressed,
+          Buffer.from('\nendstream\nendobj\n', 'utf8'),
+        ]),
+      );
+    }
+
+    const smaskRef = smaskObjId ? ` /SMask ${smaskObjId} 0 R` : '';
+    objectBuffers.push(
+      Buffer.concat([
+        Buffer.from(
+          `${imgObjId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode${smaskRef} /Length ${logo.rgbCompressed.length} >>\nstream\n`,
+          'utf8',
+        ),
+        logo.rgbCompressed,
+        Buffer.from('\nendstream\nendobj\n', 'utf8'),
+      ]),
+    );
   }
 
-  objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-  objects.push(
-    `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>\nendobj\n`,
-  );
-  objects.push(
-    '3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n',
-  );
-  objects.push(
-    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n',
-  );
-  objects.push(
-    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>\nendobj\n',
-  );
-
+  const xObjectRes = imgObjId ? ` /XObject << /Im1 ${imgObjId} 0 R >>` : '';
   pages.forEach((p, idx) => {
-    const pageId = 6 + idx * 2;
+    const pageId = firstPageObjId + idx * 2;
     const contentId = pageId + 1;
-    const stream = p.ops.join('\n');
-    objects.push(
-      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,
+    const streamBuf = Buffer.from(p.ops.join('\n'), 'utf8');
+    objectBuffers.push(
+      Buffer.from(
+        `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> /ExtGState << /GS1 6 0 R >>${xObjectRes} >> /Contents ${contentId} 0 R >>\nendobj\n`,
+        'utf8',
+      ),
     );
-    objects.push(
-      `${contentId} 0 obj\n<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    objectBuffers.push(
+      Buffer.concat([
+        Buffer.from(`${contentId} 0 obj\n<< /Length ${streamBuf.length} >>\nstream\n`, 'utf8'),
+        streamBuf,
+        Buffer.from('\nendstream\nendobj\n', 'utf8'),
+      ]),
     );
   });
 
-  let pdf = '%PDF-1.4\n';
+  const parts: Buffer[] = [Buffer.from('%PDF-1.4\n', 'utf8')];
+  let byteOffset = parts[0].length;
   const offsets: number[] = [0];
-  for (const obj of objects) {
-    offsets.push(Buffer.byteLength(pdf, 'utf8'));
-    pdf += obj;
-  }
-  const xrefStart = Buffer.byteLength(pdf, 'utf8');
-  pdf += `xref\n0 ${objects.length + 1}\n`;
-  pdf += '0000000000 65535 f \n';
-  for (let i = 1; i <= objects.length; i += 1) {
-    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
 
-  return Buffer.from(pdf, 'utf8');
+  for (const objBuf of objectBuffers) {
+    offsets.push(byteOffset);
+    parts.push(objBuf);
+    byteOffset += objBuf.length;
+  }
+
+  const xrefStart = byteOffset;
+  let xref = `xref\n0 ${objectBuffers.length + 1}\n`;
+  xref += '0000000000 65535 f \n';
+  for (let i = 1; i <= objectBuffers.length; i += 1) {
+    xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  xref += `trailer\n<< /Size ${objectBuffers.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  parts.push(Buffer.from(xref, 'utf8'));
+
+  return Buffer.concat(parts);
 }
