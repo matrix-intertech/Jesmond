@@ -91,6 +91,11 @@ export function middleware(request: NextRequest) {
       return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
     }
 
+    if (pathname === '/buyer' || pathname.startsWith('/buyer/')) {
+      url.pathname = pathname.replace(/^\/buyer/, '/portal/buyer');
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+    }
+
     if (pathname === '/food') {
       url.pathname = '/portal/business/orders';
       return NextResponse.rewrite(url, { request: { headers: requestHeaders } });

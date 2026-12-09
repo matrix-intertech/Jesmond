@@ -1,7 +1,7 @@
 // apps/web/components/layout/Sidebar.tsx
 "use client";
 import { ReactNode } from "react";
-import { Activity, FileText, MessageCircle, Receipt, Shield, Users } from "lucide-react";
+import { Activity, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, Users } from "lucide-react";
 
 import Link from "next/link";
 import Image from "next/image";
@@ -42,6 +42,8 @@ interface NavItem {
   requiresVendorAccount?: boolean;
   requiresVendorSubscriptionsEnabled?: boolean;
   requiredVendorPermission?: string;
+  isBuyerWorkspaceItem?: boolean;
+  requiredBuyerPermission?: string;
 }
 
 const navConfig: NavItem[] = [
@@ -1260,6 +1262,34 @@ const navConfig: NavItem[] = [
     ),
     roles: ["ORG_STAFF"],
   },
+  // Buyer Marketplace Workspace Navigation (/buyer/*)
+  {
+    href: "/buyer",
+    label: "Buyer Overview",
+    section: "overview",
+    isBuyerWorkspaceItem: true,
+    requiredBuyerPermission: "buyer.marketplace.view",
+    icon: <LayoutDashboard className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/buyer/discover",
+    label: "Discover Suppliers",
+    section: "operations",
+    isBuyerWorkspaceItem: true,
+    requiredBuyerPermission: "buyer.marketplace.view",
+    icon: <Compass className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/buyer/saved-suppliers",
+    label: "Saved Suppliers",
+    section: "operations",
+    isBuyerWorkspaceItem: true,
+    requiredBuyerPermission: "buyer.marketplace.view",
+    icon: <Heart className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
 ];
 
 interface SidebarProps {
@@ -1309,8 +1339,31 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
     setOpen(false);
   }, [pathname]);
 
+  const isBuyerRoute =
+    pathname === "/buyer" ||
+    pathname?.startsWith("/buyer/") ||
+    pathname?.startsWith("/portal/buyer");
+
   const visibleItems = navConfig.filter((i) => {
     if (!i.roles.includes(role as any)) return false;
+
+    if (isBuyerRoute) {
+      if (!i.isBuyerWorkspaceItem) return false;
+      if (i.requiredBuyerPermission) {
+        const userPerms = user?.permissions || [];
+        if (
+          user?.orgRole === "ADMIN" ||
+          userPerms.includes("*") ||
+          userPerms.includes("buyer.*")
+        ) {
+          return true;
+        }
+        return userPerms.includes(i.requiredBuyerPermission);
+      }
+      return true;
+    }
+
+    if (i.isBuyerWorkspaceItem) return false;
 
     if (
       role === "ADMIN" &&
@@ -1509,11 +1562,19 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
             const isActive =
               pathname === item.href ||
               (item.href === "/vendor" && pathname === "/portal/vendor") ||
+              (item.href === "/buyer" && pathname === "/portal/buyer") ||
+              (item.href === "/buyer/discover" &&
+                (pathname === "/portal/buyer/discover" ||
+                  pathname?.startsWith("/buyer/suppliers/") ||
+                  pathname?.startsWith("/portal/buyer/suppliers/"))) ||
+              (item.href === "/buyer/saved-suppliers" &&
+                pathname === "/portal/buyer/saved-suppliers") ||
               (isSettingsItem && !!pathname?.startsWith("/settings/")) ||
               (item.href !== "/admin" &&
                 item.href !== "/portal" &&
                 item.href !== "/student" &&
                 item.href !== "/vendor" &&
+                item.href !== "/buyer" &&
                 !isSettingsItem &&
                 !!pathname?.startsWith(`${item.href}/`));
             return (

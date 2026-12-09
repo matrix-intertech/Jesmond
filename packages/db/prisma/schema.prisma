@@ -139,6 +139,7 @@ model User {
   vendorMessageReadStates         VendorMessageReadState[]          @relation("VendorMessageReadUser")
   vendorEmployeeMemberships       VendorEmployee[]                  @relation("VendorEmployeeUser")
   invitedVendorEmployees          VendorEmployee[]                  @relation("VendorEmployeeInviter")
+  buyerSavedSuppliersCreated      BuyerSavedSupplier[]              @relation("BuyerSavedSupplierAuthor")
 
   @@index([email])
   @@index([phone])
@@ -237,6 +238,7 @@ model Organization {
   buyerVendorConversations    VendorConversation[]        @relation("BuyerVendorConversations")
   sentVendorMessages          VendorMessage[]             @relation("VendorMessageSenderOrg")
   buyerVendorInvoices         VendorInvoice[]             @relation("BuyerVendorInvoices")
+  buyerSavedSuppliers         BuyerSavedSupplier[]        @relation("BuyerSavedSuppliers")
 
   @@index([abn])
   @@index([isPubliclyVisible])
@@ -2461,6 +2463,7 @@ enum VerificationMethod {
 enum AbnExemptionStatus {
   NOT_REQUESTED
   PENDING_REVIEW
+  MORE_INFO_REQUIRED
   APPROVED
   REJECTED
 }
@@ -3099,6 +3102,7 @@ model VendorAccount {
   invoices             VendorInvoice[]
   vendorRoles          VendorRole[]
   employees            VendorEmployee[]
+  savedByBuyers        BuyerSavedSupplier[]
 
   @@unique([id, organizationId])
   @@index([status])
@@ -3165,6 +3169,7 @@ model VendorBusinessProfile {
   reviews          VendorReview[]
   conversations    VendorConversation[]
   invoices         VendorInvoice[]
+  savedByBuyers    BuyerSavedSupplier[]
 
   @@unique([id, vendorAccountId])
   @@index([vendorAccountId, isActive])
@@ -3336,6 +3341,7 @@ model VendorOffering {
 
   @@index([vendorAccountId, isActive, status])
   @@index([profileId, isActive, status])
+  @@index([status, isActive, deletedAt])
   @@index([categoryId])
 }
 
@@ -4348,4 +4354,24 @@ model VendorEmployeeBranch {
 
   @@unique([vendorEmployeeId, locationId])
   @@index([locationId])
+}
+
+model BuyerSavedSupplier {
+  id                  String                 @id @default(uuid())
+  buyerOrganizationId String
+  buyerOrganization   Organization           @relation("BuyerSavedSuppliers", fields: [buyerOrganizationId], references: [id], onDelete: Cascade)
+  vendorAccountId     String
+  vendorAccount       VendorAccount          @relation(fields: [vendorAccountId], references: [id], onDelete: Cascade)
+  profileId           String?
+  profile             VendorBusinessProfile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  savedByUserId       String
+  savedByUser         User                   @relation("BuyerSavedSupplierAuthor", fields: [savedByUserId], references: [id], onDelete: Cascade)
+  notes               String?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  @@unique([buyerOrganizationId, vendorAccountId])
+  @@index([buyerOrganizationId, createdAt(sort: Desc)])
+  @@index([vendorAccountId])
+  @@index([profileId])
 }

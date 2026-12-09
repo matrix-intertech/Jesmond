@@ -72,6 +72,10 @@ export default function PortalLayoutClient({
       pathname === "/vendor" ||
       pathname.startsWith("/vendor/") ||
       pathname.startsWith("/portal/vendor");
+    const isBuyerRoute =
+      pathname === "/buyer" ||
+      pathname.startsWith("/buyer/") ||
+      pathname.startsWith("/portal/buyer");
     const isSharedOrgManagementRoute =
       pathname === "/portal/retail/business" ||
       pathname.startsWith("/portal/retail/business/") ||
@@ -110,7 +114,7 @@ export default function PortalLayoutClient({
 
     if (
       (isAppointmentBusiness || isVehicleRentalBusiness) &&
-      (isAccommodationRoute || isRetailRoute || isFoodRoute)
+      (isAccommodationRoute || isRetailRoute || isFoodRoute || (isVehicleRentalBusiness && isBuyerRoute))
     ) {
       router.replace(targetDashboard);
       return false;

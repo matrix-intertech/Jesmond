@@ -401,12 +401,12 @@ export async function seedDemoVendor(options?: {
         name: 'Jesmond Demo Buyer Hospitality (DEMO)',
         type: OrgType.RETAIL,
         businessCategory: BusinessCategory.RETAIL,
-        status: OrgStatus.PENDING,
+        status: OrgStatus.VERIFIED,
         isPubliclyVisible: false,
         deletedAt: null,
         settings: {
           isDemo: true,
-          demoPurpose: 'Demo buyer organization for Vendor Payments & Orders',
+          demoPurpose: 'Demo buyer organization for Buyer Marketplace & Vendor Payments',
         },
       },
       create: {
@@ -414,11 +414,11 @@ export async function seedDemoVendor(options?: {
         name: 'Jesmond Demo Buyer Hospitality (DEMO)',
         type: OrgType.RETAIL,
         businessCategory: BusinessCategory.RETAIL,
-        status: OrgStatus.PENDING,
+        status: OrgStatus.VERIFIED,
         isPubliclyVisible: false,
         settings: {
           isDemo: true,
-          demoPurpose: 'Demo buyer organization for Vendor Payments & Orders',
+          demoPurpose: 'Demo buyer organization for Buyer Marketplace & Vendor Payments',
         },
       },
     });
@@ -447,6 +447,45 @@ export async function seedDemoVendor(options?: {
         role: UserRole.ORG_STAFF,
         accountStatus: AccountStatus.ACTIVE,
         emailVerified: true,
+      },
+    });
+
+    await tx.orgStaff.upsert({
+      where: {
+        userId_organizationId: {
+          userId: buyerUser.id,
+          organizationId: buyerOrganization.id,
+        },
+      },
+      update: {
+        role: UserRole.ORG_STAFF,
+        permissions: ['buyer.marketplace.view', 'buyer.saved_suppliers.manage'],
+        deletedAt: null,
+      },
+      create: {
+        userId: buyerUser.id,
+        organizationId: buyerOrganization.id,
+        role: UserRole.ORG_STAFF,
+        permissions: ['buyer.marketplace.view', 'buyer.saved_suppliers.manage'],
+      },
+    });
+
+    await tx.buyerSavedSupplier.upsert({
+      where: {
+        buyerOrganizationId_vendorAccountId: {
+          buyerOrganizationId: buyerOrganization.id,
+          vendorAccountId: vendorAccount.id,
+        },
+      },
+      update: {
+        profileId: profile.id,
+      },
+      create: {
+        buyerOrganizationId: buyerOrganization.id,
+        vendorAccountId: vendorAccount.id,
+        profileId: profile.id,
+        savedByUserId: buyerUser.id,
+        notes: 'Primary wholesale beverage and supplies partner',
       },
     });
 

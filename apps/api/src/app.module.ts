@@ -34,6 +34,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { notificationBullOptions } from './modules/notifications/notification-process-mode';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { VendorModule } from './modules/vendor/vendor.module';
+import { BuyerModule } from './modules/buyer/buyer.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 
 @Module({
@@ -95,6 +96,7 @@ import { SubscriptionsModule } from './modules/subscriptions/subscriptions.modul
     NotificationsModule,
     OnboardingModule,
     VendorModule,
+    BuyerModule,
   ],
   controllers: [AppController],
   providers: [AppService],
