@@ -423,6 +423,20 @@ export async function seedDemoVendor(options?: {
       },
     });
 
+    // Safety check: refuse to overwrite any non-demo user holding demo-buyer@jesmond.demo
+    const existingBuyerByEmail = await tx.user.findUnique({
+      where: { email: 'demo-buyer@jesmond.demo' },
+      select: { id: true, email: true },
+    });
+    if (
+      existingBuyerByEmail &&
+      existingBuyerByEmail.id !== DEMO_VENDOR_IDS.BUYER_USER_ID
+    ) {
+      throw new Error(
+        `Refusing to overwrite existing non-demo user (${existingBuyerByEmail.email}) with id ${existingBuyerByEmail.id}.`,
+      );
+    }
+
     const buyerPasswordHash = await bcrypt.hash(
       crypto.randomBytes(24).toString('base64url'),
       10,

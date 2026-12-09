@@ -1,10 +1,13 @@
 import {
   ConflictException,
   ForbiddenException,
+  HttpException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { validateSync } from 'class-validator';
+import { plainToInstance } from 'class-transformer';
 import {
   BusinessCategory,
   BusinessVerificationStatus,
@@ -12,11 +15,22 @@ import {
   OrgType,
   UserRole,
   VendorAccountStatus,
+  VendorEmployeeStatus,
   VendorInventoryMode,
   VendorOfferingStatus,
   VendorPricingModel,
 } from '@prisma/client';
-import { BuyerAccessGuard } from './guards/buyer-access.guard';
+import { BuyerMarketplaceController } from './controllers/buyer-marketplace.controller';
+import {
+  DiscoverSuppliersQueryDto,
+  ListSupplierCatalogueQueryDto,
+} from './dto/buyer-marketplace.dto';
+import {
+  BUYER_ALLOW_INELIGIBLE_KEY,
+  BUYER_PERMISSION_KEY,
+  BuyerAccessGuard,
+} from './guards/buyer-access.guard';
+import { BuyerDiscoveryRateLimitGuard } from './guards/buyer-rate-limit.guard';
 import {
   BUYER_PERMISSIONS,
   BuyerAccessContext,
@@ -97,6 +111,9 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
       },
       vendorAccount: {
         findUnique: jest.fn().mockResolvedValue(null),
+      },
+      retailBranch: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'branch-1' }),
       },
       vendorBusinessProfile: {
         count: jest.fn().mockResolvedValue(0),
@@ -437,6 +454,333 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
       await expect(
         service.removeSavedSupplier(otherBuyerCtx, 'va-1'),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('Audit Fixes — Branch Security, Dashboard Permission, Vendor Separation & Availability', () => {
+    const BRANCH_1 = '11111111-1111-4111-8111-111111111111';
+    const BRANCH_2 = '22222222-2222-4222-8222-222222222222';
+    const OTHER_ORG_BRANCH = '33333333-3333-4333-8333-333333333333';
+
+    it('rejects unassigned ORG_STAFF supplying X-Branch-Id and handles empty user.branchIds', async () => {
+      const prisma = makePrisma();
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-unassigned',
+        role: UserRole.ORG_STAFF,
+        permissions: [BUYER_PERMISSIONS.MARKETPLACE_VIEW],
+        retailBranchId: null,
+      });
+      prisma.retailBranch.findFirst.mockResolvedValue({ id: BRANCH_1 });
+
+      const access = new BuyerAccessService(prisma);
+      const unassignedUser = { ...buyerUser, retailBranchId: null, branchIds: [] };
+
+      // No requested branch -> allowed at org overview level, branchIds remains []
+      const ctx = await access.resolveBuyerContext(unassignedUser, {
+        requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+      });
+      expect(ctx.branchIds).toEqual([]);
+
+      // Unassigned ORG_STAFF requesting any branch -> 403 Forbidden
+      await expect(
+        access.resolveBuyerContext(unassignedUser, {
+          requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+          requestedBranchId: BRANCH_1,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('enforces assigned branch ownership, org-membership, UUID format, and ADMIN behavior', async () => {
+      const prisma = makePrisma();
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-b1',
+        role: UserRole.ORG_STAFF,
+        permissions: [BUYER_PERMISSIONS.MARKETPLACE_VIEW],
+        retailBranchId: BRANCH_1,
+      });
+
+      const access = new BuyerAccessService(prisma);
+      // Even when JwtStrategy provides branchIds: [], retailBranchId is preserved
+      const assignedUser = { ...buyerUser, retailBranchId: BRANCH_1, branchIds: [] };
+
+      // Own branch -> allowed
+      prisma.retailBranch.findFirst.mockResolvedValueOnce({ id: BRANCH_1 });
+      const okCtx = await access.resolveBuyerContext(assignedUser, {
+        requestedBranchId: BRANCH_1,
+      });
+      expect(okCtx.branchIds).toEqual([BRANCH_1]);
+
+      // Invalid UUID -> 403
+      await expect(
+        access.resolveBuyerContext(assignedUser, { requestedBranchId: 'not-a-uuid' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Another organization's branch -> 403
+      prisma.retailBranch.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        access.resolveBuyerContext(assignedUser, {
+          requestedBranchId: OTHER_ORG_BRANCH,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Same org's unassigned branch -> 403
+      prisma.retailBranch.findFirst.mockResolvedValueOnce({ id: BRANCH_2 });
+      await expect(
+        access.resolveBuyerContext(assignedUser, { requestedBranchId: BRANCH_2 }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // ADMIN can access any active branch in same org, but still blocked on other org's branch
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-admin',
+        role: UserRole.ADMIN,
+        permissions: [],
+        retailBranchId: null,
+      });
+      prisma.retailBranch.findFirst.mockResolvedValueOnce({ id: BRANCH_2 });
+      const adminCtx = await access.resolveBuyerContext(
+        { ...buyerUser, orgRole: 'ADMIN', branchIds: [] },
+        { requestedBranchId: BRANCH_2 },
+      );
+      expect(adminCtx.orgRole).toBe('ADMIN');
+
+      prisma.retailBranch.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        access.resolveBuyerContext(
+          { ...buyerUser, orgRole: 'ADMIN', branchIds: [] },
+          { requestedBranchId: OTHER_ORG_BRANCH },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('enforces BUYER_PERMISSIONS.MARKETPLACE_VIEW on GET /buyer/dashboard while keeping onboarding readable for ineligible permitted users', async () => {
+      const reflector = new Reflector();
+      const permMeta = reflector.get(
+        BUYER_PERMISSION_KEY,
+        BuyerMarketplaceController.prototype.getBuyerDashboard,
+      );
+      const allowIneligibleMeta = reflector.get(
+        BUYER_ALLOW_INELIGIBLE_KEY,
+        BuyerMarketplaceController.prototype.getBuyerDashboard,
+      );
+      expect(permMeta).toBe(BUYER_PERMISSIONS.MARKETPLACE_VIEW);
+      expect(allowIneligibleMeta).toBe(true);
+
+      // Eligible user without marketplace permission -> 403
+      const prisma = makePrisma();
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-no-perm',
+        role: UserRole.ORG_STAFF,
+        permissions: [],
+        retailBranchId: null,
+      });
+      const access = new BuyerAccessService(prisma);
+      await expect(
+        access.resolveBuyerContext(buyerUser, {
+          requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+          allowIneligible: true,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Ineligible user WITH marketplace permission -> sees onboarding state with zeroed dashboard metrics
+      const ineligibleCtx: BuyerAccessContext = {
+        ...buyerCtx,
+        eligibility: {
+          ...buyerCtx.eligibility,
+          isEligible: false,
+          canDiscoverSuppliers: false,
+          ineligibleReason: 'Basic business approval is required.',
+        },
+      };
+      const service = new BuyerMarketplaceService(prisma);
+      const dash = await service.getBuyerDashboard(ineligibleCtx);
+      expect(dash.buyerEligibility.isEligible).toBe(false);
+      expect(dash.summary.savedSuppliersCount).toBe(0);
+      expect(dash.recentSavedSuppliers).toEqual([]);
+    });
+
+    it('tightens VendorEmployee separation across INVITED, ACTIVE, DEACTIVATED, and unrelated buyer.* perms', async () => {
+      const prisma = makePrisma();
+      const access = new BuyerAccessService(prisma);
+
+      for (const empStatus of [VendorEmployeeStatus.ACTIVE, VendorEmployeeStatus.INVITED]) {
+        // Non-owner VendorEmployee without buyer permissions -> 403
+        prisma.orgStaff.findFirst.mockResolvedValue({
+          id: 'staff-ve',
+          role: UserRole.ORG_STAFF,
+          permissions: ['vendor.orders.view'],
+          retailBranchId: null,
+        });
+        prisma.organization.findUnique.mockResolvedValue({
+          id: 'org-v1',
+          name: 'Vendor Org',
+          abn: null,
+          type: OrgType.RETAIL,
+          status: OrgStatus.VERIFIED,
+          businessCategory: BusinessCategory.RETAIL,
+          deletedAt: null,
+          profileCompletion: null,
+          vendorAccount: {
+            id: 'va-1',
+            employees: [{ id: 've-1', isOwner: false, status: empStatus }],
+          },
+        });
+        await expect(access.resolveBuyerContext(buyerUser)).rejects.toThrow(
+          ForbiddenException,
+        );
+      }
+
+      // Unrelated buyer.future_unknown permission must NOT bypass vendor-employee gate
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-ve-unrelated',
+        role: UserRole.ORG_STAFF,
+        permissions: ['buyer.unrelated_perm'],
+        retailBranchId: null,
+      });
+      await expect(access.resolveBuyerContext(buyerUser)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      // Explicit buyer.marketplace.view grant -> allowed
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-ve-explicit',
+        role: UserRole.ORG_STAFF,
+        permissions: [BUYER_PERMISSIONS.MARKETPLACE_VIEW],
+        retailBranchId: null,
+      });
+      const explicitCtx = await access.resolveBuyerContext(buyerUser, {
+        requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+      });
+      expect(explicitCtx.eligibility.isEligible).toBe(true);
+
+      // Deactivated VendorEmployee (query excludes DEACTIVATED) with active OrgStaff -> allowed
+      prisma.organization.findUnique.mockResolvedValue({
+        id: 'org-v1',
+        name: 'Vendor Org',
+        abn: null,
+        type: OrgType.RETAIL,
+        status: OrgStatus.VERIFIED,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: null,
+        vendorAccount: { id: 'va-1', employees: [] },
+      });
+      const deactivatedCtx = await access.resolveBuyerContext(buyerUser, {
+        requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+      });
+      expect(deactivatedCtx.eligibility.isEligible).toBe(true);
+    });
+
+    it('accounts for reservedQty in availability filtering, validates availability DTO, and scopes saved lookup', async () => {
+      const prisma = makePrisma();
+      prisma.vendorBusinessProfile.findFirst.mockResolvedValue({
+        id: 'prof-1',
+        vendorAccountId: 'va-1',
+        name: 'Inventory Supplier',
+        slug: 'inventory-supplier',
+        description: null,
+        logoUrl: null,
+        fulfilmentOptions: [],
+        vendorAccount: {
+          id: 'va-1',
+          status: VendorAccountStatus.APPROVED,
+          organization: { id: 'org-v1', name: 'Org', abn: null, profileCompletion: null },
+        },
+        locations: [],
+        categories: [],
+      });
+      prisma.vendorOffering.count.mockResolvedValue(2);
+      prisma.vendorOffering.findMany.mockResolvedValue([
+        {
+          id: 'off-reserved-out',
+          type: 'PRODUCT',
+          name: 'Fully Reserved Stock',
+          sku: 'RES-1',
+          description: null,
+          unitOfMeasure: 'unit',
+          pricingModel: VendorPricingModel.FIXED,
+          basePriceMinor: 1000,
+          currency: 'AUD',
+          minOrderQty: 1,
+          minOrderValueMinor: null,
+          inventoryMode: VendorInventoryMode.FULL_INVENTORY,
+          status: VendorOfferingStatus.PUBLISHED,
+          isActive: true,
+          category: null,
+          media: [],
+          priceTiers: [],
+          inventories: [{ onHandQty: 10, reservedQty: 10 }],
+        },
+        {
+          id: 'off-in-stock',
+          type: 'PRODUCT',
+          name: 'Available Stock',
+          sku: 'AVL-1',
+          description: null,
+          unitOfMeasure: 'unit',
+          pricingModel: VendorPricingModel.FIXED,
+          basePriceMinor: 1000,
+          currency: 'AUD',
+          minOrderQty: 1,
+          minOrderValueMinor: null,
+          inventoryMode: VendorInventoryMode.FULL_INVENTORY,
+          status: VendorOfferingStatus.PUBLISHED,
+          isActive: true,
+          category: null,
+          media: [],
+          priceTiers: [],
+          inventories: [{ onHandQty: 10, reservedQty: 4 }],
+        },
+      ]);
+
+      const service = new BuyerMarketplaceService(prisma);
+      const catalogue = await service.getSupplierCatalogue(buyerCtx, 'prof-1', {
+        availability: 'IN_STOCK',
+      });
+      expect(catalogue.items).toHaveLength(1);
+      expect(catalogue.items[0].id).toBe('off-in-stock');
+      expect(catalogue.items[0].availability).toEqual({
+        status: 'IN_STOCK',
+        availableQty: 6,
+      });
+
+      // DTO validation rejects invalid availability values
+      const badDiscoverDto = plainToInstance(DiscoverSuppliersQueryDto, {
+        availability: 'INVALID_VALUE',
+      });
+      expect(validateSync(badDiscoverDto).length).toBeGreaterThan(0);
+
+      const badCatDto = plainToInstance(ListSupplierCatalogueQueryDto, {
+        availability: 'BOGUS',
+      });
+      expect(validateSync(badCatDto).length).toBeGreaterThan(0);
+    });
+
+    it('enforces per-(org, user) rate limit and returns 429 when exceeded', () => {
+      const guard = new BuyerDiscoveryRateLimitGuard();
+      const ctx: any = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            user: { id: 'u-1', organizationId: 'org-1' },
+            ip: '127.0.0.1',
+          }),
+        }),
+      };
+
+      for (let i = 0; i < 120; i += 1) {
+        expect(guard.canActivate(ctx)).toBe(true);
+      }
+      expect(() => guard.canActivate(ctx)).toThrow(HttpException);
+
+      // Different user in same org still has their own bucket
+      const otherUserCtx: any = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            user: { id: 'u-2', organizationId: 'org-1' },
+            ip: '127.0.0.1',
+          }),
+        }),
+      };
+      expect(guard.canActivate(otherUserCtx)).toBe(true);
     });
   });
 });

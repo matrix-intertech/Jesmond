@@ -40,6 +40,7 @@ export default function BuyerSavedSuppliersPage() {
   const [loading, setLoading] = useState(true);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadSaved = useCallback(async () => {
     setLoading(true);
@@ -67,7 +68,9 @@ export default function BuyerSavedSuppliersPage() {
   }, [loadSaved]);
 
   const removeSupplier = async (vendorAccountId: string) => {
+    if (removingId) return;
     setRemovingId(vendorAccountId);
+    setActionError(null);
     try {
       const res = await fetch(
         `${getApiUrl()}/api/v1/buyer/saved-suppliers/${vendorAccountId}`,
@@ -77,11 +80,15 @@ export default function BuyerSavedSuppliersPage() {
           credentials: "include",
         },
       );
-      if (res.ok) {
-        setItems((prev) =>
-          prev.filter((item) => item.vendorAccountId !== vendorAccountId),
-        );
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.message || "Failed to remove saved supplier.");
       }
+      setItems((prev) =>
+        prev.filter((item) => item.vendorAccountId !== vendorAccountId),
+      );
+    } catch (err: any) {
+      setActionError(err?.message || "Unable to remove saved supplier.");
     } finally {
       setRemovingId(null);
     }
@@ -92,7 +99,7 @@ export default function BuyerSavedSuppliersPage() {
       <div className="rounded-2xl border border-border-subtle bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-ink">Saved Suppliers</h1>
+            <h1 className="text-2xl font-bold text-text-primary">Saved Suppliers</h1>
             <p className="mt-1 text-sm text-text-secondary">
               Suppliers bookmarked by your organization for quick catalogue access.
             </p>
@@ -106,6 +113,15 @@ export default function BuyerSavedSuppliersPage() {
           </Link>
         </div>
       </div>
+
+      {actionError && (
+        <div
+          className="rounded-2xl border border-red-200 bg-white p-4 text-sm text-red-700"
+          data-testid="saved-suppliers-action-error"
+        >
+          {actionError}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-2xl border border-red-200 bg-white p-6 text-sm text-red-700">
@@ -122,7 +138,7 @@ export default function BuyerSavedSuppliersPage() {
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border-subtle bg-white p-12 text-center">
           <Heart className="mx-auto h-10 w-10 text-rose-400" />
-          <h2 className="mt-3 text-base font-bold text-ink">
+          <h2 className="mt-3 text-base font-bold text-text-primary">
             No saved suppliers yet
           </h2>
           <p className="mt-1 text-sm text-text-secondary">
@@ -170,7 +186,7 @@ export default function BuyerSavedSuppliersPage() {
                         </div>
                       )}
                       <div className="min-w-0">
-                        <h2 className="truncate text-base font-bold text-ink">
+                        <h2 className="truncate text-base font-bold text-text-primary">
                           {item.name}
                         </h2>
                         <span className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-emerald-700">

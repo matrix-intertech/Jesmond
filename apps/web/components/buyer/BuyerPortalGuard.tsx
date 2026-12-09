@@ -149,7 +149,7 @@ export function BuyerPortalGuard({ children }: BuyerPortalGuardProps) {
             <ShieldAlert className="h-6 w-6" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-lg font-bold text-ink">
+            <h2 className="text-lg font-bold text-text-primary">
               Buyer Marketplace Access Restricted
             </h2>
             <p className="text-sm text-text-secondary">
@@ -181,7 +181,7 @@ export function BuyerPortalGuard({ children }: BuyerPortalGuardProps) {
             <AlertCircle className="h-6 w-6" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-lg font-bold text-ink">
+            <h2 className="text-lg font-bold text-text-primary">
               Business Approval Required for Supplier Discovery
             </h2>
             <p className="text-sm text-text-secondary">
@@ -191,7 +191,7 @@ export function BuyerPortalGuard({ children }: BuyerPortalGuardProps) {
             <div className="flex flex-wrap gap-3 pt-3">
               <Link
                 href="/buyer"
-                className="inline-flex items-center rounded-lg border border-border-subtle bg-white px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-muted"
+                className="inline-flex items-center rounded-lg border border-border-subtle bg-white px-4 py-2 text-sm font-semibold text-text-primary hover:bg-surface-muted"
               >
                 Buyer Overview
               </Link>

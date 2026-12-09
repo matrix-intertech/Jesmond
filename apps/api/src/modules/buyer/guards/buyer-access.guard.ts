@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   SetMetadata,
 } from '@nestjs/common';
@@ -20,6 +21,7 @@ export interface BuyerRequest {
   user?: any;
   headers: Record<string, string | string[] | undefined>;
   query?: Record<string, any>;
+  body?: Record<string, any>;
   buyerContext?: BuyerAccessContext;
 }
 
@@ -44,17 +46,23 @@ export class BuyerAccessGuard implements CanActivate {
     );
 
     const headerBranch = req.headers?.['x-branch-id'];
-    const requestedBranchId =
-      typeof headerBranch === 'string'
-        ? headerBranch
-        : typeof req.query?.branchId === 'string'
-          ? req.query.branchId
-          : undefined;
+    if (Array.isArray(headerBranch)) {
+      throw new ForbiddenException('Invalid X-Branch-Id header.');
+    }
+
+    const rawBranchId =
+      typeof headerBranch === 'string' && headerBranch.trim()
+        ? headerBranch.trim()
+        : typeof req.query?.branchId === 'string' && req.query.branchId.trim()
+          ? req.query.branchId.trim()
+          : typeof req.body?.branchId === 'string' && req.body.branchId.trim()
+            ? req.body.branchId.trim()
+            : undefined;
 
     req.buyerContext = await this.buyerAccess.resolveBuyerContext(req.user, {
       requiredPermission,
       allowIneligible,
-      requestedBranchId,
+      requestedBranchId: rawBranchId,
     });
 
     return true;

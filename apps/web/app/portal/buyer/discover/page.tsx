@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -60,11 +60,11 @@ const VERIFICATION_BADGE: Record<string, { label: string; cls: string }> = {
   },
   PENDING_REVIEW: {
     label: "PENDING REVIEW",
-    cls: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    cls: "bg-indigo-50 text-indigo-800 border-indigo-200",
   },
   ACTION_REQUIRED: {
     label: "ACTION REQUIRED",
-    cls: "bg-orange-50 text-orange-700 border-orange-200",
+    cls: "bg-orange-100 text-orange-700 border-orange-200",
   },
   NOT_SUBMITTED: {
     label: "UNVERIFIED",
@@ -72,7 +72,7 @@ const VERIFICATION_BADGE: Record<string, { label: string; cls: string }> = {
   },
 };
 
-export default function BuyerDiscoverPage() {
+function BuyerDiscoverContent() {
   const searchParams = useSearchParams();
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -106,6 +106,7 @@ export default function BuyerDiscoverPage() {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -193,7 +194,9 @@ export default function BuyerDiscoverPage() {
   }, [fetchSuppliers]);
 
   const toggleSave = async (supplier: DiscoverySupplier) => {
+    if (savingId) return;
     setSavingId(supplier.vendorAccountId);
+    setActionError(null);
     try {
       if (supplier.isSaved) {
         const res = await fetch(
@@ -204,15 +207,17 @@ export default function BuyerDiscoverPage() {
             credentials: "include",
           },
         );
-        if (res.ok) {
-          setItems((prev) =>
-            prev.map((s) =>
-              s.vendorAccountId === supplier.vendorAccountId
-                ? { ...s, isSaved: false }
-                : s,
-            ),
-          );
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.message || "Failed to remove saved supplier.");
         }
+        setItems((prev) =>
+          prev.map((s) =>
+            s.vendorAccountId === supplier.vendorAccountId
+              ? { ...s, isSaved: false }
+              : s,
+          ),
+        );
       } else {
         const res = await fetch(`${getApiUrl()}/api/v1/buyer/saved-suppliers`, {
           method: "POST",
@@ -223,16 +228,20 @@ export default function BuyerDiscoverPage() {
             profileId: supplier.profileId,
           }),
         });
-        if (res.ok) {
-          setItems((prev) =>
-            prev.map((s) =>
-              s.vendorAccountId === supplier.vendorAccountId
-                ? { ...s, isSaved: true }
-                : s,
-            ),
-          );
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.message || "Failed to save supplier.");
         }
+        setItems((prev) =>
+          prev.map((s) =>
+            s.vendorAccountId === supplier.vendorAccountId
+              ? { ...s, isSaved: true }
+              : s,
+          ),
+        );
       }
+    } catch (err: any) {
+      setActionError(err?.message || "Unable to update saved supplier.");
     } finally {
       setSavingId(null);
     }
@@ -271,14 +280,14 @@ export default function BuyerDiscoverPage() {
       <div className="rounded-2xl border border-border-subtle bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-ink">Discover B2B Suppliers</h1>
+            <h1 className="text-2xl font-bold text-text-primary">Discover B2B Suppliers</h1>
             <p className="mt-1 text-sm text-text-secondary">
               Search approved suppliers, compare published product catalogues, and filter by category or location.
             </p>
           </div>
           <Link
             href="/buyer/saved-suppliers"
-            className="inline-flex items-center gap-2 self-start rounded-xl border border-border-subtle bg-white px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-muted"
+            className="inline-flex items-center gap-2 self-start rounded-xl border border-border-subtle bg-white px-4 py-2 text-sm font-semibold text-text-primary hover:bg-surface-muted"
           >
             <Heart className="h-4 w-4 text-rose-500" />
             Saved Suppliers
@@ -294,7 +303,7 @@ export default function BuyerDiscoverPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by supplier name, product title, SKU, category, or keyword..."
-              className="w-full rounded-xl border border-border-subtle bg-white py-2.5 pl-10 pr-4 text-sm text-ink placeholder:text-text-secondary focus:border-primary focus:outline-none"
+              className="w-full rounded-xl border border-border-subtle bg-white py-2.5 pl-10 pr-4 text-sm text-text-primary placeholder:text-text-secondary focus:border-primary focus:outline-none"
             />
           </div>
 
@@ -306,7 +315,7 @@ export default function BuyerDiscoverPage() {
                 setCategoryId(e.target.value);
                 setPage(1);
               }}
-              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
             >
               <option value="">All Categories</option>
               {facets.categories.map((c) => (
@@ -326,7 +335,7 @@ export default function BuyerDiscoverPage() {
                 setSuburbId("");
                 setPage(1);
               }}
-              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
             >
               <option value="">All Countries</option>
               {facets.countries.map((c) => (
@@ -345,7 +354,7 @@ export default function BuyerDiscoverPage() {
                 setSuburbId("");
                 setPage(1);
               }}
-              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
             >
               <option value="">All States</option>
               {filteredStates.map((s) => (
@@ -363,7 +372,7 @@ export default function BuyerDiscoverPage() {
                 setSuburbId("");
                 setPage(1);
               }}
-              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
             >
               <option value="">All Cities</option>
               {filteredCities.map((c) => (
@@ -380,7 +389,7 @@ export default function BuyerDiscoverPage() {
                 setSuburbId(e.target.value);
                 setPage(1);
               }}
-              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
             >
               <option value="">All Suburbs</option>
               {filteredSuburbs.map((s) => (
@@ -397,7 +406,7 @@ export default function BuyerDiscoverPage() {
                 setVerificationStatus(e.target.value);
                 setPage(1);
               }}
-              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
             >
               <option value="">All Verification Statuses</option>
               <option value="VERIFIED">Verified</option>
@@ -413,7 +422,7 @@ export default function BuyerDiscoverPage() {
                 setAvailability(e.target.value);
                 setPage(1);
               }}
-              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+              className="rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
             >
               <option value="">Any Availability</option>
               <option value="AVAILABLE">Available / In Stock</option>
@@ -429,7 +438,7 @@ export default function BuyerDiscoverPage() {
                   setMinPrice(e.target.value);
                   setPage(1);
                 }}
-                className="w-1/2 rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+                className="w-1/2 rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
               />
               <input
                 type="number"
@@ -440,7 +449,7 @@ export default function BuyerDiscoverPage() {
                   setMaxPrice(e.target.value);
                   setPage(1);
                 }}
-                className="w-1/2 rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-ink"
+                className="w-1/2 rounded-xl border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary"
               />
             </div>
           </div>
@@ -462,6 +471,15 @@ export default function BuyerDiscoverPage() {
       </div>
 
       {/* Results */}
+      {actionError && (
+        <div
+          className="rounded-2xl border border-red-200 bg-white p-4 text-sm text-red-700"
+          data-testid="discover-action-error"
+        >
+          {actionError}
+        </div>
+      )}
+
       {error && (
         <div className="rounded-2xl border border-red-200 bg-white p-6 text-sm text-red-700">
           {error}
@@ -477,7 +495,7 @@ export default function BuyerDiscoverPage() {
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border-subtle bg-white p-12 text-center">
           <Building2 className="mx-auto h-10 w-10 text-text-secondary/60" />
-          <h2 className="mt-3 text-base font-bold text-ink">
+          <h2 className="mt-3 text-base font-bold text-text-primary">
             No matching suppliers found
           </h2>
           <p className="mt-1 text-sm text-text-secondary">
@@ -521,7 +539,7 @@ export default function BuyerDiscoverPage() {
                         </div>
                       )}
                       <div className="min-w-0">
-                        <h3 className="truncate text-base font-bold text-ink">
+                        <h3 className="truncate text-base font-bold text-text-primary">
                           {supplier.name}
                         </h3>
                         <span
@@ -609,7 +627,7 @@ export default function BuyerDiscoverPage() {
               type="button"
               disabled={pagination.page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="inline-flex items-center gap-1 rounded-lg border border-border-subtle px-3 py-1.5 text-xs font-semibold text-ink disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-border-subtle px-3 py-1.5 text-xs font-semibold text-text-primary disabled:opacity-40"
             >
               <ChevronLeft className="h-4 w-4" /> Previous
             </button>
@@ -617,7 +635,7 @@ export default function BuyerDiscoverPage() {
               type="button"
               disabled={pagination.page >= pagination.totalPages}
               onClick={() => setPage((p) => p + 1)}
-              className="inline-flex items-center gap-1 rounded-lg border border-border-subtle px-3 py-1.5 text-xs font-semibold text-ink disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-border-subtle px-3 py-1.5 text-xs font-semibold text-text-primary disabled:opacity-40"
             >
               Next <ChevronRight className="h-4 w-4" />
             </button>
@@ -625,5 +643,21 @@ export default function BuyerDiscoverPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function BuyerDiscoverPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-60 animate-pulse rounded-2xl bg-slate-100" />
+          ))}
+        </div>
+      }
+    >
+      <BuyerDiscoverContent />
+    </Suspense>
   );
 }

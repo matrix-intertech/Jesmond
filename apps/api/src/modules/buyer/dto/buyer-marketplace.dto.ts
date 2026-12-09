@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class DiscoverSuppliersQueryDto {
@@ -33,8 +33,7 @@ export class DiscoverSuppliersQueryDto {
   verificationStatus?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(30)
+  @IsIn(['AVAILABLE', 'IN_STOCK'])
   availability?: string;
 
   @IsOptional()
@@ -74,8 +73,7 @@ export class ListSupplierCatalogueQueryDto {
   categoryId?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(30)
+  @IsIn(['AVAILABLE', 'IN_STOCK'])
   availability?: string;
 
   @IsOptional()

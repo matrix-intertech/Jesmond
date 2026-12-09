@@ -120,11 +120,12 @@ export class BuyerAccessService {
             employees: {
               where: {
                 userId: user.id,
-                status: VendorEmployeeStatus.ACTIVE,
+                status: { not: VendorEmployeeStatus.DEACTIVATED },
               },
               select: {
                 id: true,
                 isOwner: true,
+                status: true,
               },
               take: 1,
             },
@@ -143,15 +144,19 @@ export class BuyerAccessService {
     const orgRole = String(membership.role || user.orgRole || 'ORG_STAFF');
 
     // Keep VendorEmployee and Buyer authorization contexts strictly separated:
-    // A non-owner VendorEmployee does NOT automatically receive Buyer permissions
-    // unless explicitly granted org ADMIN / '*' / 'buyer.*' / specific buyer permission.
+    // Any non-deactivated, non-owner VendorEmployee does NOT automatically receive
+    // Buyer access unless explicitly granted org ADMIN, '*', 'buyer.*', or a valid buyer permission.
+    const EXPLICIT_BUYER_PERMISSIONS = new Set<string>([
+      '*',
+      'buyer.*',
+      BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+      BUYER_PERMISSIONS.SAVED_SUPPLIERS_MANAGE,
+    ]);
     const vendorEmployee = org.vendorAccount?.employees?.[0];
     if (vendorEmployee && !vendorEmployee.isOwner) {
       const hasExplicitBuyerGrant =
         orgRole === 'ADMIN' ||
-        effectivePermissions.includes('*') ||
-        effectivePermissions.includes('buyer.*') ||
-        effectivePermissions.some((p) => p.startsWith('buyer.'));
+        effectivePermissions.some((p) => EXPLICIT_BUYER_PERMISSIONS.has(p));
       if (!hasExplicitBuyerGrant) {
         throw new ForbiddenException(
           'Vendor employee accounts do not automatically grant Buyer Marketplace access.',
@@ -168,23 +173,54 @@ export class BuyerAccessService {
       );
     }
 
-    // Enforce branch-level access when a branch scope is active and requested
-    const branchIds = Array.isArray(user.branchIds)
-      ? user.branchIds
-      : membership.retailBranchId
-        ? [membership.retailBranchId]
-        : [];
-    if (
-      options.requestedBranchId &&
-      orgRole !== 'ADMIN' &&
-      !effectivePermissions.includes('*') &&
-      membership.retailBranchId &&
-      membership.retailBranchId !== options.requestedBranchId &&
-      !branchIds.includes(options.requestedBranchId)
-    ) {
-      throw new ForbiddenException(
-        'Access denied for the requested branch context.',
-      );
+    // Build assigned branch IDs safely (never let empty user.branchIds hide retailBranchId)
+    const assignedBranchSet = new Set<string>();
+    if (Array.isArray(user.branchIds)) {
+      for (const b of user.branchIds) {
+        if (b) assignedBranchSet.add(b);
+      }
+    }
+    if (membership.retailBranchId) {
+      assignedBranchSet.add(membership.retailBranchId);
+    }
+    const branchIds = Array.from(assignedBranchSet);
+
+    // Enforce server-side branch validation when a branch ID is requested.
+    // An unassigned ORG_STAFF membership (branchIds.length === 0) must NEVER receive
+    // organization-wide branch access.
+    if (options.requestedBranchId !== undefined) {
+      const uuidRegex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuidRegex.test(options.requestedBranchId)) {
+        throw new ForbiddenException('Invalid branch identifier.');
+      }
+
+      const branchRecord = await this.prisma.retailBranch.findFirst({
+        where: {
+          id: options.requestedBranchId,
+          organizationId: org.id,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+      if (!branchRecord) {
+        throw new ForbiddenException(
+          'Requested branch does not belong to this organization.',
+        );
+      }
+
+      const isAdminOrWildcard =
+        orgRole === 'ADMIN' || effectivePermissions.includes('*');
+      if (!isAdminOrWildcard) {
+        if (
+          branchIds.length === 0 ||
+          !branchIds.includes(options.requestedBranchId)
+        ) {
+          throw new ForbiddenException(
+            'Access denied for the requested branch context.',
+          );
+        }
+      }
     }
 
     const verificationStatus =

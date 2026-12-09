@@ -87,17 +87,24 @@ export class BuyerMarketplaceService {
     inventoryMode: VendorInventoryMode;
     status: VendorOfferingStatus;
     isActive: boolean;
-    inventories?: Array<{ onHandQty: number; reservedQty: number }>;
+    inventories?: Array<{ onHandQty?: number | null; reservedQty?: number | null }>;
   }) {
     if (offering.inventoryMode === VendorInventoryMode.FULL_INVENTORY) {
       const invs = offering.inventories ?? [];
       if (invs.length === 0) {
         return { status: 'UNSPECIFIED' as const, availableQty: null };
       }
-      const availableQty = invs.reduce(
-        (sum, inv) => sum + Math.max(0, inv.onHandQty - inv.reservedQty),
-        0,
-      );
+      const availableQty = invs.reduce((sum, inv) => {
+        const onHand =
+          typeof inv?.onHandQty === 'number' && Number.isFinite(inv.onHandQty)
+            ? inv.onHandQty
+            : 0;
+        const reserved =
+          typeof inv?.reservedQty === 'number' && Number.isFinite(inv.reservedQty)
+            ? inv.reservedQty
+            : 0;
+        return sum + Math.max(0, onHand - reserved);
+      }, 0);
       return {
         status: availableQty > 0 ? ('IN_STOCK' as const) : ('OUT_OF_STOCK' as const),
         availableQty,
@@ -111,6 +118,16 @@ export class BuyerMarketplaceService {
           : ('UNAVAILABLE' as const),
       availableQty: null,
     };
+  }
+
+  private isOfferingAvailable(offering: {
+    inventoryMode: VendorInventoryMode;
+    status: VendorOfferingStatus;
+    isActive: boolean;
+    inventories?: Array<{ onHandQty?: number | null; reservedQty?: number | null }>;
+  }): boolean {
+    const avail = this.computeOfferingAvailability(offering);
+    return avail.status === 'AVAILABLE' || avail.status === 'IN_STOCK';
   }
 
   async getBuyerMe(context: BuyerAccessContext) {
@@ -465,7 +482,7 @@ export class BuyerMarketplaceService {
       AND: andConditions,
     };
 
-    const [total, profiles, savedRows] = await Promise.all([
+    const [total, rawProfiles] = await Promise.all([
       this.prisma.vendorBusinessProfile.count({ where }),
       this.prisma.vendorBusinessProfile.findMany({
         where,
@@ -537,23 +554,47 @@ export class BuyerMarketplaceService {
             },
           },
           offerings: {
-            where: {
-              status: VendorOfferingStatus.PUBLISHED,
-              isActive: true,
-              deletedAt: null,
-            },
-            take: 6,
+            where: query.availability
+              ? offeringFilter
+              : {
+                  status: VendorOfferingStatus.PUBLISHED,
+                  isActive: true,
+                  deletedAt: null,
+                },
+            take: 12,
             select: {
+              inventoryMode: true,
+              status: true,
+              isActive: true,
+              inventories: {
+                select: { onHandQty: true, reservedQty: true },
+              },
               category: { select: { id: true, name: true, slug: true } },
             },
           },
         },
       }),
-      this.prisma.buyerSavedSupplier.findMany({
-        where: { buyerOrganizationId: context.organizationId },
-        select: { vendorAccountId: true },
-      }),
     ]);
+
+    const profiles = query.availability
+      ? rawProfiles.filter(
+          (p) =>
+            p.offerings.length === 0 ||
+            p.offerings.some((o) => this.isOfferingAvailable(o)),
+        )
+      : rawProfiles;
+
+    const pageVendorAccountIds = profiles.map((p) => p.vendorAccountId);
+    const savedRows =
+      pageVendorAccountIds.length > 0
+        ? await this.prisma.buyerSavedSupplier.findMany({
+            where: {
+              buyerOrganizationId: context.organizationId,
+              vendorAccountId: { in: pageVendorAccountIds },
+            },
+            select: { vendorAccountId: true },
+          })
+        : [];
 
     const savedSet = new Set(savedRows.map((s) => s.vendorAccountId));
 
@@ -827,13 +868,17 @@ export class BuyerMarketplaceService {
       }),
     ]);
 
+    const visibleItems = query.availability
+      ? items.filter((item) => this.isOfferingAvailable(item))
+      : items;
+
     return {
       supplier: {
         profileId: profile.id,
         vendorAccountId: profile.vendorAccountId,
         name: profile.name,
       },
-      items: items.map((item) => ({
+      items: visibleItems.map((item) => ({
         id: item.id,
         type: item.type,
         name: item.name,
@@ -854,8 +899,11 @@ export class BuyerMarketplaceService {
       pagination: {
         page,
         limit,
-        total,
-        totalPages: Math.max(1, Math.ceil(total / limit)),
+        total: query.availability ? visibleItems.length : total,
+        totalPages: Math.max(
+          1,
+          Math.ceil((query.availability ? visibleItems.length : total) / limit),
+        ),
       },
     };
   }

@@ -39,6 +39,7 @@ export class BuyerMarketplaceController {
 
   @Get('dashboard')
   @AllowIneligibleBuyerRead()
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   getBuyerDashboard(@Req() req: BuyerRequest) {
     return this.marketplaceService.getBuyerDashboard(req.buyerContext!);
   }
