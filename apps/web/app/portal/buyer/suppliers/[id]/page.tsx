@@ -95,6 +95,7 @@ export default function BuyerSupplierProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [canPlaceVendorOrders, setCanPlaceVendorOrders] = useState<boolean>(true);
 
   const loadProfileAndCatalogue = useCallback(async () => {
     if (!supplierId) return;
@@ -107,7 +108,11 @@ export default function BuyerSupplierProfilePage() {
       });
       if (search.trim()) catParams.set("search", search.trim());
 
-      const [profRes, catRes] = await Promise.all([
+      const [meRes, profRes, catRes] = await Promise.all([
+        fetch(`${getApiUrl()}/api/v1/buyer/me`, {
+          headers: buildAuthHeaders(),
+          credentials: "include",
+        }),
         fetch(`${getApiUrl()}/api/v1/buyer/suppliers/${supplierId}`, {
           headers: buildAuthHeaders(),
           credentials: "include",
@@ -120,6 +125,18 @@ export default function BuyerSupplierProfilePage() {
           },
         ),
       ]);
+
+      if (meRes.ok) {
+        const meData: any = await meRes.json().catch((): null => null);
+        if (meData?.buyerEligibility) {
+          setCanPlaceVendorOrders(
+            Boolean(
+              meData.buyerEligibility.canPlaceVendorOrders ??
+                meData.buyerEligibility.canSubmitRfqAndProcure,
+            ),
+          );
+        }
+      }
 
       if (!profRes.ok) {
         const errBody = await profRes.json().catch(() => ({}));
@@ -532,6 +549,15 @@ export default function BuyerSupplierProfilePage() {
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {!canPlaceVendorOrders && (
+              <div
+                className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+                data-testid="offering-verification-order-notice"
+              >
+                Business verification is required before placing vendor orders for this offering.
               </div>
             )}
           </div>

@@ -1382,10 +1382,16 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
       }
       const userCat = (user?.businessCategory || "").toUpperCase();
       if (userCat === "RENTALS") return false;
-      if (typeof user?.canAccessBuyerMarketplace === "boolean") {
-        return user.canAccessBuyerMarketplace;
+      if (typeof user?.canBrowseVendors === "boolean") {
+        return user.canBrowseVendors;
       }
-      if (user?.orgStatus !== "VERIFIED") return false;
+      if (
+        user?.orgStatus !== "VERIFIED" &&
+        user?.orgStatus !== "PENDING" &&
+        user?.orgStatus !== "INCOMPLETE"
+      ) {
+        return false;
+      }
       const userPerms = user?.permissions || [];
       return (
         user?.orgRole === "ADMIN" ||

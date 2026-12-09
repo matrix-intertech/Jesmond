@@ -32,6 +32,8 @@ export interface BuyerMeResponse {
   };
   buyerEligibility: {
     isEligible: boolean;
+    canBrowseVendors?: boolean;
+    canPlaceVendorOrders?: boolean;
     canDiscoverSuppliers: boolean;
     canSubmitRfqAndProcure: boolean;
     ineligibleReason: string | null;

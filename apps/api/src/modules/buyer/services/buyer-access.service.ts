@@ -20,6 +20,8 @@ export const BUYER_PERMISSIONS = {
 
 export interface BuyerEligibilityResult {
   isEligible: boolean;
+  canBrowseVendors: boolean;
+  canPlaceVendorOrders: boolean;
   canDiscoverSuppliers: boolean;
   canSubmitRfqAndProcure: boolean;
   orgStatus: OrgStatus;
@@ -234,14 +236,14 @@ export class BuyerAccessService {
       ineligibleReason = 'This organization is currently suspended.';
     } else if (org.status === OrgStatus.REJECTED) {
       ineligibleReason = 'This organization application was rejected.';
-    } else if (org.status !== OrgStatus.VERIFIED) {
-      ineligibleReason =
-        'Basic business approval is required before accessing B2B supplier discovery.';
     }
 
     const isEligible = ineligibleReason === null;
-    const canSubmitRfqAndProcure =
-      isEligible && verificationStatus === BusinessVerificationStatus.VERIFIED;
+    const canBrowseVendors = isEligible;
+    const canPlaceVendorOrders =
+      isEligible &&
+      org.status === OrgStatus.VERIFIED &&
+      verificationStatus === BusinessVerificationStatus.VERIFIED;
 
     if (!isEligible && !options.allowIneligible) {
       throw new ForbiddenException(ineligibleReason);
@@ -261,8 +263,10 @@ export class BuyerAccessService {
       permissions: effectivePermissions,
       eligibility: {
         isEligible,
-        canDiscoverSuppliers: isEligible,
-        canSubmitRfqAndProcure,
+        canBrowseVendors,
+        canPlaceVendorOrders,
+        canDiscoverSuppliers: canBrowseVendors,
+        canSubmitRfqAndProcure: canPlaceVendorOrders,
         orgStatus: org.status,
         verificationStatus,
         ineligibleReason,

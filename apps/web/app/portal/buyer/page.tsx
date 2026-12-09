@@ -35,6 +35,8 @@ interface BuyerDashboardData {
   };
   buyerEligibility: {
     isEligible: boolean;
+    canBrowseVendors?: boolean;
+    canPlaceVendorOrders?: boolean;
     canDiscoverSuppliers: boolean;
     canSubmitRfqAndProcure: boolean;
     ineligibleReason: string | null;
@@ -242,10 +244,26 @@ export default function BuyerDashboardPage() {
               {verStyle.label}
             </span>
           </div>
+          {!(data.buyerEligibility.canPlaceVendorOrders ?? data.buyerEligibility.canSubmitRfqAndProcure) && (
+            <div
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+              data-testid="buyer-verification-order-notice"
+            >
+              <span>
+                Your business can browse approved vendors and catalogues. Complete business verification before placing vendor orders.
+              </span>
+              <Link
+                href="/portal/business/verification"
+                className="font-semibold text-amber-800 underline hover:text-amber-950"
+              >
+                Verify Business →
+              </Link>
+            </div>
+          )}
           <p className="mt-2 text-xs text-text-secondary">
-            {data.buyerEligibility.canSubmitRfqAndProcure
-              ? "Verified for full procurement workflows."
-              : "Basic discovery active; full business verification is required before future RFQ & procurement operations."}
+            {(data.buyerEligibility.canPlaceVendorOrders ?? data.buyerEligibility.canSubmitRfqAndProcure)
+              ? "Verified for vendor ordering and full procurement workflows."
+              : "Read-only vendor discovery active; business verification is required before placing vendor orders."}
           </p>
         </div>
 

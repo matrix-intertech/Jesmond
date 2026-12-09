@@ -18,7 +18,8 @@ export interface User {
   vendorAccountStatus?: string | null;
   hasRetailBranches?: boolean;
   vendorSubscriptionsEnabled?: boolean;
-  canAccessBuyerMarketplace?: boolean;
+  canBrowseVendors?: boolean;
+  canPlaceVendorOrders?: boolean;
   isVendorOwner?: boolean;
   vendorRoleSlug?: string | null;
   vendorPermissions?: string[];
@@ -503,7 +504,8 @@ async function performRestoreUserSession(options?: {
             vendorAccountStatus: bffData.user.vendorAccountStatus ?? null,
             hasRetailBranches: bffData.user.hasRetailBranches,
             vendorSubscriptionsEnabled: Boolean(bffData.user.vendorSubscriptionsEnabled),
-            canAccessBuyerMarketplace: typeof bffData.user.canAccessBuyerMarketplace === 'boolean' ? bffData.user.canAccessBuyerMarketplace : undefined,
+            canBrowseVendors: typeof bffData.user.canBrowseVendors === 'boolean' ? bffData.user.canBrowseVendors : undefined,
+            canPlaceVendorOrders: typeof bffData.user.canPlaceVendorOrders === 'boolean' ? bffData.user.canPlaceVendorOrders : undefined,
             isVendorOwner: bffData.user.isVendorOwner,
             vendorRoleSlug: bffData.user.vendorRoleSlug ?? null,
             vendorPermissions: Array.isArray(bffData.user.vendorPermissions) ? bffData.user.vendorPermissions : undefined,

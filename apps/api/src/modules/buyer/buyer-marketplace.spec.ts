@@ -31,6 +31,7 @@ import {
   BuyerAccessGuard,
 } from './guards/buyer-access.guard';
 import { BuyerDiscoveryRateLimitGuard } from './guards/buyer-rate-limit.guard';
+import { VendorOrdersService } from '../vendor/services/vendor-orders.service';
 import {
   BUYER_PERMISSIONS,
   BuyerAccessContext,
@@ -72,6 +73,8 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
     ],
     eligibility: {
       isEligible: true,
+      canBrowseVendors: true,
+      canPlaceVendorOrders: true,
       canDiscoverSuppliers: true,
       canSubmitRfqAndProcure: true,
       orgStatus: OrgStatus.VERIFIED,
@@ -155,9 +158,31 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
       expect(ctx.organizationId).toBe('org-buyer-1');
     });
 
-    it('2. denies ineligible organizations (PENDING, SUSPENDED, REJECTED, RENTALS)', async () => {
+    it('2. allows PENDING org read-only vendor browsing (canBrowseVendors=true, canPlaceVendorOrders=false) while denying SUSPENDED, REJECTED, RENTALS', async () => {
+      const pendingPrisma = makePrisma();
+      pendingPrisma.organization.findUnique.mockResolvedValue({
+        id: 'org-buyer-1',
+        name: 'Pending Org',
+        abn: null,
+        type: OrgType.RETAIL,
+        status: OrgStatus.PENDING,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: {
+          overallStatus: BusinessVerificationStatus.NOT_SUBMITTED,
+          isCompleted: false,
+        },
+        vendorAccount: null,
+      });
+      const pendingAccess = new BuyerAccessService(pendingPrisma);
+      const pendingCtx = await pendingAccess.resolveBuyerContext(buyerUser, {
+        requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+      });
+      expect(pendingCtx.eligibility.isEligible).toBe(true);
+      expect(pendingCtx.eligibility.canBrowseVendors).toBe(true);
+      expect(pendingCtx.eligibility.canPlaceVendorOrders).toBe(false);
+
       for (const badCase of [
-        { status: OrgStatus.PENDING, businessCategory: BusinessCategory.RETAIL },
         { status: OrgStatus.SUSPENDED, businessCategory: BusinessCategory.RETAIL },
         { status: OrgStatus.REJECTED, businessCategory: BusinessCategory.RETAIL },
         { status: OrgStatus.VERIFIED, businessCategory: BusinessCategory.RENTALS },
@@ -187,7 +212,8 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
           allowIneligible: true,
         });
         expect(me.eligibility.isEligible).toBe(false);
-        expect(me.eligibility.canDiscoverSuppliers).toBe(false);
+        expect(me.eligibility.canBrowseVendors).toBe(false);
+        expect(me.eligibility.canPlaceVendorOrders).toBe(false);
         expect(me.eligibility.ineligibleReason).toBeTruthy();
       }
     });
@@ -781,6 +807,66 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
         }),
       };
       expect(guard.canActivate(otherUserCtx)).toBe(true);
+    });
+
+    it('blocks PENDING and incomplete-verification organizations from placing vendor orders via VendorOrdersService.createOrder', async () => {
+      const mockAllowance: any = { checkEligibility: jest.fn() };
+      const mockReservation: any = {};
+      const mockAccess: any = {};
+      const mockNotifications: any = {};
+
+      // 1. PENDING organization -> 403 ForbiddenException
+      const pendingPrisma = makePrisma();
+      pendingPrisma.organization.findUnique.mockResolvedValue({
+        id: 'org-buyer-1',
+        name: 'Pending Buyer',
+        status: OrgStatus.PENDING,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: { overallStatus: BusinessVerificationStatus.NOT_SUBMITTED },
+      });
+      pendingPrisma.vendorAccount.findUnique.mockResolvedValue({
+        id: 'va-1',
+        organizationId: 'org-vendor-1',
+        status: VendorAccountStatus.APPROVED,
+        organization: {
+          id: 'org-vendor-1',
+          name: 'Vendor Co',
+          businessCategory: BusinessCategory.RETAIL,
+          deletedAt: null,
+        },
+      });
+      const pendingOrdersService = new VendorOrdersService(
+        pendingPrisma,
+        mockAccess,
+        mockAllowance,
+        mockReservation,
+        mockNotifications,
+      );
+      await expect(
+        pendingOrdersService.createOrder(buyerUser, {
+          vendorAccountId: 'va-1',
+          profileId: 'prof-1',
+          items: [{ offeringId: 'off-1', quantity: 1 }],
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 2. VERIFIED orgStatus but incomplete BusinessProfileCompletion -> 403 ForbiddenException
+      pendingPrisma.organization.findUnique.mockResolvedValue({
+        id: 'org-buyer-1',
+        name: 'Incomplete Buyer',
+        status: OrgStatus.VERIFIED,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: { overallStatus: BusinessVerificationStatus.PENDING_REVIEW },
+      });
+      await expect(
+        pendingOrdersService.createOrder(buyerUser, {
+          vendorAccountId: 'va-1',
+          profileId: 'prof-1',
+          items: [{ offeringId: 'off-1', quantity: 1 }],
+        }),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

@@ -586,7 +586,7 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await page.goto(`${BUYER_HOST}/buyer`);
     await expect(page).toHaveURL(/\/(business\/login|login)/);
 
-    // 2. Ineligible organization -> onboarding banner on /buyer, ineligible card on /buyer/discover
+    // 2. Suspended/ineligible organization -> onboarding banner on /buyer, ineligible card on /buyer/discover
     await setupAuthenticatedSession(page, buyerUser);
     await page.route(/\/api\/v1\//, async (route) => {
       const url = route.request().url();
@@ -611,18 +611,20 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
             user: { id: buyerUser.id, email: buyerUser.email, orgRole: 'ORG_STAFF', permissions: buyerUser.permissions },
             organization: {
               id: buyerUser.organizationId,
-              name: 'Pending Business Pty Ltd',
+              name: 'Suspended Business Pty Ltd',
               abn: null,
               orgType: 'RETAIL',
               businessCategory: 'RETAIL',
-              status: 'PENDING',
+              status: 'SUSPENDED',
             },
             verification: { overallStatus: 'NOT_SUBMITTED', isVerified: false },
             buyerEligibility: {
               isEligible: false,
+              canBrowseVendors: false,
+              canPlaceVendorOrders: false,
               canDiscoverSuppliers: false,
               canSubmitRfqAndProcure: false,
-              ineligibleReason: 'Basic business approval is required before accessing B2B supplier discovery.',
+              ineligibleReason: 'This organization is currently suspended.',
             },
             branchContext: { retailBranchId: null, branchIds: [] },
             summary: { savedSuppliersCount: 0, publishedSuppliersCount: 0 },
@@ -739,7 +741,7 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await expect(page.getByTestId('sidebar-nav-list')).not.toContainText('Saved Suppliers');
   });
 
-  test('Businesses Dashboard Vendors sidebar item: visible for eligible buyer, navigates to /portal/buyer/discover, hidden for ineligible/unpermitted users', async ({
+  test('Businesses Dashboard Vendors sidebar item: visible for eligible PENDING & VERIFIED buyers (with order restriction notice for PENDING), hidden for SUSPENDED/unpermitted users', async ({
     page,
     isMobile,
   }) => {
@@ -748,7 +750,8 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
       orgRole: 'ADMIN',
       orgStatus: 'VERIFIED',
       hasRetailBranches: true,
-      canAccessBuyerMarketplace: true,
+      canBrowseVendors: true,
+      canPlaceVendorOrders: true,
       permissions: ['*'],
     };
 
@@ -785,6 +788,8 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
             verification: { overallStatus: 'VERIFIED', isVerified: true },
             buyerEligibility: {
               isEligible: true,
+              canBrowseVendors: true,
+              canPlaceVendorOrders: true,
               canDiscoverSuppliers: true,
               canSubmitRfqAndProcure: true,
               ineligibleReason: null,
@@ -826,13 +831,84 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await expect(page).toHaveURL(/\/portal\/buyer\/discover/);
     await expect(page.getByTestId('buyer-discover-page')).toBeVisible();
 
-    // Ineligible PENDING business -> Vendors menu hidden
+    // PENDING business with buyer viewing permission -> sees Vendors, can browse, and sees verification order notice
     const pendingUser = {
       ...eligibleRetailBuyer,
       orgStatus: 'PENDING',
-      canAccessBuyerMarketplace: false,
+      canBrowseVendors: true,
+      canPlaceVendorOrders: false,
     };
     await setupAuthenticatedSession(page, pendingUser);
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/buyer/me')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: pendingUser.id, email: pendingUser.email, orgRole: 'ADMIN', permissions: ['*'] },
+            organization: {
+              id: pendingUser.organizationId,
+              name: 'Pending Retail Business',
+              abn: null,
+              orgType: 'RETAIL',
+              businessCategory: 'RETAIL',
+              status: 'PENDING',
+            },
+            verification: { overallStatus: 'NOT_SUBMITTED', isVerified: false },
+            buyerEligibility: {
+              isEligible: true,
+              canBrowseVendors: true,
+              canPlaceVendorOrders: false,
+              canDiscoverSuppliers: true,
+              canSubmitRfqAndProcure: false,
+              ineligibleReason: null,
+            },
+            branchContext: { retailBranchId: null, branchIds: [] },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/filters')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ categories: [], countries: [], states: [], cities: [], suburbs: [] }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [],
+            pagination: { page: 1, limit: 12, total: 0, totalPages: 1 },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0 }) });
+    });
+
+    await page.goto(`${BUYER_HOST}/retail`);
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Toggle navigation' }).click();
+    }
+    const pendingVendorsLink = page.getByTestId('sidebar-nav-list').getByRole('link', { name: 'Vendors', exact: true });
+    await expect(pendingVendorsLink).toBeVisible();
+    await pendingVendorsLink.click();
+    await expect(page.getByTestId('buyer-discover-page')).toBeVisible();
+    await expect(page.getByTestId('buyer-verification-order-notice')).toBeVisible();
+
+    // SUSPENDED business -> Vendors menu hidden
+    const suspendedUser = {
+      ...eligibleRetailBuyer,
+      orgStatus: 'SUSPENDED',
+      canBrowseVendors: false,
+      canPlaceVendorOrders: false,
+    };
+    await setupAuthenticatedSession(page, suspendedUser);
     await page.goto(`${BUYER_HOST}/retail`);
     if (isMobile) {
       await page.getByRole('button', { name: 'Toggle navigation' }).click();
@@ -845,7 +921,8 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     const limitedStaff = {
       ...eligibleRetailBuyer,
       orgRole: 'ORG_STAFF',
-      canAccessBuyerMarketplace: false,
+      canBrowseVendors: false,
+      canPlaceVendorOrders: false,
       permissions: ['RETAIL_DASHBOARD_VIEW'],
     };
     await setupAuthenticatedSession(page, limitedStaff);

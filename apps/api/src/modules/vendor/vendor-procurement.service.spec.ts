@@ -101,6 +101,7 @@ describe('Vendor Phase 3 — Relationships, Allowances, Orders & Reservations', 
       prisma.organization.findUnique.mockResolvedValue({
         id: buyerOrgId,
         name: 'Buyer Co',
+        status: 'VERIFIED',
         businessCategory: BusinessCategory.RETAIL,
         deletedAt: null,
       });
@@ -195,6 +196,7 @@ describe('Vendor Phase 3 — Relationships, Allowances, Orders & Reservations', 
       prisma.organization.findUnique.mockResolvedValue({
         id: buyerOrgId,
         name: 'Buyer Co',
+        status: 'VERIFIED',
         businessCategory: BusinessCategory.RETAIL,
         deletedAt: null,
       });
@@ -486,6 +488,7 @@ describe('Vendor Phase 3 — Relationships, Allowances, Orders & Reservations', 
       prisma.organization.findUnique.mockResolvedValue({
         id: buyerOrgId,
         name: 'Buyer Co',
+        status: 'VERIFIED',
         businessCategory: BusinessCategory.RETAIL,
         deletedAt: null,
       });

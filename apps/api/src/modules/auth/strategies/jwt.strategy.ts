@@ -117,6 +117,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
             organization: {
               include: {
                 vendorAccount: { select: { id: true, status: true } },
+                profileCompletion: { select: { overallStatus: true } },
                 _count: { select: { RetailBranch: true } },
               },
             },
@@ -258,6 +259,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     const orgStatus = activeRole?.organization?.status ?? null;
+    const verificationStatus =
+      activeRole?.organization?.profileCompletion?.overallStatus ??
+      'NOT_SUBMITTED';
     const explicitBuyerPermissions = new Set([
       '*',
       'buyer.*',
@@ -266,14 +270,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const hasBuyerMarketplacePermission =
       orgRole === 'ADMIN' ||
       permissions.some((p) => explicitBuyerPermissions.has(p));
-    const canAccessBuyerMarketplace =
+    const canBrowseVendors =
       Boolean(organizationId) &&
-      orgStatus === 'VERIFIED' &&
+      orgStatus !== 'SUSPENDED' &&
+      orgStatus !== 'REJECTED' &&
       businessCategory !== 'RENTALS' &&
       hasBuyerMarketplacePermission &&
       (!isNonOwnerVendorEmployee ||
         orgRole === 'ADMIN' ||
         permissions.some((p) => explicitBuyerPermissions.has(p)));
+    const canPlaceVendorOrders =
+      canBrowseVendors &&
+      orgStatus === 'VERIFIED' &&
+      verificationStatus === 'VERIFIED';
 
     return {
       id: user.id,
@@ -283,6 +292,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       organizationId,
       orgType,
       orgStatus,
+      verificationStatus,
       businessCategory,
       orgRole,
       permissions,
@@ -291,7 +301,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       vendorAccountStatus,
       hasRetailBranches,
       vendorSubscriptionsEnabled,
-      canAccessBuyerMarketplace,
+      canBrowseVendors,
+      canPlaceVendorOrders,
       ...vendorContext,
       branchIds: activeRole?.branches?.map(({ branchId }) => branchId),
     };

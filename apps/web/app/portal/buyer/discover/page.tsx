@@ -107,6 +107,7 @@ function BuyerDiscoverContent() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [canPlaceVendorOrders, setCanPlaceVendorOrders] = useState<boolean>(true);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -118,6 +119,22 @@ function BuyerDiscoverContent() {
 
   useEffect(() => {
     let active = true;
+    fetch(`${getApiUrl()}/api/v1/buyer/me`, {
+      headers: buildAuthHeaders(),
+      credentials: "include",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((me) => {
+        if (active && me?.buyerEligibility) {
+          setCanPlaceVendorOrders(
+            Boolean(
+              me.buyerEligibility.canPlaceVendorOrders ??
+                me.buyerEligibility.canSubmitRfqAndProcure,
+            ),
+          );
+        }
+      })
+      .catch(() => {});
     fetch(`${getApiUrl()}/api/v1/buyer/suppliers/filters`, {
       headers: buildAuthHeaders(),
       credentials: "include",
@@ -293,6 +310,23 @@ function BuyerDiscoverContent() {
             Saved Suppliers
           </Link>
         </div>
+
+        {!canPlaceVendorOrders && (
+          <div
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
+            data-testid="buyer-verification-order-notice"
+          >
+            <span>
+              Business verification is required before placing vendor orders or submitting procurement transactions. Browsing approved vendors and catalogues is enabled.
+            </span>
+            <Link
+              href="/portal/business/verification"
+              className="font-semibold text-amber-800 underline hover:text-amber-950"
+            >
+              Complete Verification →
+            </Link>
+          </div>
+        )}
 
         {/* Search & Filters */}
         <div className="mt-5 space-y-3">

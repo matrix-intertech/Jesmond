@@ -8,6 +8,8 @@ import {
 import {
   ActorType,
   BusinessCategory,
+  BusinessVerificationStatus,
+  OrgStatus,
   Prisma,
   VendorAccountStatus,
   VendorInventoryMode,
@@ -168,7 +170,16 @@ export class VendorOrdersService {
     const [buyerOrg, vendorAccount] = await Promise.all([
       this.prisma.organization.findUnique({
         where: { id: buyerOrgId },
-        select: { id: true, name: true, businessCategory: true, deletedAt: true },
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          businessCategory: true,
+          deletedAt: true,
+          profileCompletion: {
+            select: { overallStatus: true },
+          },
+        },
       }),
       this.prisma.vendorAccount.findUnique({
         where: { id: dto.vendorAccountId },
@@ -187,6 +198,20 @@ export class VendorOrdersService {
 
     if (!buyerOrg || buyerOrg.deletedAt) {
       throw new NotFoundException('Buyer organization not found.');
+    }
+    if (buyerOrg.status !== OrgStatus.VERIFIED) {
+      throw new ForbiddenException(
+        'Business verification is required before placing vendor orders.',
+      );
+    }
+    if (
+      buyerOrg.profileCompletion &&
+      buyerOrg.profileCompletion.overallStatus !==
+        BusinessVerificationStatus.VERIFIED
+    ) {
+      throw new ForbiddenException(
+        'Complete business verification is required before placing vendor orders.',
+      );
     }
     if (!vendorAccount || vendorAccount.organization.deletedAt) {
       throw new NotFoundException('Vendor account not found.');

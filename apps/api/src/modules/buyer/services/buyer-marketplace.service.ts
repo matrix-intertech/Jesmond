@@ -154,6 +154,8 @@ export class BuyerMarketplaceService {
       },
       buyerEligibility: {
         isEligible: context.eligibility.isEligible,
+        canBrowseVendors: context.eligibility.canBrowseVendors,
+        canPlaceVendorOrders: context.eligibility.canPlaceVendorOrders,
         canDiscoverSuppliers: context.eligibility.canDiscoverSuppliers,
         canSubmitRfqAndProcure: context.eligibility.canSubmitRfqAndProcure,
         ineligibleReason: context.eligibility.ineligibleReason,
