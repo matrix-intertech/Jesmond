@@ -738,4 +738,123 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await expect(page.getByTestId('sidebar-nav-list')).not.toContainText('Discover Suppliers');
     await expect(page.getByTestId('sidebar-nav-list')).not.toContainText('Saved Suppliers');
   });
+
+  test('Businesses Dashboard Vendors sidebar item: visible for eligible buyer, navigates to /portal/buyer/discover, hidden for ineligible/unpermitted users', async ({
+    page,
+    isMobile,
+  }) => {
+    const eligibleRetailBuyer = {
+      ...buyerUser,
+      orgRole: 'ADMIN',
+      orgStatus: 'VERIFIED',
+      hasRetailBranches: true,
+      canAccessBuyerMarketplace: true,
+      permissions: ['*'],
+    };
+
+    await setupAuthenticatedSession(page, eligibleRetailBuyer);
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/credentials/requirements')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            organizationId: eligibleRetailBuyer.organizationId,
+            overallStatus: 'VERIFIED',
+            isCompleted: true,
+            requirements: [],
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/me')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: eligibleRetailBuyer.id, email: eligibleRetailBuyer.email, orgRole: 'ADMIN', permissions: ['*'] },
+            organization: {
+              id: eligibleRetailBuyer.organizationId,
+              name: 'Eligible Retail Business',
+              abn: null,
+              orgType: 'RETAIL',
+              businessCategory: 'RETAIL',
+              status: 'VERIFIED',
+            },
+            verification: { overallStatus: 'VERIFIED', isVerified: true },
+            buyerEligibility: {
+              isEligible: true,
+              canDiscoverSuppliers: true,
+              canSubmitRfqAndProcure: true,
+              ineligibleReason: null,
+            },
+            branchContext: { retailBranchId: null, branchIds: [] },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/filters')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ categories: [], countries: [], states: [], cities: [], suburbs: [] }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [],
+            pagination: { page: 1, limit: 12, total: 0, totalPages: 1 },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0 }) });
+    });
+
+    await page.goto(`${BUYER_HOST}/retail`);
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Toggle navigation' }).click();
+    }
+    const vendorsLink = page.getByTestId('sidebar-nav-list').getByRole('link', { name: 'Vendors', exact: true });
+    await expect(vendorsLink).toBeVisible();
+    await vendorsLink.click();
+    await expect(page).toHaveURL(/\/portal\/buyer\/discover/);
+    await expect(page.getByTestId('buyer-discover-page')).toBeVisible();
+
+    // Ineligible PENDING business -> Vendors menu hidden
+    const pendingUser = {
+      ...eligibleRetailBuyer,
+      orgStatus: 'PENDING',
+      canAccessBuyerMarketplace: false,
+    };
+    await setupAuthenticatedSession(page, pendingUser);
+    await page.goto(`${BUYER_HOST}/retail`);
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Toggle navigation' }).click();
+    }
+    await expect(
+      page.getByTestId('sidebar-nav-list').getByRole('link', { name: 'Vendors', exact: true }),
+    ).toHaveCount(0);
+
+    // Limited Retail staff without buyer permission -> Vendors menu hidden
+    const limitedStaff = {
+      ...eligibleRetailBuyer,
+      orgRole: 'ORG_STAFF',
+      canAccessBuyerMarketplace: false,
+      permissions: ['RETAIL_DASHBOARD_VIEW'],
+    };
+    await setupAuthenticatedSession(page, limitedStaff);
+    await page.goto(`${BUYER_HOST}/retail`);
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Toggle navigation' }).click();
+    }
+    await expect(
+      page.getByTestId('sidebar-nav-list').getByRole('link', { name: 'Vendors', exact: true }),
+    ).toHaveCount(0);
+  });
 });

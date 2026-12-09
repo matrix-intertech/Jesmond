@@ -1,7 +1,7 @@
 // apps/web/components/layout/Sidebar.tsx
 "use client";
 import { ReactNode } from "react";
-import { Activity, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, Users } from "lucide-react";
+import { Activity, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, Store, Users } from "lucide-react";
 
 import Link from "next/link";
 import Image from "next/image";
@@ -44,6 +44,7 @@ interface NavItem {
   requiredVendorPermission?: string;
   isBuyerWorkspaceItem?: boolean;
   requiredBuyerPermission?: string;
+  requiresBuyerDirectoryAccess?: boolean;
 }
 
 const navConfig: NavItem[] = [
@@ -1262,6 +1263,15 @@ const navConfig: NavItem[] = [
     ),
     roles: ["ORG_STAFF"],
   },
+  // Businesses Dashboard -> Vendors Directory (reuses Buyer Supplier Discovery)
+  {
+    href: "/portal/buyer/discover",
+    label: "Vendors",
+    section: "operations",
+    requiresBuyerDirectoryAccess: true,
+    icon: <Store className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
   // Buyer Marketplace Workspace Navigation (/buyer/*)
   {
     href: "/buyer",
@@ -1364,6 +1374,26 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
     }
 
     if (i.isBuyerWorkspaceItem) return false;
+
+    if (i.requiresBuyerDirectoryAccess) {
+      if (!user?.organizationId) return false;
+      if (user?.hasVendorAccount && user?.hasRetailBranches === false) {
+        return false;
+      }
+      const userCat = (user?.businessCategory || "").toUpperCase();
+      if (userCat === "RENTALS") return false;
+      if (typeof user?.canAccessBuyerMarketplace === "boolean") {
+        return user.canAccessBuyerMarketplace;
+      }
+      if (user?.orgStatus !== "VERIFIED") return false;
+      const userPerms = user?.permissions || [];
+      return (
+        user?.orgRole === "ADMIN" ||
+        userPerms.includes("*") ||
+        userPerms.includes("buyer.*") ||
+        userPerms.includes("buyer.marketplace.view")
+      );
+    }
 
     if (
       role === "ADMIN" &&

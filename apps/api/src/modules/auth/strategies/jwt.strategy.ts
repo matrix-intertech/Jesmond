@@ -216,6 +216,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       : false;
 
     let vendorContext: Record<string, unknown> = {};
+    let isNonOwnerVendorEmployee = false;
     if (hasVendorAccount && activeRole?.organization?.vendorAccount?.id) {
       const emp = await this.prisma.vendorEmployee?.findFirst({
         where: {
@@ -233,6 +234,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
             'Your vendor employee membership has been deactivated.',
           );
         }
+        isNonOwnerVendorEmployee = !emp.isOwner;
         vendorContext = {
           isVendorOwner: emp.isOwner,
           vendorRoleSlug: emp.vendorRole?.slug ?? null,
@@ -255,6 +257,24 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       }
     }
 
+    const orgStatus = activeRole?.organization?.status ?? null;
+    const explicitBuyerPermissions = new Set([
+      '*',
+      'buyer.*',
+      'buyer.marketplace.view',
+    ]);
+    const hasBuyerMarketplacePermission =
+      orgRole === 'ADMIN' ||
+      permissions.some((p) => explicitBuyerPermissions.has(p));
+    const canAccessBuyerMarketplace =
+      Boolean(organizationId) &&
+      orgStatus === 'VERIFIED' &&
+      businessCategory !== 'RENTALS' &&
+      hasBuyerMarketplacePermission &&
+      (!isNonOwnerVendorEmployee ||
+        orgRole === 'ADMIN' ||
+        permissions.some((p) => explicitBuyerPermissions.has(p)));
+
     return {
       id: user.id,
       email: user.email,
@@ -262,6 +282,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       sessionId: payload.sessionId,
       organizationId,
       orgType,
+      orgStatus,
       businessCategory,
       orgRole,
       permissions,
@@ -270,6 +291,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       vendorAccountStatus,
       hasRetailBranches,
       vendorSubscriptionsEnabled,
+      canAccessBuyerMarketplace,
       ...vendorContext,
       branchIds: activeRole?.branches?.map(({ branchId }) => branchId),
     };
