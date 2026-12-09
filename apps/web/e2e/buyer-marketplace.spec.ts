@@ -1,34 +1,150 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 
-test.describe('Buyer Marketplace Phase 1 & Phase 2', () => {
-  const buyerUser = {
-    id: '90000000-0000-4000-8000-000000000011',
-    email: 'demo-buyer@jesmond.demo',
-    role: 'ORG_STAFF',
-    organizationId: '90000000-0000-4000-8000-000000000010',
-    orgType: 'RETAIL',
-    businessCategory: 'RETAIL',
-    orgRole: 'ORG_STAFF',
-    permissions: ['buyer.marketplace.view', 'buyer.saved_suppliers.manage'],
-    hasVendorAccount: false,
-    vendorAccountStatus: null,
-    hasRetailBranches: false,
-  };
+const BUYER_HOST = 'http://business.localhost:3005';
 
-  test('renders Buyer Workspace, Discover Suppliers, Supplier Profile, and Saved Suppliers', async ({
+const buyerUser = {
+  id: '90000000-0000-4000-8000-000000000011',
+  email: 'demo-buyer@jesmond.demo',
+  role: 'ORG_STAFF',
+  organizationId: '90000000-0000-4000-8000-000000000010',
+  orgType: 'RETAIL',
+  businessCategory: 'RETAIL',
+  orgRole: 'ORG_STAFF',
+  permissions: ['buyer.marketplace.view', 'buyer.saved_suppliers.manage'],
+  hasVendorAccount: false,
+  vendorAccountStatus: null,
+  hasRetailBranches: false,
+  vendorSubscriptionsEnabled: false,
+};
+
+async function setupAuthenticatedSession(page: Page, usr: any) {
+  await page.context().addCookies([
+    {
+      name: 'business-session',
+      value: 'mock-e2e-session-handle',
+      domain: 'business.localhost',
+      path: '/',
+    },
+    {
+      name: 'jesmond_sso_session',
+      value: '1',
+      domain: 'business.localhost',
+      path: '/',
+    },
+  ]);
+
+  await page.addInitScript(
+    ({ userObj }: { userObj: any }) => {
+      localStorage.setItem(
+        'access_token',
+        'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI5MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTEifQ.mock-sig',
+      );
+      localStorage.setItem('user', JSON.stringify(userObj));
+      if (userObj.organizationId) {
+        sessionStorage.setItem(
+          'jesmond_selected_organization_id',
+          userObj.organizationId,
+        );
+      }
+    },
+    { userObj: usr },
+  );
+
+  await page.route('**/api/auth/session', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        authenticated: true,
+        user: usr,
+        organizationId: usr.organizationId || null,
+      }),
+    });
+  });
+}
+
+function attachConsoleAndHydrationListeners(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const txt = msg.text();
+      if (
+        txt.includes('favicon') ||
+        txt.includes('Failed to load resource: the server responded with a status of 409') ||
+        txt.includes('Failed to load resource: the server responded with a status of 500')
+      ) {
+        return;
+      }
+      errors.push(`console.error: ${txt}`);
+    }
+  });
+  return errors;
+}
+
+test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
+  test('full buyer journey: dashboard, discover search/filters/pagination, profile modal, save/duplicate/remove, and layout responsiveness', async ({
     page,
   }) => {
-    await page.addInitScript(
-      ({ usr }: { usr: any }) => {
-        localStorage.setItem('access_token', 'mock-buyer-jwt');
-        localStorage.setItem('user', JSON.stringify(usr));
-      },
-      { usr: buyerUser },
-    );
+    const errors = attachConsoleAndHydrationListeners(page);
+    await setupAuthenticatedSession(page, buyerUser);
 
-    await page.route(/\/api\/v1\//, async (route: any) => {
-      const url = route.request().url();
-      if (url.includes('/auth/me')) {
+    let isSaved = false;
+    let triggerDuplicateOnSave = false;
+    let triggerDeleteFailure = false;
+
+    const prof1 = {
+      profileId: 'prof-1',
+      vendorAccountId: 'va-1',
+      name: 'Sydney Coffee Roasters',
+      slug: 'sydney-coffee-roasters',
+      description: 'Specialty Australian wholesale coffee beans and syrups',
+      logoUrl: null,
+      fulfilmentOptions: ['VENDOR_DELIVERY'],
+      verificationStatus: 'VERIFIED',
+      isVerifiedBusiness: true,
+      publishedOfferingsCount: 2,
+      categories: [{ id: 'cat-1', name: 'Beverages', slug: 'beverages' }],
+      primaryLocation: {
+        id: 'loc-1',
+        name: 'Alexandria Roastery',
+        suburb: 'Alexandria',
+        city: 'Sydney',
+        state: 'NSW',
+        country: 'Australia',
+        postcode: '2015',
+      },
+    };
+
+    const prof2 = {
+      profileId: 'prof-2',
+      vendorAccountId: 'va-2',
+      name: 'Melbourne Packaging Co',
+      slug: 'melbourne-packaging',
+      description: 'Eco takeaway cups and boxes',
+      logoUrl: null,
+      fulfilmentOptions: ['BUYER_PICKUP'],
+      verificationStatus: 'PARTIALLY_VERIFIED',
+      isVerifiedBusiness: false,
+      publishedOfferingsCount: 1,
+      categories: [{ id: 'cat-2', name: 'Packaging', slug: 'packaging' }],
+      primaryLocation: {
+        id: 'loc-2',
+        name: 'Port Melbourne Hub',
+        suburb: 'Port Melbourne',
+        city: 'Melbourne',
+        state: 'VIC',
+        country: 'Australia',
+        postcode: '3207',
+      },
+    };
+
+    await page.route(/\/api\/v1\//, async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const path = url.pathname;
+
+      if (path.endsWith('/auth/me')) {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -36,7 +152,8 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2', () => {
         });
         return;
       }
-      if (url.includes('/credentials/requirements')) {
+
+      if (path.includes('/credentials/requirements')) {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -44,6 +161,443 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2', () => {
             organizationId: buyerUser.organizationId,
             overallStatus: 'VERIFIED',
             isCompleted: true,
+            requirements: [],
+          }),
+        });
+        return;
+      }
+
+      if (path.endsWith('/buyer/me') || path.endsWith('/buyer/dashboard')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: {
+              id: buyerUser.id,
+              email: buyerUser.email,
+              orgRole: 'ORG_STAFF',
+              permissions: buyerUser.permissions,
+            },
+            organization: {
+              id: buyerUser.organizationId,
+              name: 'Jesmond Demo Buyer Hospitality (DEMO)',
+              abn: '98 765 432 109',
+              orgType: 'RETAIL',
+              businessCategory: 'RETAIL',
+              status: 'VERIFIED',
+            },
+            verification: { overallStatus: 'VERIFIED', isVerified: true },
+            buyerEligibility: {
+              isEligible: true,
+              canDiscoverSuppliers: true,
+              canSubmitRfqAndProcure: true,
+              ineligibleReason: null,
+            },
+            branchContext: { retailBranchId: null, branchIds: [] },
+            summary: {
+              savedSuppliersCount: isSaved ? 1 : 0,
+              publishedSuppliersCount: 2,
+            },
+            recentSavedSuppliers: isSaved
+              ? [
+                  {
+                    id: 'saved-1',
+                    vendorAccountId: 'va-1',
+                    profileId: 'prof-1',
+                    name: prof1.name,
+                    logoUrl: null,
+                    description: prof1.description,
+                    verificationStatus: 'VERIFIED',
+                    savedAt: '2026-12-09T00:00:00.000Z',
+                  },
+                ]
+              : [],
+            featuredCategories: [
+              { id: 'cat-1', name: 'Beverages', slug: 'beverages' },
+              { id: 'cat-2', name: 'Packaging', slug: 'packaging' },
+            ],
+          }),
+        });
+        return;
+      }
+
+      if (path.endsWith('/buyer/suppliers/filters')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            categories: [
+              { id: 'cat-1', name: 'Beverages', slug: 'beverages' },
+              { id: 'cat-2', name: 'Packaging', slug: 'packaging' },
+            ],
+            countries: [{ id: 'country-au', isoCode: 'AU', name: 'Australia' }],
+            states: [
+              { id: 'state-nsw', code: 'NSW', name: 'New South Wales', countryId: 'country-au' },
+              { id: 'state-vic', code: 'VIC', name: 'Victoria', countryId: 'country-au' },
+            ],
+            cities: [{ id: 'city-syd', name: 'Sydney', stateId: 'state-nsw' }],
+            suburbs: [{ id: 'sub-alex', name: 'Alexandria', cityId: 'city-syd', stateId: 'state-nsw' }],
+          }),
+        });
+        return;
+      }
+
+      if (path.endsWith('/buyer/suppliers/prof-1/catalogue')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            supplier: { profileId: 'prof-1', vendorAccountId: 'va-1', name: prof1.name },
+            items: [
+              {
+                id: 'off-pub-1',
+                type: 'PRODUCT',
+                name: 'Single Origin Espresso Beans 1kg',
+                sku: 'ESP-1KG',
+                description: 'Freshly roasted Arabica blend for cafes.',
+                unitOfMeasure: 'bag',
+                pricingModel: 'FIXED',
+                basePriceMinor: 3200,
+                currency: 'AUD',
+                minOrderQty: 5,
+                minOrderValueMinor: null,
+                inventoryMode: 'FULL_INVENTORY',
+                availability: { status: 'IN_STOCK', availableQty: 42 },
+                category: { id: 'cat-1', name: 'Beverages', slug: 'beverages' },
+                media: [],
+                priceTiers: [
+                  { id: 'tier-1', minQty: 10, maxQty: 24, unitPriceMinor: 2900 },
+                ],
+              },
+            ],
+            pagination: { page: 1, limit: 12, total: 1, totalPages: 1 },
+          }),
+        });
+        return;
+      }
+
+      if (path.endsWith('/buyer/suppliers/prof-1')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            profileId: 'prof-1',
+            vendorAccountId: 'va-1',
+            name: prof1.name,
+            slug: prof1.slug,
+            description: prof1.description,
+            logoUrl: null,
+            fulfilmentOptions: prof1.fulfilmentOptions,
+            businessIdentity: {
+              organizationName: 'Sydney Coffee Roasters Pty Ltd',
+              abn: '12 345 678 901',
+              verificationStatus: 'VERIFIED',
+              isVerifiedBusiness: true,
+            },
+            catalogueStatus: 'PUBLISHED',
+            publishedOfferingsCount: 1,
+            isSaved,
+            locations: [
+              {
+                id: 'loc-1',
+                name: 'Alexandria Roastery',
+                address: '88 Bourke Road',
+                postcode: '2015',
+                isPrimary: true,
+                suburb: 'Alexandria',
+                city: 'Sydney',
+                state: 'NSW',
+                country: 'Australia',
+              },
+            ],
+            categories: prof1.categories,
+          }),
+        });
+        return;
+      }
+
+      if (path.endsWith('/buyer/suppliers')) {
+        const search = (url.searchParams.get('search') || '').toLowerCase();
+        const catId = url.searchParams.get('categoryId') || '';
+        const stateId = url.searchParams.get('stateId') || '';
+        const pageNum = Number(url.searchParams.get('page') || '1');
+
+        if (search === 'nonexistent-xyz') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              items: [],
+              pagination: { page: 1, limit: 12, total: 0, totalPages: 1 },
+            }),
+          });
+          return;
+        }
+
+        if (pageNum === 2) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              items: [{ ...prof2, isSaved: false }],
+              pagination: { page: 2, limit: 12, total: 14, totalPages: 2 },
+            }),
+          });
+          return;
+        }
+
+        const filtered = [{ ...prof1, isSaved }, { ...prof2, isSaved: false }].filter(
+          (s) => {
+            if (search && !s.name.toLowerCase().includes(search)) return false;
+            if (catId && !s.categories.some((c) => c.id === catId)) return false;
+            if (stateId === 'state-nsw' && s.profileId !== 'prof-1') return false;
+            return true;
+          },
+        );
+
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: filtered,
+            pagination: {
+              page: 1,
+              limit: 12,
+              total: !search && !catId && !stateId ? 14 : filtered.length,
+              totalPages: !search && !catId && !stateId ? 2 : 1,
+            },
+          }),
+        });
+        return;
+      }
+
+      if (path.endsWith('/buyer/saved-suppliers') && req.method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: isSaved
+              ? [
+                  {
+                    id: 'saved-1',
+                    vendorAccountId: 'va-1',
+                    profileId: 'prof-1',
+                    name: prof1.name,
+                    logoUrl: null,
+                    description: prof1.description,
+                    abn: '12 345 678 901',
+                    verificationStatus: 'VERIFIED',
+                    publishedOfferingsCount: 1,
+                    primaryLocation: prof1.primaryLocation,
+                    notes: null,
+                    savedAt: '2026-12-09T00:00:00.000Z',
+                  },
+                ]
+              : [],
+            total: isSaved ? 1 : 0,
+          }),
+        });
+        return;
+      }
+
+      if (path.endsWith('/buyer/saved-suppliers') && req.method() === 'POST') {
+        if (triggerDuplicateOnSave) {
+          await route.fulfill({
+            status: 409,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              message: 'Supplier is already saved for this organization.',
+            }),
+          });
+          return;
+        }
+        isSaved = true;
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: 'saved-1',
+            buyerOrganizationId: buyerUser.organizationId,
+            vendorAccountId: 'va-1',
+            profileId: 'prof-1',
+          }),
+        });
+        return;
+      }
+
+      if (
+        path.includes('/buyer/saved-suppliers/') &&
+        req.method() === 'DELETE'
+      ) {
+        if (triggerDeleteFailure) {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              message: 'Temporary error removing saved supplier.',
+            }),
+          });
+          return;
+        }
+        isSaved = false;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ removed: true, vendorAccountId: 'va-1' }),
+        });
+        return;
+      }
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], total: 0, unreadCount: 0 }),
+      });
+    });
+
+    // 1. Buyer Dashboard (/buyer)
+    await page.goto(`${BUYER_HOST}/buyer`);
+    await expect(page.getByTestId('buyer-dashboard-page')).toBeVisible();
+    await expect(
+      page.getByText('Jesmond Demo Buyer Hospitality (DEMO)').first(),
+    ).toBeVisible();
+    await expect(page.getByText('Verified Business')).toBeVisible();
+    await expect(page.getByText('Published Suppliers')).toBeVisible();
+
+    const overflowDashboard = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
+    expect(overflowDashboard).toBe(false);
+
+    // 2. Discover Suppliers (/buyer/discover) — search, filters, pagination, empty state, save + duplicate error
+    await page.goto(`${BUYER_HOST}/buyer/discover`);
+    await expect(page.getByTestId('buyer-discover-page')).toBeVisible();
+    await expect(page.getByText('Sydney Coffee Roasters')).toBeVisible();
+    await expect(page.getByText('Melbourne Packaging Co')).toBeVisible();
+
+    // Pagination to Page 2
+    await page
+      .getByTestId('buyer-discover-page')
+      .getByRole('button', { name: 'Next', exact: true })
+      .click();
+    await expect(page.getByText('Page 2 of 2')).toBeVisible();
+    await expect(page.getByText('Melbourne Packaging Co')).toBeVisible();
+
+    // Search
+    const searchInput = page.getByPlaceholder(
+      'Search by supplier name, product title, SKU, category, or keyword...',
+    );
+    await searchInput.fill('Sydney');
+    await expect(page.getByText('Sydney Coffee Roasters')).toBeVisible();
+    await expect(page.getByText('Melbourne Packaging Co')).toHaveCount(0);
+
+    // Category & State filter
+    await searchInput.fill('');
+    await page.getByLabel('Category filter').selectOption('cat-1');
+    await page.getByLabel('State filter').selectOption('state-nsw');
+    await expect(page.getByText('Sydney Coffee Roasters')).toBeVisible();
+
+    // Empty state
+    await searchInput.fill('nonexistent-xyz');
+    await expect(page.getByText('No matching suppliers found')).toBeVisible();
+
+    // Reset filters and save supplier
+    await page.getByRole('button', { name: 'Reset filters' }).click();
+    await expect(page.getByText('Sydney Coffee Roasters')).toBeVisible();
+    await page
+      .getByTestId('supplier-card-prof-1')
+      .getByRole('button', { name: 'Save supplier' })
+      .click();
+    await expect(
+      page
+        .getByTestId('supplier-card-prof-1')
+        .getByRole('button', { name: 'Remove from saved suppliers' }),
+    ).toBeVisible();
+
+    // Duplicate save error feedback (409)
+    triggerDuplicateOnSave = true;
+    // Reset local card state via reload with isSaved=false on card or test error on toggle
+    await page
+      .getByTestId('supplier-card-prof-1')
+      .getByRole('button', { name: 'Remove from saved suppliers' })
+      .click();
+    await page
+      .getByTestId('supplier-card-prof-1')
+      .getByRole('button', { name: 'Save supplier' })
+      .click();
+    await expect(page.getByTestId('discover-action-error')).toContainText(
+      'already saved',
+    );
+    triggerDuplicateOnSave = false;
+    await page
+      .getByTestId('supplier-card-prof-1')
+      .getByRole('button', { name: 'Save supplier' })
+      .click();
+
+    // 3. Supplier Profile (/buyer/suppliers/prof-1) + Product Detail Modal
+    await page.goto(`${BUYER_HOST}/buyer/suppliers/prof-1`);
+    await expect(page.getByTestId('buyer-supplier-profile-page')).toBeVisible();
+    await expect(page.getByText('ABN: 12 345 678 901')).toBeVisible();
+    await expect(page.getByText('Alexandria Roastery')).toBeVisible();
+    await expect(
+      page.getByText('Single Origin Espresso Beans 1kg'),
+    ).toBeVisible();
+    await expect(page.getByText('Draft Hidden Item')).toHaveCount(0);
+
+    await page.getByRole('button', { name: /Inspect Details/i }).click();
+    await expect(page.getByTestId('offering-detail-modal')).toBeVisible();
+    await expect(page.getByText('Volume Pricing Tiers')).toBeVisible();
+    await page.getByRole('button', { name: 'Close product details' }).click();
+    await expect(page.getByTestId('offering-detail-modal')).toHaveCount(0);
+
+    // 4. Saved Suppliers (/buyer/saved-suppliers) — error message & removal
+    await page.goto(`${BUYER_HOST}/buyer/saved-suppliers`);
+    await expect(page.getByTestId('buyer-saved-suppliers-page')).toBeVisible();
+    await expect(page.getByText('Sydney Coffee Roasters')).toBeVisible();
+
+    triggerDeleteFailure = true;
+    await page
+      .getByRole('button', { name: 'Remove Sydney Coffee Roasters' })
+      .click();
+    await expect(page.getByTestId('saved-suppliers-action-error')).toContainText(
+      'Temporary error removing saved supplier.',
+    );
+
+    triggerDeleteFailure = false;
+    await page
+      .getByRole('button', { name: 'Remove Sydney Coffee Roasters' })
+      .click();
+    await expect(page.getByText('No saved suppliers yet')).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('authorization: anonymous redirects to login, ineligible shows onboarding, vendor-only employee sees access denied', async ({
+    page,
+  }) => {
+    // 1. Anonymous user -> redirected to /business/login
+    await page.route('**/api/auth/session', async (route) => {
+      await route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ authenticated: false, user: null }),
+      });
+    });
+    await page.goto(`${BUYER_HOST}/buyer`);
+    await expect(page).toHaveURL(/\/(business\/login|login)/);
+
+    // 2. Ineligible organization -> onboarding banner on /buyer, ineligible card on /buyer/discover
+    await setupAuthenticatedSession(page, buyerUser);
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/credentials/requirements')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            organizationId: buyerUser.organizationId,
+            overallStatus: 'NOT_SUBMITTED',
+            isCompleted: false,
             requirements: [],
           }),
         });
@@ -57,181 +611,131 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2', () => {
             user: { id: buyerUser.id, email: buyerUser.email, orgRole: 'ORG_STAFF', permissions: buyerUser.permissions },
             organization: {
               id: buyerUser.organizationId,
-              name: 'Jesmond Demo Buyer Hospitality (DEMO)',
+              name: 'Pending Business Pty Ltd',
               abn: null,
               orgType: 'RETAIL',
               businessCategory: 'RETAIL',
-              status: 'VERIFIED',
+              status: 'PENDING',
             },
-            verification: { overallStatus: 'VERIFIED', isVerified: true },
+            verification: { overallStatus: 'NOT_SUBMITTED', isVerified: false },
             buyerEligibility: {
-              isEligible: true,
-              canDiscoverSuppliers: true,
-              canSubmitRfqAndProcure: true,
-              ineligibleReason: null,
+              isEligible: false,
+              canDiscoverSuppliers: false,
+              canSubmitRfqAndProcure: false,
+              ineligibleReason: 'Basic business approval is required before accessing B2B supplier discovery.',
             },
             branchContext: { retailBranchId: null, branchIds: [] },
-            summary: { savedSuppliersCount: 1, publishedSuppliersCount: 1 },
+            summary: { savedSuppliersCount: 0, publishedSuppliersCount: 0 },
             recentSavedSuppliers: [],
-            featuredCategories: [{ id: 'cat-1', name: 'Beverages', slug: 'beverages' }],
+            featuredCategories: [],
           }),
         });
         return;
       }
-      if (url.includes('/buyer/suppliers/filters')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            categories: [{ id: 'cat-1', name: 'Beverages', slug: 'beverages' }],
-            countries: [],
-            states: [],
-            cities: [],
-            suburbs: [],
-          }),
-        });
-        return;
-      }
-      if (url.includes('/buyer/suppliers/prof-1/catalogue')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            supplier: { profileId: 'prof-1', vendorAccountId: 'va-1', name: 'Jesmond Demo Supply Co.' },
-            items: [
-              {
-                id: 'off-1',
-                type: 'PRODUCT',
-                name: 'Organic Sparkling Water 24-Pack',
-                sku: 'OSW-24',
-                description: 'Australian spring water',
-                unitOfMeasure: 'case',
-                pricingModel: 'FIXED',
-                basePriceMinor: 3600,
-                currency: 'AUD',
-                minOrderQty: 2,
-                minOrderValueMinor: null,
-                inventoryMode: 'BASIC_AVAILABILITY',
-                availability: { status: 'AVAILABLE', availableQty: null },
-                category: { id: 'cat-1', name: 'Beverages', slug: 'beverages' },
-                media: [],
-                priceTiers: [],
-              },
-            ],
-            pagination: { page: 1, limit: 12, total: 1, totalPages: 1 },
-          }),
-        });
-        return;
-      }
-      if (url.includes('/buyer/suppliers/prof-1')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            profileId: 'prof-1',
-            vendorAccountId: 'va-1',
-            name: 'Jesmond Demo Supply Co.',
-            slug: 'jesmond-demo-supply',
-            description: 'Wholesale beverage supplier',
-            logoUrl: null,
-            fulfilmentOptions: ['VENDOR_DELIVERY'],
-            businessIdentity: {
-              organizationName: 'Jesmond Demo Supply Co.',
-              abn: '12 345 678 901',
-              verificationStatus: 'VERIFIED',
-              isVerifiedBusiness: true,
-            },
-            catalogueStatus: 'PUBLISHED',
-            publishedOfferingsCount: 1,
-            isSaved: true,
-            locations: [],
-            categories: [{ id: 'cat-1', name: 'Beverages', slug: 'beverages' }],
-          }),
-        });
-        return;
-      }
-      if (url.includes('/buyer/suppliers')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            items: [
-              {
-                profileId: 'prof-1',
-                vendorAccountId: 'va-1',
-                name: 'Jesmond Demo Supply Co.',
-                slug: 'jesmond-demo-supply',
-                description: 'Wholesale beverage supplier',
-                logoUrl: null,
-                fulfilmentOptions: ['VENDOR_DELIVERY'],
-                verificationStatus: 'VERIFIED',
-                isVerifiedBusiness: true,
-                publishedOfferingsCount: 1,
-                categories: [{ id: 'cat-1', name: 'Beverages', slug: 'beverages' }],
-                primaryLocation: {
-                  id: 'loc-1',
-                  name: 'Sydney Warehouse',
-                  suburb: 'Alexandria',
-                  city: 'Sydney',
-                  state: 'NSW',
-                  country: 'Australia',
-                  postcode: '2015',
-                },
-                isSaved: true,
-              },
-            ],
-            pagination: { page: 1, limit: 12, total: 1, totalPages: 1 },
-          }),
-        });
-        return;
-      }
-      if (url.includes('/buyer/saved-suppliers')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            items: [
-              {
-                id: 'saved-1',
-                vendorAccountId: 'va-1',
-                profileId: 'prof-1',
-                name: 'Jesmond Demo Supply Co.',
-                logoUrl: null,
-                description: 'Wholesale beverage supplier',
-                abn: '12 345 678 901',
-                verificationStatus: 'VERIFIED',
-                publishedOfferingsCount: 1,
-                primaryLocation: null,
-                notes: null,
-                savedAt: '2026-12-09T00:00:00.000Z',
-              },
-            ],
-            total: 1,
-          }),
-        });
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({}),
-      });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
     });
 
-    await page.goto('/portal/buyer');
-    await expect(page.getByTestId('buyer-dashboard-page')).toBeVisible();
-    await expect(page.getByText('Jesmond Demo Buyer Hospitality (DEMO)')).toBeVisible();
+    await page.goto(`${BUYER_HOST}/buyer`);
+    await expect(page.getByTestId('buyer-onboarding-banner')).toBeVisible();
 
-    await page.goto('/portal/buyer/discover');
-    await expect(page.getByTestId('buyer-discover-page')).toBeVisible();
-    await expect(page.getByText('Jesmond Demo Supply Co.')).toBeVisible();
+    await page.goto(`${BUYER_HOST}/buyer/discover`);
+    await expect(page.getByTestId('buyer-ineligible-onboarding')).toBeVisible();
 
-    await page.goto('/portal/buyer/suppliers/prof-1');
-    await expect(page.getByTestId('buyer-supplier-profile-page')).toBeVisible();
-    await expect(page.getByText('Organic Sparkling Water 24-Pack')).toBeVisible();
+    // 3. Vendor-only employee without Buyer permissions -> 403 buyer-access-denied
+    const vendorEmployeeUser = {
+      ...buyerUser,
+      hasVendorAccount: true,
+      vendorAccountStatus: 'APPROVED',
+      permissions: ['vendor.orders.view'],
+      vendorPermissions: ['vendor.orders.view'],
+      isVendorOwner: false,
+    };
+    await setupAuthenticatedSession(page, vendorEmployeeUser);
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/buyer/me')) {
+        await route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            message: 'Vendor employee accounts do not automatically grant Buyer Marketplace access.',
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
+    });
 
-    await page.goto('/portal/buyer/saved-suppliers');
-    await expect(page.getByTestId('buyer-saved-suppliers-page')).toBeVisible();
-    await expect(page.getByText('Jesmond Demo Supply Co.')).toBeVisible();
+    await page.goto(`${BUYER_HOST}/buyer`);
+    await expect(page.getByTestId('buyer-access-denied')).toBeVisible();
+  });
+
+  test('regression: Vendor portal routes still load and Buyer nav does not leak into Retail navigation', async ({
+    page,
+  }) => {
+    const vendorOwner = {
+      id: '90000000-0000-4000-8000-000000000002',
+      email: 'demo-vendor@jesmond.demo',
+      role: 'ORG_STAFF',
+      organizationId: '90000000-0000-4000-8000-000000000001',
+      orgType: 'RETAIL',
+      businessCategory: 'RETAIL',
+      orgRole: 'ADMIN',
+      permissions: ['*'],
+      hasVendorAccount: true,
+      vendorAccountStatus: 'APPROVED',
+      hasRetailBranches: false,
+      vendorSubscriptionsEnabled: false,
+      isVendorOwner: true,
+      vendorPermissions: ['*'],
+    };
+
+    await setupAuthenticatedSession(page, vendorOwner);
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/credentials/requirements')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            organizationId: vendorOwner.organizationId,
+            overallStatus: 'VERIFIED',
+            isCompleted: true,
+            requirements: [],
+          }),
+        });
+        return;
+      }
+      if (url.includes('/vendor/invoices')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [],
+            total: 0,
+            summary: { total: 0, draft: 0, submitted: 0, partiallyPaid: 0, paid: 0, overdue: 0, cancelled: 0 },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0 }) });
+    });
+
+    await page.goto(`${BUYER_HOST}/vendor/invoices`);
+    await expect(page.getByTestId('vendor-invoices-page')).toBeVisible();
+    await expect(page.getByTestId('sidebar-nav-list')).not.toContainText('Discover Suppliers');
+
+    // Retail user on /retail sees Retail nav without Buyer nav items
+    const retailUser = {
+      ...vendorOwner,
+      hasVendorAccount: false,
+      vendorAccountStatus: null,
+      hasRetailBranches: true,
+      isVendorOwner: false,
+    };
+    await setupAuthenticatedSession(page, retailUser);
+    await page.goto(`${BUYER_HOST}/retail`);
+    await expect(page.getByTestId('sidebar-nav-list')).not.toContainText('Discover Suppliers');
+    await expect(page.getByTestId('sidebar-nav-list')).not.toContainText('Saved Suppliers');
   });
 });
