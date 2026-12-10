@@ -647,5 +647,50 @@ describe('RequirementsEngineService - Dynamic Resolution', () => {
       expect(status).toBe(BusinessVerificationStatus.PARTIALLY_VERIFIED);
       expect(status).not.toBe(BusinessVerificationStatus.VERIFIED);
     });
+
+    it('8. promotes Organization.status from PENDING/INCOMPLETE to VERIFIED when overallStatus becomes VERIFIED', async () => {
+      mockPrisma.organization.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      mockPrisma.organization.findUnique.mockResolvedValueOnce({
+        id: 'org-retail-promote',
+        businessCategory: BusinessCategory.RETAIL,
+        abn: '51824753556',
+        RetailBranch: [{ address: '10 Market St, Sydney NSW 2000' }],
+        businessServices: [],
+        profileCompletion: {
+          isCompleted: true,
+          abnExemptionStatus: AbnExemptionStatus.NOT_REQUESTED,
+        },
+        credentials: [
+          {
+            id: 'cred-abn',
+            credentialTypeId: 'type-abn',
+            status: CredentialStatus.VERIFIED,
+            credentialNumber: '51824753556',
+            credentialType: { code: 'ABN' },
+            documents: [],
+          },
+        ],
+      });
+
+      mockPrisma.credentialRequirement.findMany.mockResolvedValueOnce([
+        {
+          id: 'req-abn',
+          credentialTypeId: 'type-abn',
+          businessCategory: BusinessCategory.RETAIL,
+          isMandatory: true,
+          credentialType: { id: 'type-abn', code: 'ABN', name: 'ABN' },
+        },
+      ]);
+
+      const status = await service.recalculateOrganizationVerificationStatus('org-retail-promote');
+      expect(status).toBe(BusinessVerificationStatus.VERIFIED);
+      expect(mockPrisma.organization.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'org-retail-promote',
+          status: 'PENDING',
+        },
+        data: { status: 'VERIFIED' },
+      });
+    });
   });
 });

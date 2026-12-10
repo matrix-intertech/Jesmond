@@ -1033,4 +1033,184 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
       navList.getByRole('link', { name: 'Vendors', exact: true }),
     ).toBeVisible();
   });
+
+  test('verified buyer vs pending buyer order restriction with unverified (NOT_SUBMITTED) supplier', async ({
+    page,
+    isMobile,
+  }) => {
+    const baseBuyer = {
+      id: 'user-buyer-ver-check',
+      email: 'buyer-check@jesmond.demo',
+      role: 'ORG_STAFF',
+      firstName: 'Alex',
+      lastName: 'Buyer',
+      organizationId: 'org-buyer-check',
+      orgType: 'RETAIL',
+      businessCategory: 'RETAIL',
+      orgRole: 'ADMIN',
+      permissions: ['*'],
+      retailBranchId: 'branch-1',
+      hasRetailBranches: true,
+      hasVendorAccount: false,
+      canBrowseVendors: true,
+    };
+
+    const unverifiedSupplierProfile = {
+      profileId: 'prof-unverified',
+      vendorAccountId: 'va-unverified',
+      name: 'Unverified Supplier Co',
+      slug: 'unverified-supplier-co',
+      description: 'Supplier with approved vendor account and NOT_SUBMITTED verification.',
+      logoUrl: null,
+      fulfilmentOptions: ['DELIVERY'],
+      businessIdentity: {
+        organizationName: 'Unverified Supplier Org',
+        abn: null,
+        verificationStatus: 'NOT_SUBMITTED',
+        isVerifiedBusiness: false,
+      },
+      catalogueStatus: 'PUBLISHED',
+      publishedOfferingsCount: 1,
+      isSaved: false,
+      locations: [],
+      categories: [{ id: 'cat-1', name: 'Packaging', slug: 'packaging' }],
+    };
+
+    const offeringItem = {
+      id: 'off-unver-1',
+      type: 'PRODUCT',
+      name: 'Kraft Takeaway Boxes (500ct)',
+      sku: 'BOX-500',
+      description: 'Recyclable kraft boxes.',
+      unitOfMeasure: 'carton',
+      pricingModel: 'FIXED',
+      basePriceMinor: 4500,
+      currency: 'AUD',
+      minOrderQty: 1,
+      minOrderValueMinor: null,
+      inventoryMode: 'SIMPLE',
+      availability: { status: 'AVAILABLE', availableQty: null },
+      category: { id: 'cat-1', name: 'Packaging', slug: 'packaging' },
+      media: [],
+      priceTiers: [],
+    };
+
+    let currentOrgStatus: 'VERIFIED' | 'PENDING' = 'VERIFIED';
+    let currentCanPlace = true;
+
+    await page.route('**/api/auth/session', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: true,
+          user: {
+            ...baseBuyer,
+            orgStatus: currentOrgStatus,
+            canPlaceVendorOrders: currentCanPlace,
+          },
+          organizationId: baseBuyer.organizationId,
+        }),
+      });
+    });
+
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/business/credentials/requirements')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            organizationId: baseBuyer.organizationId,
+            overallStatus: 'VERIFIED',
+            requirements: [],
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/me')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: {
+              id: baseBuyer.id,
+              email: baseBuyer.email,
+              orgRole: 'ADMIN',
+              permissions: ['*'],
+            },
+            organization: {
+              id: baseBuyer.organizationId,
+              name: 'Retail Check Org',
+              abn: '51824753556',
+              orgType: 'RETAIL',
+              businessCategory: 'RETAIL',
+              status: currentOrgStatus,
+            },
+            verification: { overallStatus: 'VERIFIED', isVerified: true },
+            buyerEligibility: {
+              isEligible: true,
+              canBrowseVendors: true,
+              canPlaceVendorOrders: currentCanPlace,
+              canDiscoverSuppliers: true,
+              canSubmitRfqAndProcure: currentCanPlace,
+              ineligibleReason: null,
+            },
+            branchContext: { retailBranchId: 'branch-1', branchIds: ['branch-1'] },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/prof-unverified/catalogue')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [offeringItem],
+            pagination: { page: 1, limit: 12, total: 1, totalPages: 1 },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/prof-unverified')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(unverifiedSupplierProfile),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], total: 0, unreadCount: 0 }),
+      });
+    });
+
+    // 1. Fully verified buyer + NOT_SUBMITTED supplier -> Verified Partner badge + NO order restriction notice
+    await page.goto(`${BUYER_HOST}/buyer/suppliers/prof-unverified`);
+    await expect(page.getByText('Unverified Supplier Co')).toBeVisible();
+    await expect(page.getByText(/Business Verification:\s*NOT SUBMITTED/i)).toBeVisible();
+    if (!isMobile) {
+      await expect(page.getByTestId('header-verification-verified-pill')).toBeVisible();
+    }
+    await page.getByRole('button', { name: /Inspect Details/i }).first().click();
+    await expect(page.getByTestId('offering-detail-modal')).toBeVisible();
+    await expect(page.getByText('Kraft Takeaway Boxes (500ct)').first()).toBeVisible();
+    await expect(page.getByTestId('offering-verification-order-notice')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close product details' }).click();
+
+    // 2. Pending org.status buyer (even with VERIFIED profileCompletion) -> NO Verified Partner badge + order restriction notice shown
+    currentOrgStatus = 'PENDING';
+    currentCanPlace = false;
+    await page.reload();
+    await expect(page.getByText('Unverified Supplier Co')).toBeVisible();
+    if (!isMobile) {
+      await expect(page.getByTestId('header-verification-verified-pill')).toHaveCount(0);
+      await expect(page.getByTestId('header-verification-pill')).toBeVisible();
+    }
+    await page.getByRole('button', { name: /Inspect Details/i }).first().click();
+    await expect(page.getByTestId('offering-detail-modal')).toBeVisible();
+    await expect(page.getByTestId('offering-verification-order-notice')).toBeVisible();
+  });
 });

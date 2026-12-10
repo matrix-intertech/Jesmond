@@ -6,6 +6,7 @@ import {
   CredentialStatus,
   AbnExemptionStatus,
   BusinessVerificationStatus,
+  OrgStatus,
 } from '@prisma/client';
 
 export interface ResolvedRequirement {
@@ -355,6 +356,19 @@ export class RequirementsEngineService {
         isCompleted: false,
       },
     });
+
+    if (
+      overallStatus === BusinessVerificationStatus.VERIFIED &&
+      typeof this.prisma.organization?.updateMany === 'function'
+    ) {
+      await this.prisma.organization.updateMany({
+        where: {
+          id: organizationId,
+          status: OrgStatus.PENDING,
+        },
+        data: { status: OrgStatus.VERIFIED },
+      });
+    }
 
     if (
       overallStatus === BusinessVerificationStatus.VERIFIED &&

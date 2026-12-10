@@ -93,7 +93,8 @@ export default function Header({ user: propUser, mobileNavOpen = false, onOpenMo
           {heading}
         </h2>
         {effectiveUser?.role === "ORG_STAFF" && verificationStatus && (
-          verificationStatus === "VERIFIED" ? (
+          verificationStatus === "VERIFIED" &&
+          effectiveUser?.orgStatus === "VERIFIED" ? (
             <div
               data-testid="header-verification-verified-pill"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"

@@ -948,5 +948,124 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
         }),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('verified buyer with order permission gets canPlaceVendorOrders=true even when viewing a NOT_SUBMITTED supplier', async () => {
+      const prisma = makePrisma();
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-verified',
+        role: UserRole.ADMIN,
+        permissions: ['*'],
+        retailBranchId: 'branch-1',
+      });
+      prisma.organization.findUnique.mockResolvedValue({
+        id: 'org-buyer-verified',
+        name: 'Verified Retail Buyer',
+        abn: '51824753556',
+        type: OrgType.RETAIL,
+        status: OrgStatus.VERIFIED,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: {
+          overallStatus: BusinessVerificationStatus.VERIFIED,
+          isCompleted: true,
+        },
+        vendorAccount: null,
+      });
+
+      const access = new BuyerAccessService(prisma);
+      const verifiedCtx = await access.resolveBuyerContext(
+        {
+          id: 'user-verified',
+          email: 'buyer@retail.demo',
+          role: UserRole.ORG_STAFF,
+          organizationId: 'org-buyer-verified',
+          orgRole: 'ADMIN',
+          permissions: ['*'],
+          branchIds: ['branch-1'],
+        },
+        { requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW },
+      );
+
+      expect(verifiedCtx.eligibility.canBrowseVendors).toBe(true);
+      expect(verifiedCtx.eligibility.canPlaceVendorOrders).toBe(true);
+
+      prisma.vendorBusinessProfile.findFirst.mockResolvedValue({
+        id: 'prof-unverified-sup',
+        vendorAccountId: 'va-unverified-sup',
+        name: 'Unverified Supplier Pty Ltd',
+        slug: 'unverified-supplier',
+        description: 'Approved vendor account whose credentials are NOT_SUBMITTED',
+        logoUrl: null,
+        fulfilmentOptions: [],
+        vendorAccount: {
+          id: 'va-unverified-sup',
+          status: VendorAccountStatus.APPROVED,
+          organization: {
+            id: 'org-sup-1',
+            name: 'Unverified Supplier Org',
+            abn: null,
+            profileCompletion: null,
+          },
+        },
+        locations: [],
+        categories: [],
+        _count: { offerings: 2 },
+      });
+      prisma.buyerSavedSupplier.findUnique.mockResolvedValue(null);
+
+      const marketplace = new BuyerMarketplaceService(prisma);
+      const me = await marketplace.getBuyerMe(verifiedCtx);
+      expect(me.buyerEligibility.canPlaceVendorOrders).toBe(true);
+
+      const supplierProfile = await marketplace.getSupplierProfile(
+        verifiedCtx,
+        'prof-unverified-sup',
+      );
+      expect(supplierProfile.businessIdentity.verificationStatus).toBe(
+        BusinessVerificationStatus.NOT_SUBMITTED,
+      );
+      expect(supplierProfile.businessIdentity.isVerifiedBusiness).toBe(false);
+    });
+
+    it('pending buyer with VERIFIED profileCompletion but PENDING org.status still gets canPlaceVendorOrders=false', async () => {
+      const prisma = makePrisma();
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-pending',
+        role: UserRole.ADMIN,
+        permissions: ['*'],
+        retailBranchId: 'branch-1',
+      });
+      prisma.organization.findUnique.mockResolvedValue({
+        id: 'org-buyer-pending',
+        name: 'Pending Org Retail Buyer',
+        abn: '51824753556',
+        type: OrgType.RETAIL,
+        status: OrgStatus.PENDING,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: {
+          overallStatus: BusinessVerificationStatus.VERIFIED,
+          isCompleted: true,
+        },
+        vendorAccount: null,
+      });
+
+      const access = new BuyerAccessService(prisma);
+      const pendingCtx = await access.resolveBuyerContext(
+        {
+          id: 'user-pending',
+          email: 'pending@retail.demo',
+          role: UserRole.ORG_STAFF,
+          organizationId: 'org-buyer-pending',
+          orgRole: 'ADMIN',
+          permissions: ['*'],
+          branchIds: ['branch-1'],
+        },
+        { requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW },
+      );
+
+      expect(pendingCtx.eligibility.canBrowseVendors).toBe(true);
+      expect(pendingCtx.eligibility.canPlaceVendorOrders).toBe(false);
+    });
   });
 });

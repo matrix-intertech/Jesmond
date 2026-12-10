@@ -95,7 +95,7 @@ export default function BuyerSupplierProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [canPlaceVendorOrders, setCanPlaceVendorOrders] = useState<boolean>(true);
+  const [canPlaceVendorOrders, setCanPlaceVendorOrders] = useState<boolean>(false);
 
   const loadProfileAndCatalogue = useCallback(async () => {
     if (!supplierId) return;
