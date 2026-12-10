@@ -1,7 +1,7 @@
 // apps/web/components/layout/Sidebar.tsx
 "use client";
 import { ReactNode } from "react";
-import { Activity, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, Store, Users } from "lucide-react";
+import { Activity, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, ShoppingCart, Store, Users } from "lucide-react";
 
 import Link from "next/link";
 import Image from "next/image";
@@ -1272,6 +1272,14 @@ const navConfig: NavItem[] = [
     icon: <Store className="w-5 h-5" />,
     roles: ["ORG_STAFF"],
   },
+  {
+    href: "/portal/buyer/orders",
+    label: "Vendor Orders",
+    section: "operations",
+    requiresBuyerDirectoryAccess: true,
+    icon: <ShoppingCart className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
   // Buyer Marketplace Workspace Navigation (/buyer/*)
   {
     href: "/buyer",
@@ -1298,6 +1306,15 @@ const navConfig: NavItem[] = [
     isBuyerWorkspaceItem: true,
     requiredBuyerPermission: "buyer.marketplace.view",
     icon: <Heart className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/buyer/orders",
+    label: "Vendor Orders",
+    section: "operations",
+    isBuyerWorkspaceItem: true,
+    requiredBuyerPermission: "buyer.marketplace.view",
+    icon: <ShoppingCart className="w-5 h-5" />,
     roles: ["ORG_STAFF"],
   },
 ];
@@ -1622,6 +1639,8 @@ export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClos
                   pathname?.startsWith("/portal/buyer/suppliers/"))) ||
               (item.href === "/buyer/saved-suppliers" &&
                 pathname === "/portal/buyer/saved-suppliers") ||
+              (item.href === "/buyer/orders" &&
+                pathname === "/portal/buyer/orders") ||
               (isSettingsItem && !!pathname?.startsWith("/settings/")) ||
               (item.href !== "/admin" &&
                 item.href !== "/portal" &&

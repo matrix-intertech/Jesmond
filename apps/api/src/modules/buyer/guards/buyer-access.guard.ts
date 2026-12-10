@@ -10,12 +10,16 @@ import { BuyerAccessContext, BuyerAccessService } from '../services/buyer-access
 
 export const BUYER_PERMISSION_KEY = 'buyer:required_permission';
 export const BUYER_ALLOW_INELIGIBLE_KEY = 'buyer:allow_ineligible';
+export const BUYER_REQUIRE_VERIFIED_ORDER_KEY = 'buyer:require_verified_order';
 
 export const RequireBuyerPermission = (permission: string) =>
   SetMetadata(BUYER_PERMISSION_KEY, permission);
 
 export const AllowIneligibleBuyerRead = () =>
   SetMetadata(BUYER_ALLOW_INELIGIBLE_KEY, true);
+
+export const RequireVerifiedBuyerOrder = () =>
+  SetMetadata(BUYER_REQUIRE_VERIFIED_ORDER_KEY, true);
 
 export interface BuyerRequest {
   user?: any;
@@ -44,6 +48,12 @@ export class BuyerAccessGuard implements CanActivate {
         context.getClass(),
       ]),
     );
+    const requireVerifiedOrder = Boolean(
+      this.reflector.getAllAndOverride<boolean>(
+        BUYER_REQUIRE_VERIFIED_ORDER_KEY,
+        [context.getHandler(), context.getClass()],
+      ),
+    );
 
     const headerBranch = req.headers?.['x-branch-id'];
     if (Array.isArray(headerBranch)) {
@@ -64,6 +74,12 @@ export class BuyerAccessGuard implements CanActivate {
       allowIneligible,
       requestedBranchId: rawBranchId,
     });
+
+    if (requireVerifiedOrder && !req.buyerContext.eligibility.canPlaceVendorOrders) {
+      throw new ForbiddenException(
+        'Verified business status and buyer order permission are required for procurement transactions.',
+      );
+    }
 
     return true;
   }

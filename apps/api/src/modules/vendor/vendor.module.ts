@@ -10,6 +10,7 @@ import { AdminModule } from '../admin/admin.module';
 import { CredentialsModule } from '../credentials/credentials.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { EmailModule } from '../email/email.module';
+import { BuyerModule } from '../buyer/buyer.module';
 import { StorageService } from '../properties/core/storage.service';
 import { VendorAccountGuard } from './guards/vendor-account.guard';
 import { VendorPermissionGuard } from './guards/vendor-permission.guard';
@@ -73,7 +74,7 @@ import {
 } from './controllers/vendor-invoices.controller';
 
 @Module({
-  imports: [PrismaModule, AdminModule, CredentialsModule, NotificationsModule, EmailModule],
+  imports: [PrismaModule, AdminModule, CredentialsModule, NotificationsModule, EmailModule, BuyerModule],
   controllers: [
     VendorOnboardingController,
     VendorProfilesController,

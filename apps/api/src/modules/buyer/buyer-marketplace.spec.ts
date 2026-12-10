@@ -1067,5 +1067,191 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
       expect(pendingCtx.eligibility.canBrowseVendors).toBe(true);
       expect(pendingCtx.eligibility.canPlaceVendorOrders).toBe(false);
     });
+
+    it('verified ORG_STAFF with buyer.orders.create gets canPlaceVendorOrders=true, while verified ORG_STAFF without it gets false', async () => {
+      const prisma = makePrisma();
+      prisma.organization.findUnique.mockResolvedValue({
+        id: '14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb',
+        name: 'Jesmond Demo Retail Store',
+        abn: null,
+        type: OrgType.RETAIL,
+        status: OrgStatus.VERIFIED,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: {
+          overallStatus: BusinessVerificationStatus.VERIFIED,
+          isCompleted: true,
+        },
+        vendorAccount: null,
+      });
+
+      const access = new BuyerAccessService(prisma);
+
+      // Without buyer.orders.create -> browsing allowed, ordering denied
+      prisma.orgStaff.findFirst.mockResolvedValueOnce({
+        id: 'staff-no-order-perm',
+        role: UserRole.ORG_STAFF,
+        permissions: ['RETAIL_DASHBOARD_VIEW', 'ORDERS_MANAGE'],
+        retailBranchId: '2772e0a5-12d5-4703-85ff-512e4133a02e',
+      });
+      const deniedCtx = await access.resolveBuyerContext(
+        {
+          id: 'user-retail-1',
+          email: 'shikharshaurya.01@gmail.com',
+          role: UserRole.ORG_STAFF,
+          organizationId: '14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb',
+          orgRole: 'ORG_STAFF',
+          permissions: ['RETAIL_DASHBOARD_VIEW', 'ORDERS_MANAGE'],
+          branchIds: ['2772e0a5-12d5-4703-85ff-512e4133a02e'],
+        },
+        { requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW },
+      );
+      expect(deniedCtx.eligibility.canBrowseVendors).toBe(true);
+      expect(deniedCtx.eligibility.canPlaceVendorOrders).toBe(false);
+
+      // With buyer.orders.create -> browsing and ordering allowed
+      prisma.orgStaff.findFirst.mockResolvedValueOnce({
+        id: 'staff-with-order-perm',
+        role: UserRole.ORG_STAFF,
+        permissions: ['RETAIL_DASHBOARD_VIEW', 'ORDERS_MANAGE', 'buyer.orders.create'],
+        retailBranchId: '2772e0a5-12d5-4703-85ff-512e4133a02e',
+      });
+      const allowedCtx = await access.resolveBuyerContext(
+        {
+          id: 'user-retail-1',
+          email: 'shikharshaurya.01@gmail.com',
+          role: UserRole.ORG_STAFF,
+          organizationId: '14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb',
+          orgRole: 'ORG_STAFF',
+          permissions: ['RETAIL_DASHBOARD_VIEW', 'ORDERS_MANAGE', 'buyer.orders.create'],
+          branchIds: ['2772e0a5-12d5-4703-85ff-512e4133a02e'],
+        },
+        { requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW },
+      );
+      expect(allowedCtx.eligibility.canBrowseVendors).toBe(true);
+      expect(allowedCtx.eligibility.canPlaceVendorOrders).toBe(true);
+    });
+
+    it('BuyerAccessGuard enforces RequireVerifiedBuyerOrder and branch scoping for procurement routes', async () => {
+      const prisma = makePrisma();
+      const access = new BuyerAccessService(prisma);
+      const reflector = {
+        getAllAndOverride: jest.fn((key: string) => {
+          if (key === 'buyer:required_permission') return BUYER_PERMISSIONS.ORDERS_CREATE;
+          if (key === 'buyer:require_verified_order') return true;
+          return false;
+        }),
+      } as unknown as Reflector;
+      const guard = new BuyerAccessGuard(reflector, access);
+
+      const makeCtx = (user: any, headers: Record<string, string> = {}) =>
+        ({
+          getHandler: () => ({}),
+          getClass: () => ({}),
+          switchToHttp: () => ({
+            getRequest: () => ({ user, headers, query: {}, body: {} }),
+          }),
+        }) as any;
+
+      // 1. Verified ORG_STAFF with buyer.orders.create -> allowed
+      prisma.orgStaff.findFirst.mockResolvedValueOnce({
+        id: 'staff-1',
+        role: UserRole.ORG_STAFF,
+        permissions: ['buyer.orders.create'],
+        retailBranchId: '11111111-1111-4111-8111-111111111111',
+      });
+      prisma.organization.findUnique.mockResolvedValueOnce({
+        id: 'org-1',
+        name: 'Verified Org',
+        abn: null,
+        type: OrgType.RETAIL,
+        status: OrgStatus.VERIFIED,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: { overallStatus: BusinessVerificationStatus.VERIFIED, isCompleted: true },
+        vendorAccount: null,
+      });
+      await expect(
+        guard.canActivate(
+          makeCtx({
+            id: 'u-1',
+            email: 'u1@test.dev',
+            role: UserRole.ORG_STAFF,
+            organizationId: 'org-1',
+            orgRole: 'ORG_STAFF',
+            permissions: ['buyer.orders.create'],
+          }),
+        ),
+      ).resolves.toBe(true);
+
+      // 2. Unverified (PENDING) buyer even with buyer.orders.create -> 403
+      prisma.orgStaff.findFirst.mockResolvedValueOnce({
+        id: 'staff-2',
+        role: UserRole.ORG_STAFF,
+        permissions: ['buyer.orders.create'],
+        retailBranchId: '11111111-1111-4111-8111-111111111111',
+      });
+      prisma.organization.findUnique.mockResolvedValueOnce({
+        id: 'org-2',
+        name: 'Pending Org',
+        abn: null,
+        type: OrgType.RETAIL,
+        status: OrgStatus.PENDING,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: { overallStatus: BusinessVerificationStatus.NOT_SUBMITTED, isCompleted: false },
+        vendorAccount: null,
+      });
+      await expect(
+        guard.canActivate(
+          makeCtx({
+            id: 'u-2',
+            email: 'u2@test.dev',
+            role: UserRole.ORG_STAFF,
+            organizationId: 'org-2',
+            orgRole: 'ORG_STAFF',
+            permissions: ['buyer.orders.create'],
+          }),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 3. Unassigned ORG_STAFF supplying X-Branch-Id -> 403
+      prisma.orgStaff.findFirst.mockResolvedValueOnce({
+        id: 'staff-3',
+        role: UserRole.ORG_STAFF,
+        permissions: ['buyer.orders.create'],
+        retailBranchId: null,
+      });
+      prisma.organization.findUnique.mockResolvedValueOnce({
+        id: 'org-1',
+        name: 'Verified Org',
+        abn: null,
+        type: OrgType.RETAIL,
+        status: OrgStatus.VERIFIED,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: { overallStatus: BusinessVerificationStatus.VERIFIED, isCompleted: true },
+        vendorAccount: null,
+      });
+      prisma.retailBranch.findFirst.mockResolvedValueOnce({
+        id: '22222222-2222-4222-8222-222222222222',
+      });
+      await expect(
+        guard.canActivate(
+          makeCtx(
+            {
+              id: 'u-3',
+              email: 'u3@test.dev',
+              role: UserRole.ORG_STAFF,
+              organizationId: 'org-1',
+              orgRole: 'ORG_STAFF',
+              permissions: ['buyer.orders.create'],
+              branchIds: [],
+            },
+            { 'x-branch-id': '22222222-2222-4222-8222-222222222222' },
+          ),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
   });
 });

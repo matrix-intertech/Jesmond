@@ -16,6 +16,7 @@ import { AuthenticatedUser } from '../../auth/types/authenticated-user';
 export const BUYER_PERMISSIONS = {
   MARKETPLACE_VIEW: 'buyer.marketplace.view',
   SAVED_SUPPLIERS_MANAGE: 'buyer.saved_suppliers.manage',
+  ORDERS_CREATE: 'buyer.orders.create',
 } as const;
 
 export interface BuyerEligibilityResult {
@@ -59,7 +60,9 @@ export class BuyerAccessService {
     }
     if (
       requiredPermission === BUYER_PERMISSIONS.MARKETPLACE_VIEW &&
-      permissions.includes('RETAIL_DASHBOARD_VIEW')
+      (permissions.includes('RETAIL_DASHBOARD_VIEW') ||
+        permissions.includes(BUYER_PERMISSIONS.ORDERS_CREATE) ||
+        permissions.includes(BUYER_PERMISSIONS.SAVED_SUPPLIERS_MANAGE))
     ) {
       return true;
     }
@@ -159,6 +162,7 @@ export class BuyerAccessService {
       'buyer.*',
       BUYER_PERMISSIONS.MARKETPLACE_VIEW,
       BUYER_PERMISSIONS.SAVED_SUPPLIERS_MANAGE,
+      BUYER_PERMISSIONS.ORDERS_CREATE,
     ]);
     const vendorEmployee = org.vendorAccount?.employees?.[0];
     if (vendorEmployee && !vendorEmployee.isOwner) {

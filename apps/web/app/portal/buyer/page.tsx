@@ -244,26 +244,45 @@ export default function BuyerDashboardPage() {
               {verStyle.label}
             </span>
           </div>
-          {!(data.buyerEligibility.canPlaceVendorOrders ?? data.buyerEligibility.canSubmitRfqAndProcure) && (
-            <div
-              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
-              data-testid="buyer-verification-order-notice"
-            >
-              <span>
-                Your business can browse approved vendors and catalogues. Complete business verification before placing vendor orders.
-              </span>
-              <Link
-                href="/portal/business/verification"
-                className="font-semibold text-amber-800 underline hover:text-amber-950"
+          {!(data.buyerEligibility.canPlaceVendorOrders ?? data.buyerEligibility.canSubmitRfqAndProcure) && (() => {
+            const isBuyerVerified =
+              data.organization.status === "VERIFIED" &&
+              Boolean(data.verification.isVerified);
+            return (
+              <div
+                className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+                data-testid={
+                  isBuyerVerified
+                    ? "buyer-permission-order-notice"
+                    : "buyer-verification-order-notice"
+                }
               >
-                Verify Business →
-              </Link>
-            </div>
-          )}
+                {isBuyerVerified ? (
+                  <span>
+                    Your business is verified, but your account does not have permission to place vendor orders. Contact an organization administrator.
+                  </span>
+                ) : (
+                  <>
+                    <span>
+                      Your business can browse approved vendors and catalogues. Complete business verification before placing vendor orders.
+                    </span>
+                    <Link
+                      href="/portal/business/verification"
+                      className="font-semibold text-amber-800 underline hover:text-amber-950"
+                    >
+                      Verify Business →
+                    </Link>
+                  </>
+                )}
+              </div>
+            );
+          })()}
           <p className="mt-2 text-xs text-text-secondary">
             {(data.buyerEligibility.canPlaceVendorOrders ?? data.buyerEligibility.canSubmitRfqAndProcure)
               ? "Verified for vendor ordering and full procurement workflows."
-              : "Read-only vendor discovery active; business verification is required before placing vendor orders."}
+              : data.organization.status === "VERIFIED" && Boolean(data.verification.isVerified)
+                ? "Read-only vendor discovery active; contact an organization administrator for vendor ordering permission."
+                : "Read-only vendor discovery active; business verification is required before placing vendor orders."}
           </p>
         </div>
 

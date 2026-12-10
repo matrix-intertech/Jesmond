@@ -35,6 +35,8 @@ const RETAIL_PERMISSIONS = [
   "BRANCH_VIEW",
   "RETAIL_SETTINGS_VIEW",
   "RETAIL_SETTINGS_MANAGE",
+  "buyer.orders.create",
+  "buyer.saved_suppliers.manage",
 ];
 
 const BUSINESS_PERMISSIONS = [

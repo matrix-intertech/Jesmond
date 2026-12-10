@@ -19,6 +19,12 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import {
+  BuyerAccessGuard,
+  RequireBuyerPermission,
+  RequireVerifiedBuyerOrder,
+} from '../../buyer/guards/buyer-access.guard';
+import { BUYER_PERMISSIONS } from '../../buyer/services/buyer-access.service';
+import {
   AcceptAndCreateOrderDto,
   AddRfqRecipientsDto,
   CancelVendorRfqDto,
@@ -36,7 +42,7 @@ import { VendorQuotationsService } from '../services/vendor-quotations.service';
 @ApiTags('Buyer RFQs & Quotations')
 @ApiBearerAuth()
 @Controller('buyer/vendor/rfqs')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, BuyerAccessGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class BuyerRfqController {
   constructor(
@@ -45,6 +51,8 @@ export class BuyerRfqController {
   ) {}
 
   @Post()
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async createRfq(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: CreateVendorRfqDto,
@@ -53,6 +61,7 @@ export class BuyerRfqController {
   }
 
   @Get()
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async listRfqs(
     @Request() req: { user: AuthenticatedOrgUser },
     @Query() query: ListVendorRfqsQueryDto,
@@ -61,6 +70,7 @@ export class BuyerRfqController {
   }
 
   @Get(':rfqId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async getRfq(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -69,6 +79,8 @@ export class BuyerRfqController {
   }
 
   @Patch(':rfqId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async updateDraftRfq(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -78,6 +90,8 @@ export class BuyerRfqController {
   }
 
   @Post(':rfqId/items')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async addItem(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -87,6 +101,8 @@ export class BuyerRfqController {
   }
 
   @Patch(':rfqId/items/:itemId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async updateItem(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -97,6 +113,8 @@ export class BuyerRfqController {
   }
 
   @Delete(':rfqId/items/:itemId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async removeItem(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -106,6 +124,8 @@ export class BuyerRfqController {
   }
 
   @Post(':rfqId/recipients')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async inviteRecipients(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -115,6 +135,8 @@ export class BuyerRfqController {
   }
 
   @Post(':rfqId/publish')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async publishRfq(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -123,6 +145,8 @@ export class BuyerRfqController {
   }
 
   @Post(':rfqId/cancel')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async cancelRfq(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -166,6 +190,7 @@ export class BuyerRfqController {
   }
 
   @Get(':rfqId/quotations')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async listQuotations(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -174,6 +199,7 @@ export class BuyerRfqController {
   }
 
   @Get(':rfqId/quotations/:quotationId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async getQuotation(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -200,6 +226,8 @@ export class BuyerRfqController {
   }
 
   @Post(':rfqId/quotations/:quotationId/reject')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async rejectQuotation(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -215,6 +243,8 @@ export class BuyerRfqController {
   }
 
   @Post(':rfqId/quotations/:quotationId/accept-and-create-order')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async acceptAndCreateOrder(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,

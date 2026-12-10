@@ -96,6 +96,23 @@ export default function BuyerSupplierProfilePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [canPlaceVendorOrders, setCanPlaceVendorOrders] = useState<boolean>(false);
+  const [isBuyerVerified, setIsBuyerVerified] = useState<boolean>(true);
+  const [canManageSavedSuppliers, setCanManageSavedSuppliers] = useState<boolean>(true);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [buyerBranchIds, setBuyerBranchIds] = useState<string[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState<string>("");
+  const [orderQty, setOrderQty] = useState<number>(1);
+  const [selectedLocationId, setSelectedLocationId] = useState<string>("");
+  const [buyerNotes, setBuyerNotes] = useState<string>("");
+  const [confirmingOrder, setConfirmingOrder] = useState<boolean>(false);
+  const [submittingOrder, setSubmittingOrder] = useState<boolean>(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [orderSuccess, setOrderSuccess] = useState<{
+    kind: "ORDER" | "RFQ";
+    reference: string;
+    totalMinor?: number;
+    currency?: string;
+  } | null>(null);
 
   const loadProfileAndCatalogue = useCallback(async () => {
     if (!supplierId) return;
@@ -136,6 +153,28 @@ export default function BuyerSupplierProfilePage() {
             ),
           );
         }
+        setIsBuyerVerified(
+          meData?.organization?.status === "VERIFIED" &&
+            Boolean(meData?.verification?.isVerified),
+        );
+        const perms: string[] = Array.isArray(meData?.user?.permissions)
+          ? meData.user.permissions
+          : [];
+        setCanManageSavedSuppliers(
+          meData?.user?.orgRole === "ADMIN" ||
+            perms.includes("*") ||
+            perms.includes("buyer.*") ||
+            perms.includes("buyer.saved_suppliers.manage"),
+        );
+        const bIds: string[] = Array.isArray(meData?.branchContext?.branchIds)
+          ? meData.branchContext.branchIds
+          : [];
+        setBuyerBranchIds(bIds);
+        const defaultBranch =
+          meData?.branchContext?.retailBranchId || bIds[0] || "";
+        if (defaultBranch) {
+          setSelectedBranchId((prev) => prev || defaultBranch);
+        }
       }
 
       if (!profRes.ok) {
@@ -163,7 +202,14 @@ export default function BuyerSupplierProfilePage() {
 
   const toggleSave = async () => {
     if (!profile) return;
+    if (!canManageSavedSuppliers) {
+      setSaveError(
+        "Your account lacks buyer.saved_suppliers.manage permission to save suppliers.",
+      );
+      return;
+    }
     setSaving(true);
+    setSaveError(null);
     try {
       if (profile.isSaved) {
         const res = await fetch(
@@ -174,7 +220,11 @@ export default function BuyerSupplierProfilePage() {
             credentials: "include",
           },
         );
-        if (res.ok) setProfile({ ...profile, isSaved: false });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.message || "Failed to remove saved supplier.");
+        }
+        setProfile({ ...profile, isSaved: false });
       } else {
         const res = await fetch(`${getApiUrl()}/api/v1/buyer/saved-suppliers`, {
           method: "POST",
@@ -185,10 +235,146 @@ export default function BuyerSupplierProfilePage() {
             profileId: profile.profileId,
           }),
         });
-        if (res.ok) setProfile({ ...profile, isSaved: true });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.message || "Failed to save supplier.");
+        }
+        setProfile({ ...profile, isSaved: true });
       }
+    } catch (err: any) {
+      setSaveError(err?.message || "Unable to update saved supplier.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openOfferingModal = (item: CatalogueOffering) => {
+    setSelectedOffering(item);
+    setOrderQty(Math.max(1, item.minOrderQty || 1));
+    const primaryLoc =
+      profile?.locations?.find((l) => l.isPrimary)?.id ||
+      profile?.locations?.[0]?.id ||
+      "";
+    setSelectedLocationId(primaryLoc);
+    setBuyerNotes("");
+    setConfirmingOrder(false);
+    setSubmittingOrder(false);
+    setOrderError(null);
+    setOrderSuccess(null);
+  };
+
+  const resolveUnitPriceMinor = (item: CatalogueOffering, qty: number): number | null => {
+    if (item.pricingModel === "QUOTE_REQUIRED") return null;
+    if (item.priceTiers && item.priceTiers.length > 0) {
+      const matched = item.priceTiers.find(
+        (t) => qty >= t.minQty && (t.maxQty === null || qty <= t.maxQty),
+      );
+      if (matched) return matched.unitPriceMinor;
+    }
+    return item.basePriceMinor;
+  };
+
+  const handleSubmitOrderOrRfq = async () => {
+    if (!profile || !selectedOffering || submittingOrder) return;
+    setOrderError(null);
+
+    const minQty = Math.max(1, selectedOffering.minOrderQty || 1);
+    if (!Number.isInteger(orderQty) || orderQty < minQty) {
+      setOrderError(
+        `Quantity must be a whole number of at least ${minQty} ${selectedOffering.unitOfMeasure}.`,
+      );
+      return;
+    }
+
+    const isQuoteOnly = selectedOffering.pricingModel === "QUOTE_REQUIRED";
+    const unitMinor = resolveUnitPriceMinor(selectedOffering, orderQty);
+    if (
+      !isQuoteOnly &&
+      selectedOffering.minOrderValueMinor &&
+      unitMinor !== null &&
+      unitMinor * orderQty < selectedOffering.minOrderValueMinor
+    ) {
+      setOrderError(
+        `Minimum order value is ${formatPrice(selectedOffering.minOrderValueMinor, selectedOffering.currency, "FIXED")}.`,
+      );
+      return;
+    }
+
+    setSubmittingOrder(true);
+    try {
+      const headers = buildAuthHeaders({
+        "Content-Type": "application/json",
+        ...(selectedBranchId ? { "X-Branch-Id": selectedBranchId } : {}),
+      });
+
+      if (isQuoteOnly) {
+        const res = await fetch(`${getApiUrl()}/api/v1/buyer/vendor/rfqs`, {
+          method: "POST",
+          headers,
+          credentials: "include",
+          body: JSON.stringify({
+            title: `Quote Request: ${selectedOffering.name}`,
+            deliveryNotes: buyerNotes.trim() || undefined,
+            publishImmediately: true,
+            items: [
+              {
+                title: selectedOffering.name,
+                referenceOfferingId: selectedOffering.id,
+                quantity: orderQty,
+                unitOfMeasure: selectedOffering.unitOfMeasure,
+              },
+            ],
+            recipients: [
+              {
+                vendorAccountId: profile.vendorAccountId,
+                profileId: profile.profileId,
+                ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
+              },
+            ],
+          }),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(payload?.message || "Failed to submit quote request.");
+        }
+        setOrderSuccess({
+          kind: "RFQ",
+          reference: payload.rfqNumber || payload.id || "Submitted",
+        });
+      } else {
+        const res = await fetch(`${getApiUrl()}/api/v1/buyer/vendor/orders`, {
+          method: "POST",
+          headers,
+          credentials: "include",
+          body: JSON.stringify({
+            vendorAccountId: profile.vendorAccountId,
+            profileId: profile.profileId,
+            ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
+            ...(buyerNotes.trim() ? { buyerNotes: buyerNotes.trim() } : {}),
+            items: [
+              {
+                offeringId: selectedOffering.id,
+                quantity: orderQty,
+              },
+            ],
+          }),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(payload?.message || "Failed to place procurement order.");
+        }
+        setOrderSuccess({
+          kind: "ORDER",
+          reference: payload.orderNumber || payload.id || "Submitted",
+          totalMinor: payload.totalMinor,
+          currency: payload.currency || selectedOffering.currency,
+        });
+      }
+      setConfirmingOrder(false);
+    } catch (err: any) {
+      setOrderError(err?.message || "Submission failed. Please try again.");
+    } finally {
+      setSubmittingOrder(false);
     }
   };
 
@@ -264,19 +450,31 @@ export default function BuyerSupplierProfilePage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={saving}
-            onClick={toggleSave}
-            className={`inline-flex items-center gap-2 self-start rounded-xl border px-4 py-2 text-sm font-semibold transition ${
-              profile.isSaved
-                ? "border-rose-200 bg-rose-50 text-rose-700"
-                : "border-border-subtle bg-white text-text-primary hover:bg-surface-muted"
-            }`}
-          >
-            <Heart className={`h-4 w-4 ${profile.isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
-            {profile.isSaved ? "Saved Supplier" : "Save Supplier"}
-          </button>
+          <div className="flex flex-col items-end gap-1.5 self-start">
+            <button
+              type="button"
+              disabled={!canManageSavedSuppliers || saving}
+              onClick={toggleSave}
+              title={
+                !canManageSavedSuppliers
+                  ? "Requires buyer.saved_suppliers.manage permission"
+                  : undefined
+              }
+              className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                profile.isSaved
+                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                  : "border-border-subtle bg-white text-text-primary hover:bg-surface-muted"
+              }`}
+            >
+              <Heart className={`h-4 w-4 ${profile.isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
+              {profile.isSaved ? "Saved Supplier" : "Save Supplier"}
+            </button>
+            {saveError && (
+              <p className="text-xs text-red-600" role="alert">
+                {saveError}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Branches & Locations */}
@@ -403,7 +601,7 @@ export default function BuyerSupplierProfilePage() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => setSelectedOffering(item)}
+                        onClick={() => openOfferingModal(item)}
                         className="font-semibold text-primary hover:underline"
                       >
                         Inspect Details →
@@ -552,12 +750,228 @@ export default function BuyerSupplierProfilePage() {
               </div>
             )}
 
-            {!canPlaceVendorOrders && (
+            {!canPlaceVendorOrders ? (
               <div
                 className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
-                data-testid="offering-verification-order-notice"
+                data-testid={
+                  isBuyerVerified
+                    ? "offering-permission-order-notice"
+                    : "offering-verification-order-notice"
+                }
               >
-                Business verification is required before placing vendor orders for this offering.
+                {isBuyerVerified
+                  ? "Your account does not have permission to place vendor orders. Contact an organization administrator."
+                  : "Business verification is required before placing vendor orders for this offering."}
+              </div>
+            ) : orderSuccess ? (
+              <div
+                className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900"
+                data-testid="procurement-submission-success"
+              >
+                <p className="font-bold text-sm">
+                  {orderSuccess.kind === "ORDER"
+                    ? "Procurement Order Placed"
+                    : "Quote Request (RFQ) Submitted"}
+                </p>
+                <p className="mt-1">
+                  Reference:{" "}
+                  <span className="font-mono font-bold">{orderSuccess.reference}</span>
+                </p>
+                {orderSuccess.totalMinor !== undefined && orderSuccess.currency && (
+                  <p className="mt-0.5">
+                    Order Total:{" "}
+                    <span className="font-semibold">
+                      {formatPrice(orderSuccess.totalMinor, orderSuccess.currency, "FIXED")}
+                    </span>
+                  </p>
+                )}
+                {orderSuccess.kind === "ORDER" && (
+                  <div className="mt-3">
+                    <Link
+                      href="/portal/buyer/orders"
+                      className="inline-flex items-center rounded-lg bg-emerald-700 px-3 py-1.5 font-semibold text-white hover:bg-emerald-800"
+                    >
+                      View Order History →
+                    </Link>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="mt-5 space-y-3 rounded-xl border border-border-subtle bg-surface-muted/60 p-4">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-text-primary">
+                  {selectedOffering.pricingModel === "QUOTE_REQUIRED"
+                    ? "Request Quote (RFQ)"
+                    : "Place Procurement Order"}
+                </h4>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="procurement-qty"
+                      className="block text-xs font-semibold text-text-secondary"
+                    >
+                      Quantity ({selectedOffering.unitOfMeasure}) — MOQ {selectedOffering.minOrderQty}
+                    </label>
+                    <input
+                      id="procurement-qty"
+                      type="number"
+                      min={Math.max(1, selectedOffering.minOrderQty || 1)}
+                      step={1}
+                      value={orderQty}
+                      onChange={(e) => {
+                        setOrderQty(Number(e.target.value));
+                        setConfirmingOrder(false);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary focus:border-primary focus:outline-none"
+                    />
+                  </div>
+
+                  {profile.locations.length > 0 && (
+                    <div>
+                      <label
+                        htmlFor="procurement-location"
+                        className="block text-xs font-semibold text-text-secondary"
+                      >
+                        Supplier Location
+                      </label>
+                      <select
+                        id="procurement-location"
+                        value={selectedLocationId}
+                        onChange={(e) => setSelectedLocationId(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary focus:border-primary focus:outline-none"
+                      >
+                        {profile.locations.map((loc) => (
+                          <option key={loc.id} value={loc.id}>
+                            {loc.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {buyerBranchIds.length > 1 && (
+                    <div>
+                      <label
+                        htmlFor="procurement-buyer-branch"
+                        className="block text-xs font-semibold text-text-secondary"
+                      >
+                        Buyer Branch
+                      </label>
+                      <select
+                        id="procurement-buyer-branch"
+                        value={selectedBranchId}
+                        onChange={(e) => setSelectedBranchId(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary focus:border-primary focus:outline-none"
+                      >
+                        {buyerBranchIds.map((bId) => (
+                          <option key={bId} value={bId}>
+                            Branch {bId.slice(0, 8)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="procurement-notes"
+                    className="block text-xs font-semibold text-text-secondary"
+                  >
+                    Order / Delivery Notes (Optional)
+                  </label>
+                  <textarea
+                    id="procurement-notes"
+                    rows={2}
+                    maxLength={2000}
+                    value={buyerNotes}
+                    onChange={(e) => setBuyerNotes(e.target.value)}
+                    placeholder="Delivery instructions or reference notes..."
+                    className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-3 py-2 text-xs text-text-primary focus:border-primary focus:outline-none"
+                  />
+                </div>
+
+                {selectedOffering.pricingModel !== "QUOTE_REQUIRED" && (() => {
+                  const unitMinor = resolveUnitPriceMinor(selectedOffering, orderQty);
+                  const estTotal =
+                    unitMinor !== null && Number.isFinite(orderQty) && orderQty > 0
+                      ? unitMinor * orderQty
+                      : null;
+                  return (
+                    <div className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs border border-border-subtle">
+                      <span className="text-text-secondary">Estimated Subtotal</span>
+                      <span className="font-bold text-text-primary">
+                        {estTotal !== null
+                          ? formatPrice(estTotal, selectedOffering.currency, "FIXED")
+                          : "—"}
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                {orderError && (
+                  <div
+                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                    data-testid="procurement-submission-error"
+                  >
+                    {orderError}
+                  </div>
+                )}
+
+                {selectedOffering.pricingModel === "QUOTE_REQUIRED" ? (
+                  <button
+                    type="button"
+                    disabled={submittingOrder}
+                    onClick={handleSubmitOrderOrRfq}
+                    className="inline-flex w-full items-center justify-center rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {submittingOrder ? "Submitting Quote Request..." : "Request Quote (RFQ)"}
+                  </button>
+                ) : !confirmingOrder ? (
+                  <button
+                    type="button"
+                    disabled={submittingOrder}
+                    onClick={() => {
+                      setOrderError(null);
+                      const minQty = Math.max(1, selectedOffering.minOrderQty || 1);
+                      if (!Number.isInteger(orderQty) || orderQty < minQty) {
+                        setOrderError(
+                          `Quantity must be a whole number of at least ${minQty} ${selectedOffering.unitOfMeasure}.`,
+                        );
+                        return;
+                      }
+                      setConfirmingOrder(true);
+                    }}
+                    className="inline-flex w-full items-center justify-center rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    Review & Place Procurement Order
+                  </button>
+                ) : (
+                  <div className="space-y-2 rounded-lg border border-primary/30 bg-white p-3 text-xs">
+                    <p className="font-semibold text-text-primary">
+                      Confirm order of {orderQty} {selectedOffering.unitOfMeasure} from{" "}
+                      {profile.name}?
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={submittingOrder}
+                        onClick={handleSubmitOrderOrRfq}
+                        className="flex-1 rounded-lg bg-primary px-3 py-2 font-semibold text-white hover:bg-primary/90 disabled:opacity-50"
+                      >
+                        {submittingOrder ? "Placing Order..." : "Confirm & Place Order"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submittingOrder}
+                        onClick={() => setConfirmingOrder(false)}
+                        className="rounded-lg border border-border-subtle px-3 py-2 font-semibold text-text-secondary hover:bg-surface-muted"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

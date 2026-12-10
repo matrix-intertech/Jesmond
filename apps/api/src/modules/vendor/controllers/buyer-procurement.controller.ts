@@ -14,6 +14,12 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import {
+  BuyerAccessGuard,
+  RequireBuyerPermission,
+  RequireVerifiedBuyerOrder,
+} from '../../buyer/guards/buyer-access.guard';
+import { BUYER_PERMISSIONS } from '../../buyer/services/buyer-access.service';
+import {
   CancelVendorOrderDto,
   CreateVendorOrderDto,
   ListVendorOrdersQueryDto,
@@ -27,7 +33,7 @@ import { VendorOrdersService } from '../services/vendor-orders.service';
 @ApiTags('Buyer Vendor Procurement')
 @ApiBearerAuth()
 @Controller('buyer/vendor')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, BuyerAccessGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class BuyerProcurementController {
   constructor(
@@ -36,6 +42,8 @@ export class BuyerProcurementController {
   ) {}
 
   @Post('relationships')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async requestRelationship(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: RequestVendorRelationshipDto,
@@ -44,6 +52,7 @@ export class BuyerProcurementController {
   }
 
   @Get('relationships')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async listRelationships(
     @Request() req: { user: AuthenticatedOrgUser },
     @Query() query: ListVendorRelationshipsQueryDto,
@@ -52,6 +61,7 @@ export class BuyerProcurementController {
   }
 
   @Get('relationships/:relationshipId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async getRelationship(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('relationshipId') relationshipId: string,
@@ -63,6 +73,8 @@ export class BuyerProcurementController {
   }
 
   @Post('orders')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async createOrder(
     @Request() req: { user: AuthenticatedOrgUser },
     @Body() dto: CreateVendorOrderDto,
@@ -71,6 +83,7 @@ export class BuyerProcurementController {
   }
 
   @Get('orders')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async listOrders(
     @Request() req: { user: AuthenticatedOrgUser },
     @Query() query: ListVendorOrdersQueryDto,
@@ -79,6 +92,7 @@ export class BuyerProcurementController {
   }
 
   @Get('orders/:orderId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async getOrder(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('orderId') orderId: string,
@@ -87,6 +101,8 @@ export class BuyerProcurementController {
   }
 
   @Post('orders/:orderId/cancel')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async cancelOrder(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('orderId') orderId: string,

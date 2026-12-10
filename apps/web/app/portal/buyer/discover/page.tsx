@@ -108,6 +108,8 @@ function BuyerDiscoverContent() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [canPlaceVendorOrders, setCanPlaceVendorOrders] = useState<boolean>(true);
+  const [isBuyerVerified, setIsBuyerVerified] = useState<boolean>(true);
+  const [canManageSavedSuppliers, setCanManageSavedSuppliers] = useState<boolean>(true);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -131,6 +133,19 @@ function BuyerDiscoverContent() {
               me.buyerEligibility.canPlaceVendorOrders ??
                 me.buyerEligibility.canSubmitRfqAndProcure,
             ),
+          );
+          setIsBuyerVerified(
+            me?.organization?.status === "VERIFIED" &&
+              Boolean(me?.verification?.isVerified),
+          );
+          const perms: string[] = Array.isArray(me?.user?.permissions)
+            ? me.user.permissions
+            : [];
+          setCanManageSavedSuppliers(
+            me?.user?.orgRole === "ADMIN" ||
+              perms.includes("*") ||
+              perms.includes("buyer.*") ||
+              perms.includes("buyer.saved_suppliers.manage"),
           );
         }
       })
@@ -314,17 +329,29 @@ function BuyerDiscoverContent() {
         {!canPlaceVendorOrders && (
           <div
             className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
-            data-testid="buyer-verification-order-notice"
+            data-testid={
+              isBuyerVerified
+                ? "buyer-permission-order-notice"
+                : "buyer-verification-order-notice"
+            }
           >
-            <span>
-              Business verification is required before placing vendor orders or submitting procurement transactions. Browsing approved vendors and catalogues is enabled.
-            </span>
-            <Link
-              href="/portal/business/verification"
-              className="font-semibold text-amber-800 underline hover:text-amber-950"
-            >
-              Complete Verification →
-            </Link>
+            {isBuyerVerified ? (
+              <span>
+                Browsing approved vendors and catalogues is enabled. Your account does not have permission to place vendor orders; contact an organization administrator.
+              </span>
+            ) : (
+              <>
+                <span>
+                  Business verification is required before placing vendor orders or submitting procurement transactions. Browsing approved vendors and catalogues is enabled.
+                </span>
+                <Link
+                  href="/portal/business/verification"
+                  className="font-semibold text-amber-800 underline hover:text-amber-950"
+                >
+                  Complete Verification →
+                </Link>
+              </>
+            )}
           </div>
         )}
 
@@ -587,12 +614,27 @@ function BuyerDiscoverContent() {
 
                     <button
                       type="button"
-                      disabled={savingId === supplier.vendorAccountId}
-                      onClick={() => toggleSave(supplier)}
+                      disabled={!canManageSavedSuppliers || savingId === supplier.vendorAccountId}
+                      onClick={() => {
+                        if (!canManageSavedSuppliers) {
+                          setActionError(
+                            "Your account lacks buyer.saved_suppliers.manage permission to save suppliers.",
+                          );
+                          return;
+                        }
+                        toggleSave(supplier);
+                      }}
+                      title={
+                        !canManageSavedSuppliers
+                          ? "Requires buyer.saved_suppliers.manage permission"
+                          : supplier.isSaved
+                            ? "Remove from saved suppliers"
+                            : "Save supplier"
+                      }
                       aria-label={
                         supplier.isSaved ? "Remove from saved suppliers" : "Save supplier"
                       }
-                      className={`rounded-xl border p-2 transition ${
+                      className={`rounded-xl border p-2 transition disabled:cursor-not-allowed disabled:opacity-50 ${
                         supplier.isSaved
                           ? "border-rose-200 bg-rose-50 text-rose-600"
                           : "border-border-subtle bg-white text-text-secondary hover:text-rose-600"

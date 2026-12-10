@@ -15,6 +15,6 @@ import { BuyerMarketplaceService } from './services/buyer-marketplace.service';
     BuyerDiscoveryRateLimitGuard,
     BuyerMarketplaceService,
   ],
-  exports: [BuyerAccessService, BuyerMarketplaceService],
+  exports: [BuyerAccessService, BuyerAccessGuard, BuyerMarketplaceService],
 })
 export class BuyerModule {}

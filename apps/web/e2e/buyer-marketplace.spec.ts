@@ -1296,4 +1296,498 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
       await expect(page.getByTestId('header-verification-verified-pill')).toBeVisible();
     }
   });
+
+  test('verified ORG_STAFF without buyer.orders.create sees permission notice instead of verification-required notice', async ({
+    page,
+  }) => {
+    const staffUser = {
+      id: 'user-verified-no-perm',
+      email: 'staff-noperm@jesmond.demo',
+      role: 'ORG_STAFF',
+      firstName: 'Sam',
+      lastName: 'Staff',
+      organizationId: 'org-verified-no-perm',
+      orgType: 'RETAIL',
+      orgStatus: 'VERIFIED',
+      verificationStatus: 'VERIFIED',
+      businessCategory: 'RETAIL',
+      orgRole: 'ORG_STAFF',
+      permissions: ['RETAIL_DASHBOARD_VIEW'],
+      retailBranchId: 'branch-1',
+      hasRetailBranches: true,
+      hasVendorAccount: false,
+      canBrowseVendors: true,
+      canPlaceVendorOrders: false,
+    };
+
+    await page.route('**/api/auth/session', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: true,
+          user: staffUser,
+          organizationId: staffUser.organizationId,
+        }),
+      });
+    });
+
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/buyer/me')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: {
+              id: staffUser.id,
+              email: staffUser.email,
+              orgRole: 'ORG_STAFF',
+              permissions: staffUser.permissions,
+            },
+            organization: {
+              id: staffUser.organizationId,
+              name: 'Verified Retail Org',
+              abn: null,
+              orgType: 'RETAIL',
+              businessCategory: 'RETAIL',
+              status: 'VERIFIED',
+            },
+            verification: { overallStatus: 'VERIFIED', isVerified: true },
+            buyerEligibility: {
+              isEligible: true,
+              canBrowseVendors: true,
+              canPlaceVendorOrders: false,
+              canDiscoverSuppliers: true,
+              canSubmitRfqAndProcure: false,
+              ineligibleReason: null,
+            },
+            branchContext: { retailBranchId: 'branch-1', branchIds: ['branch-1'] },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/filters')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ categories: [], countries: [], states: [], cities: [], suburbs: [] }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/prof-1/catalogue')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                id: 'off-1',
+                type: 'PRODUCT',
+                name: 'Espresso Beans 1kg',
+                sku: 'ESP-1KG',
+                description: 'Fresh beans',
+                unitOfMeasure: 'bag',
+                pricingModel: 'FIXED',
+                basePriceMinor: 2500,
+                currency: 'AUD',
+                minOrderQty: 1,
+                minOrderValueMinor: null,
+                inventoryMode: 'SIMPLE',
+                availability: { status: 'AVAILABLE', availableQty: null },
+                category: null,
+                media: [],
+                priceTiers: [],
+              },
+            ],
+            pagination: { page: 1, limit: 12, total: 1, totalPages: 1 },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/prof-1')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            profileId: 'prof-1',
+            vendorAccountId: 'va-1',
+            name: 'Sydney Coffee Roasters',
+            slug: 'sydney-coffee',
+            description: 'Approved vendor',
+            logoUrl: null,
+            fulfilmentOptions: ['DELIVERY'],
+            businessIdentity: {
+              organizationName: 'Sydney Coffee',
+              abn: null,
+              verificationStatus: 'NOT_SUBMITTED',
+              isVerifiedBusiness: false,
+            },
+            catalogueStatus: 'PUBLISHED',
+            publishedOfferingsCount: 1,
+            isSaved: false,
+            locations: [],
+            categories: [],
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ items: [], pagination: { page: 1, limit: 12, total: 0, totalPages: 1 } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], total: 0, unreadCount: 0 }),
+      });
+    });
+
+    await page.goto(`${BUYER_HOST}/portal/buyer/discover`);
+    await expect(page.getByTestId('buyer-permission-order-notice')).toBeVisible();
+    await expect(page.getByTestId('buyer-verification-order-notice')).toHaveCount(0);
+
+    await page.goto(`${BUYER_HOST}/portal/buyer/suppliers/prof-1`);
+    await page.getByRole('button', { name: /Inspect Details/i }).first().click();
+    await expect(page.getByTestId('offering-permission-order-notice')).toBeVisible();
+    await expect(page.getByTestId('offering-verification-order-notice')).toHaveCount(0);
+
+    // Save button should also be disabled when buyer.saved_suppliers.manage is absent
+    await page.getByRole('button', { name: 'Close product details' }).click();
+    await expect(page.getByRole('button', { name: /Save Supplier/i })).toBeDisabled();
+  });
+
+  test('verified buyer with buyer.orders.create can place direct FIXED order, submit QUOTE_REQUIRED RFQ, and view Order History', async ({
+    page,
+  }) => {
+    const buyerUser = {
+      id: 'user-retail-order',
+      email: 'shikharshaurya.01@gmail.com',
+      role: 'ORG_STAFF',
+      firstName: 'Demo',
+      lastName: 'Retail',
+      organizationId: '14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb',
+      orgType: 'RETAIL',
+      orgStatus: 'VERIFIED',
+      verificationStatus: 'VERIFIED',
+      businessCategory: 'RETAIL',
+      orgRole: 'ORG_STAFF',
+      permissions: ['RETAIL_DASHBOARD_VIEW', 'buyer.orders.create', 'buyer.saved_suppliers.manage'],
+      retailBranchId: '2772e0a5-12d5-4703-85ff-512e4133a02e',
+      hasRetailBranches: true,
+      hasVendorAccount: false,
+      canBrowseVendors: true,
+      canPlaceVendorOrders: true,
+    };
+
+    let ordersMode: 'LIST' | 'EMPTY' | 'ERROR' = 'LIST';
+    let failOrderSubmit = false;
+
+    await page.route('**/api/auth/session', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: true,
+          user: buyerUser,
+          organizationId: buyerUser.organizationId,
+        }),
+      });
+    });
+
+    await page.route(/\/api\/v1\//, async (route) => {
+      const req = route.request();
+      const url = req.url();
+      if (url.includes('/buyer/me')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: {
+              id: buyerUser.id,
+              email: buyerUser.email,
+              orgRole: buyerUser.orgRole,
+              permissions: buyerUser.permissions,
+            },
+            organization: {
+              id: buyerUser.organizationId,
+              name: 'Jesmond Demo Retail Store',
+              abn: null,
+              orgType: 'RETAIL',
+              businessCategory: 'RETAIL',
+              status: 'VERIFIED',
+            },
+            verification: { overallStatus: 'VERIFIED', isVerified: true },
+            buyerEligibility: {
+              isEligible: true,
+              canBrowseVendors: true,
+              canPlaceVendorOrders: true,
+              canDiscoverSuppliers: true,
+              canSubmitRfqAndProcure: true,
+              ineligibleReason: null,
+            },
+            branchContext: {
+              retailBranchId: buyerUser.retailBranchId,
+              branchIds: [buyerUser.retailBranchId],
+            },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/prof-proc/catalogue')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                id: 'off-fixed',
+                type: 'PRODUCT',
+                name: 'Arabica Beans 5kg',
+                sku: 'ARB-5KG',
+                description: 'Wholesale roast',
+                unitOfMeasure: 'bag',
+                pricingModel: 'FIXED',
+                basePriceMinor: 5000,
+                currency: 'AUD',
+                minOrderQty: 2,
+                minOrderValueMinor: null,
+                inventoryMode: 'SIMPLE',
+                availability: { status: 'AVAILABLE', availableQty: null },
+                category: null,
+                media: [],
+                priceTiers: [],
+              },
+              {
+                id: 'off-quote',
+                type: 'PRODUCT',
+                name: 'Custom Espresso Machine',
+                sku: 'MAC-PRO',
+                description: 'Commercial machine',
+                unitOfMeasure: 'unit',
+                pricingModel: 'QUOTE_REQUIRED',
+                basePriceMinor: null,
+                currency: 'AUD',
+                minOrderQty: 1,
+                minOrderValueMinor: null,
+                inventoryMode: 'SIMPLE',
+                availability: { status: 'AVAILABLE', availableQty: null },
+                category: null,
+                media: [],
+                priceTiers: [],
+              },
+            ],
+            pagination: { page: 1, limit: 12, total: 2, totalPages: 1 },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/prof-proc')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            profileId: 'prof-proc',
+            vendorAccountId: 'va-proc',
+            name: 'Jesmond Demo Supply Co.',
+            slug: 'jesmond-demo-supply',
+            description: 'Approved wholesale supplier',
+            logoUrl: null,
+            fulfilmentOptions: ['DELIVERY'],
+            businessIdentity: {
+              organizationName: 'Jesmond Demo Supply Co.',
+              abn: null,
+              verificationStatus: 'NOT_SUBMITTED',
+              isVerifiedBusiness: false,
+            },
+            catalogueStatus: 'PUBLISHED',
+            publishedOfferingsCount: 2,
+            isSaved: false,
+            locations: [
+              {
+                id: 'loc-1',
+                name: 'Sydney Warehouse',
+                address: '100 George St',
+                postcode: '2000',
+                isPrimary: true,
+                suburb: 'Sydney',
+                city: 'Sydney',
+                state: 'NSW',
+                country: 'Australia',
+              },
+            ],
+            categories: [],
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/vendor/orders') && req.method() === 'POST') {
+        if (failOrderSubmit) {
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ message: 'Insufficient stock for this offering.' }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: 'ord-new-1',
+            orderNumber: 'VO-20261210-AAA111',
+            totalMinor: 10000,
+            currency: 'AUD',
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/vendor/rfqs') && req.method() === 'POST') {
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: 'rfq-new-1',
+            rfqNumber: 'RFQ-20261210-BBB222',
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/vendor/orders/ord-new-1') && req.method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: 'ord-new-1',
+            orderNumber: 'VO-20261210-AAA111',
+            status: 'SUBMITTED',
+            subtotalMinor: 10000,
+            totalMinor: 10000,
+            currency: 'AUD',
+            buyerNotes: 'Deliver before 9am',
+            vendorNotes: null,
+            createdAt: '2026-12-10T00:00:00Z',
+            profile: { id: 'prof-proc', name: 'Jesmond Demo Supply Co.', slug: 'jesmond-demo-supply' },
+            location: { id: 'loc-1', name: 'Sydney Warehouse' },
+            items: [
+              {
+                id: 'item-1',
+                offeringId: 'off-fixed',
+                offeringName: 'Arabica Beans 5kg',
+                sku: 'ARB-5KG',
+                unitOfMeasure: 'bag',
+                quantity: 2,
+                unitPriceMinor: 5000,
+                currency: 'AUD',
+                lineTotalMinor: 10000,
+              },
+            ],
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/vendor/orders') && req.method() === 'GET') {
+        if (ordersMode === 'ERROR') {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ message: 'Failed to load orders.' }),
+          });
+          return;
+        }
+        if (ordersMode === 'EMPTY') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ items: [], total: 0 }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                id: 'ord-new-1',
+                orderNumber: 'VO-20261210-AAA111',
+                status: 'SUBMITTED',
+                subtotalMinor: 10000,
+                totalMinor: 10000,
+                currency: 'AUD',
+                createdAt: '2026-12-10T00:00:00Z',
+                profile: { id: 'prof-proc', name: 'Jesmond Demo Supply Co.', slug: 'jesmond-demo-supply' },
+                items: [
+                  {
+                    id: 'item-1',
+                    offeringId: 'off-fixed',
+                    offeringName: 'Arabica Beans 5kg',
+                    sku: 'ARB-5KG',
+                    unitOfMeasure: 'bag',
+                    quantity: 2,
+                    unitPriceMinor: 5000,
+                    currency: 'AUD',
+                    lineTotalMinor: 10000,
+                  },
+                ],
+              },
+            ],
+            total: 1,
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], total: 0, unreadCount: 0 }),
+      });
+    });
+
+    // 1. Direct FIXED order: MOQ validation -> failure -> success
+    await page.goto(`${BUYER_HOST}/portal/buyer/suppliers/prof-proc`);
+    await page.getByRole('button', { name: /Inspect Details/i }).first().click();
+    await expect(page.getByTestId('offering-detail-modal')).toBeVisible();
+
+    await page.locator('#procurement-qty').fill('1');
+    await page.getByRole('button', { name: 'Review & Place Procurement Order' }).click();
+    await expect(page.getByTestId('procurement-submission-error')).toContainText('at least 2 bag');
+
+    await page.locator('#procurement-qty').fill('2');
+    await page.getByRole('button', { name: 'Review & Place Procurement Order' }).click();
+    failOrderSubmit = true;
+    await page.getByRole('button', { name: 'Confirm & Place Order' }).click();
+    await expect(page.getByTestId('procurement-submission-error')).toContainText('Insufficient stock');
+
+    failOrderSubmit = false;
+    await page.getByRole('button', { name: 'Confirm & Place Order' }).click();
+    await expect(page.getByTestId('procurement-submission-success')).toContainText('VO-20261210-AAA111');
+    await page.getByRole('button', { name: 'Close product details' }).click();
+
+    // 2. QUOTE_REQUIRED offering -> Request Quote (RFQ)
+    await page.getByRole('button', { name: /Inspect Details/i }).nth(1).click();
+    await expect(page.getByRole('button', { name: 'Request Quote (RFQ)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Request Quote (RFQ)' }).click();
+    await expect(page.getByTestId('procurement-submission-success')).toContainText('RFQ-20261210-BBB222');
+
+    // 3. Order History: populated, empty, error states
+    await page.goto(`${BUYER_HOST}/portal/buyer/orders`);
+    await expect(page.getByTestId('buyer-orders-page')).toBeVisible();
+    await expect(page.getByText('VO-20261210-AAA111')).toBeVisible();
+    await page.getByRole('button', { name: 'View Details' }).first().click();
+    await expect(page.getByTestId('buyer-order-detail-modal')).toBeVisible();
+    await page.getByRole('button', { name: 'Close order details' }).click();
+
+    ordersMode = 'EMPTY';
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await expect(page.getByTestId('buyer-orders-empty')).toBeVisible();
+
+    ordersMode = 'ERROR';
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await expect(page.getByTestId('buyer-orders-error')).toBeVisible();
+  });
 });
