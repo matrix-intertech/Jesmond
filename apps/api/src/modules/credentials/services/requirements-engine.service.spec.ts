@@ -722,5 +722,96 @@ describe('RequirementsEngineService - Dynamic Resolution', () => {
       expect(status).toBe(BusinessVerificationStatus.NOT_SUBMITTED);
       expect(mockPrisma.organization.updateMany).not.toHaveBeenCalled();
     });
+
+    it('10. no ABN + REJECTED exemption -> overallStatus is ACTION_REQUIRED and does not promote', async () => {
+      mockPrisma.organization.updateMany = jest.fn();
+      mockPrisma.organization.findUnique.mockResolvedValueOnce({
+        id: 'org-retail-rejected-exemption',
+        businessCategory: BusinessCategory.RETAIL,
+        abn: null,
+        RetailBranch: [],
+        businessServices: [],
+        profileCompletion: {
+          isCompleted: true,
+          abnExemptionStatus: AbnExemptionStatus.REJECTED,
+        },
+        credentials: [],
+      });
+
+      mockPrisma.credentialRequirement.findMany.mockResolvedValueOnce([
+        {
+          id: 'req-abn',
+          credentialTypeId: 'type-abn',
+          businessCategory: BusinessCategory.RETAIL,
+          isMandatory: true,
+          credentialType: { id: 'type-abn', code: 'ABN', name: 'ABN' },
+        },
+      ]);
+
+      const status = await service.recalculateOrganizationVerificationStatus(
+        'org-retail-rejected-exemption',
+      );
+      expect(status).toBe(BusinessVerificationStatus.ACTION_REQUIRED);
+      expect(mockPrisma.organization.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('11. no ABN + APPROVED exemption + optional unverified General Business Licence -> VERIFIED & promotes PENDING org', async () => {
+      mockPrisma.organization.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      mockPrisma.organization.findUnique.mockResolvedValueOnce({
+        id: '14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb',
+        businessCategory: BusinessCategory.RETAIL,
+        abn: null,
+        RetailBranch: [],
+        businessServices: [],
+        profileCompletion: {
+          isCompleted: true,
+          abnExempt: true,
+          abnExemptionStatus: AbnExemptionStatus.APPROVED,
+        },
+        credentials: [
+          {
+            id: 'cred-abn',
+            credentialTypeId: 'type-abn',
+            status: CredentialStatus.VERIFIED,
+            credentialNumber: null,
+            credentialType: { code: 'ABN' },
+            documents: [],
+          },
+        ],
+      });
+
+      mockPrisma.credentialRequirement.findMany.mockResolvedValueOnce([
+        {
+          id: 'req-abn',
+          credentialTypeId: 'type-abn',
+          businessCategory: BusinessCategory.RETAIL,
+          isMandatory: true,
+          credentialType: { id: 'type-abn', code: 'ABN', name: 'ABN' },
+        },
+        {
+          id: 'req-gen-lic',
+          credentialTypeId: 'type-gen-lic',
+          businessCategory: BusinessCategory.RETAIL,
+          isMandatory: false,
+          credentialType: {
+            id: 'type-gen-lic',
+            code: 'GENERAL_BUSINESS_LICENCE',
+            name: 'General Business Licence',
+          },
+        },
+      ]);
+
+      const status = await service.recalculateOrganizationVerificationStatus(
+        '14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb',
+      );
+      expect(status).toBe(BusinessVerificationStatus.VERIFIED);
+      expect(mockPrisma.organization.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: '14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb',
+          status: 'PENDING',
+        },
+        data: { status: 'VERIFIED' },
+      });
+    });
   });
 });

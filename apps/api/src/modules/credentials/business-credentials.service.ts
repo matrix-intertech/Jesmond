@@ -202,6 +202,9 @@ export class BusinessCredentialsService {
       },
     });
 
+    // Authoritative overall status recalculation via requirements engine
+    await this.requirementsEngine.recalculateOrganizationVerificationStatus(orgId);
+
     return {
       abnExemptionStatus: completion.abnExemptionStatus,
       reason: completion.abnExemptionReason,
@@ -414,7 +417,6 @@ export class BusinessCredentialsService {
       update: {
         isCompleted: true,
         completedAt: new Date(),
-        overallStatus: BusinessVerificationStatus.PENDING_REVIEW,
       },
       create: {
         organizationId: orgId,
@@ -424,6 +426,14 @@ export class BusinessCredentialsService {
       },
     });
 
+    // Recalculate authoritative status so already-satisfied organizations
+    // (e.g., approved ABN exemption with only optional licences) are not
+    // overwritten back to PENDING_REVIEW.
+    const overallStatus =
+      await this.requirementsEngine.recalculateOrganizationVerificationStatus(
+        orgId,
+      );
+
     await this.prisma.auditLog.create({
       data: {
         actorId: userId,
@@ -431,13 +441,13 @@ export class BusinessCredentialsService {
         action: 'credential.submit_batch',
         resourceType: 'Organization',
         resourceId: orgId,
-        changes: { status: 'PENDING_REVIEW' },
+        changes: { status: overallStatus },
       },
     });
 
     return {
       isCompleted: completion.isCompleted,
-      overallStatus: completion.overallStatus,
+      overallStatus,
       completedAt: completion.completedAt,
     };
   }
