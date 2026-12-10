@@ -61,7 +61,10 @@ export default function Header({ user: propUser, mobileNavOpen = false, onOpenMo
     return () => {
       mounted = false;
     };
-  }, [effectiveUser?.role]);
+  }, [effectiveUser?.role, effectiveUser?.organizationId]);
+
+  const effectiveVerificationStatus =
+    verificationStatus ?? effectiveUser?.verificationStatus ?? null;
 
   const heading = getDashboardHeading(effectiveUser);
 
@@ -92,8 +95,8 @@ export default function Header({ user: propUser, mobileNavOpen = false, onOpenMo
         >
           {heading}
         </h2>
-        {effectiveUser?.role === "ORG_STAFF" && verificationStatus && (
-          verificationStatus === "VERIFIED" &&
+        {effectiveUser?.role === "ORG_STAFF" && effectiveVerificationStatus && (
+          effectiveVerificationStatus === "VERIFIED" &&
           effectiveUser?.orgStatus === "VERIFIED" ? (
             <div
               data-testid="header-verification-verified-pill"

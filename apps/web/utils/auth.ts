@@ -9,6 +9,7 @@ export interface User {
   organizationId?: string;
   orgType?: string;
   orgStatus?: string | null;
+  verificationStatus?: string | null;
   businessCategory?: string;
   orgRole?: string;
   permissions?: string[];
@@ -495,6 +496,7 @@ async function performRestoreUserSession(options?: {
             organizationId: bffData.user.organizationId,
             orgType: bffData.user.orgType,
             orgStatus: bffData.user.orgStatus ?? null,
+            verificationStatus: bffData.user.verificationStatus ?? null,
             businessCategory: bffData.user.businessCategory,
             orgRole: bffData.user.orgRole,
             permissions: Array.isArray(bffData.user.permissions) ? bffData.user.permissions : undefined,
@@ -640,6 +642,8 @@ async function performRestoreUserSession(options?: {
       lastName: fetchedUser.lastName ?? (isSameUser ? cached?.lastName : undefined),
       organizationId: fetchedUser.organizationId ?? undefined,
       orgType: fetchedUser.orgType ?? undefined,
+      orgStatus: fetchedUser.orgStatus ?? null,
+      verificationStatus: fetchedUser.verificationStatus ?? null,
       businessCategory: fetchedUser.businessCategory ?? undefined,
       orgRole: fetchedUser.orgRole ?? undefined,
       permissions: Array.isArray(fetchedUser.permissions) ? fetchedUser.permissions : undefined,
@@ -649,6 +653,8 @@ async function performRestoreUserSession(options?: {
       vendorAccountStatus: fetchedUser.vendorAccountStatus ?? null,
       hasRetailBranches: fetchedUser.hasRetailBranches,
       vendorSubscriptionsEnabled: Boolean(fetchedUser.vendorSubscriptionsEnabled),
+      canBrowseVendors: typeof fetchedUser.canBrowseVendors === 'boolean' ? fetchedUser.canBrowseVendors : undefined,
+      canPlaceVendorOrders: typeof fetchedUser.canPlaceVendorOrders === 'boolean' ? fetchedUser.canPlaceVendorOrders : undefined,
       isVendorOwner: fetchedUser.isVendorOwner,
       vendorRoleSlug: fetchedUser.vendorRoleSlug ?? null,
       vendorPermissions: Array.isArray(fetchedUser.vendorPermissions) ? fetchedUser.vendorPermissions : undefined,

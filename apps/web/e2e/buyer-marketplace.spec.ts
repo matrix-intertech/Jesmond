@@ -1213,4 +1213,87 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await expect(page.getByTestId('offering-detail-modal')).toBeVisible();
     await expect(page.getByTestId('offering-verification-order-notice')).toBeVisible();
   });
+
+  test('Retail header verification badge reflects authoritative orgStatus and credentials verificationStatus', async ({
+    page,
+    isMobile,
+  }) => {
+    let orgStatus: 'VERIFIED' | 'PENDING' = 'VERIFIED';
+    let overallStatus: 'VERIFIED' | 'NOT_SUBMITTED' = 'VERIFIED';
+
+    await page.route('**/api/auth/session', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: true,
+          user: {
+            id: 'user-retail-header',
+            email: 'retail-header@jesmond.demo',
+            role: 'ORG_STAFF',
+            firstName: 'Sam',
+            lastName: 'Retail',
+            organizationId: 'org-retail-header',
+            orgType: 'RETAIL',
+            orgStatus,
+            verificationStatus: overallStatus,
+            businessCategory: 'RETAIL',
+            orgRole: 'ADMIN',
+            permissions: ['*'],
+            retailBranchId: 'branch-1',
+            hasRetailBranches: true,
+            hasVendorAccount: false,
+            canBrowseVendors: true,
+            canPlaceVendorOrders: orgStatus === 'VERIFIED' && overallStatus === 'VERIFIED',
+          },
+          organizationId: 'org-retail-header',
+        }),
+      });
+    });
+
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/business/credentials/requirements')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            organizationId: 'org-retail-header',
+            overallStatus,
+            requirements: [],
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], total: 0, unreadCount: 0 }),
+      });
+    });
+
+    // 1. Fully verified Retail org -> displays Verified Partner
+    await page.goto(`${BUYER_HOST}/retail`);
+    if (!isMobile) {
+      await expect(page.getByTestId('header-verification-verified-pill')).toBeVisible();
+      await expect(page.getByTestId('header-verification-pill')).toHaveCount(0);
+    }
+
+    // 2. Pending orgStatus with VERIFIED credentials -> displays Verification Incomplete
+    orgStatus = 'PENDING';
+    overallStatus = 'VERIFIED';
+    await page.reload();
+    if (!isMobile) {
+      await expect(page.getByTestId('header-verification-verified-pill')).toHaveCount(0);
+      await expect(page.getByTestId('header-verification-pill')).toBeVisible();
+    }
+
+    // 3. After recalculation/promotion to VERIFIED -> reload reflects Verified Partner
+    orgStatus = 'VERIFIED';
+    overallStatus = 'VERIFIED';
+    await page.reload();
+    if (!isMobile) {
+      await expect(page.getByTestId('header-verification-verified-pill')).toBeVisible();
+    }
+  });
 });

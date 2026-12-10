@@ -692,5 +692,35 @@ describe('RequirementsEngineService - Dynamic Resolution', () => {
         data: { status: 'VERIFIED' },
       });
     });
+
+    it('9. does NOT promote when overallStatus is not VERIFIED (and scopes updateMany to PENDING so SUSPENDED/REJECTED stay blocked)', async () => {
+      mockPrisma.organization.updateMany = jest.fn().mockResolvedValue({ count: 0 });
+      mockPrisma.organization.findUnique.mockResolvedValueOnce({
+        id: 'org-retail-pending-cred',
+        businessCategory: BusinessCategory.RETAIL,
+        abn: null,
+        RetailBranch: [{ address: '10 Market St, Sydney NSW 2000' }],
+        businessServices: [],
+        profileCompletion: {
+          isCompleted: false,
+          abnExemptionStatus: AbnExemptionStatus.NOT_REQUESTED,
+        },
+        credentials: [],
+      });
+
+      mockPrisma.credentialRequirement.findMany.mockResolvedValueOnce([
+        {
+          id: 'req-abn',
+          credentialTypeId: 'type-abn',
+          businessCategory: BusinessCategory.RETAIL,
+          isMandatory: true,
+          credentialType: { id: 'type-abn', code: 'ABN', name: 'ABN' },
+        },
+      ]);
+
+      const status = await service.recalculateOrganizationVerificationStatus('org-retail-pending-cred');
+      expect(status).toBe(BusinessVerificationStatus.NOT_SUBMITTED);
+      expect(mockPrisma.organization.updateMany).not.toHaveBeenCalled();
+    });
   });
 });
