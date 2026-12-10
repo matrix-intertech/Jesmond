@@ -37,6 +37,7 @@ export default function DashboardShell({ role, user: propUser, children }: Dashb
         {/* Sidebar */}
         <Sidebar
           role={effectiveRole as any}
+          user={effectiveUser}
           mobileOpen={mobileNavOpen}
           onMobileClose={() => setMobileNavOpen(false)}
         />

@@ -267,22 +267,28 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       'buyer.*',
       'buyer.marketplace.view',
     ]);
-    const hasBuyerMarketplacePermission =
+    const hasExplicitBuyerPermission =
       orgRole === 'ADMIN' ||
       permissions.some((p) => explicitBuyerPermissions.has(p));
+    const hasRetailDashboardBrowsing =
+      !isNonOwnerVendorEmployee &&
+      permissions.includes('RETAIL_DASHBOARD_VIEW');
     const canBrowseVendors =
       Boolean(organizationId) &&
       orgStatus !== 'SUSPENDED' &&
       orgStatus !== 'REJECTED' &&
       businessCategory !== 'RENTALS' &&
-      hasBuyerMarketplacePermission &&
-      (!isNonOwnerVendorEmployee ||
-        orgRole === 'ADMIN' ||
-        permissions.some((p) => explicitBuyerPermissions.has(p)));
+      (hasExplicitBuyerPermission || hasRetailDashboardBrowsing);
+    const hasOrderPlacementPermission =
+      orgRole === 'ADMIN' ||
+      permissions.includes('*') ||
+      permissions.includes('buyer.*') ||
+      permissions.includes('buyer.orders.create');
     const canPlaceVendorOrders =
       canBrowseVendors &&
       orgStatus === 'VERIFIED' &&
-      verificationStatus === 'VERIFIED';
+      verificationStatus === 'VERIFIED' &&
+      hasOrderPlacementPermission;
 
     return {
       id: user.id,

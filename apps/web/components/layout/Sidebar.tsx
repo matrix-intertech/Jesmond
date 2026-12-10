@@ -1304,15 +1304,16 @@ const navConfig: NavItem[] = [
 
 interface SidebarProps {
   role: string;
+  user?: User | null;
   mobileOpen?: boolean;
   onMobileClose?: () => void;
 }
 
-export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProps) {
+export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClose }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [internalOpen, setInternalOpen] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [storedUser, setStoredUser] = useState<User | null>(propUser ?? null);
   const unreadChatCount = useUnreadChatCount();
 
   const isControlled = typeof mobileOpen === "boolean";
@@ -1326,8 +1327,10 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
   };
 
   useEffect(() => {
-    setUser(getCurrentUser());
-  }, []);
+    setStoredUser(propUser ?? getCurrentUser());
+  }, [propUser]);
+
+  const user = propUser ?? storedUser;
 
   useEffect(() => {
     if (!open) return;
@@ -1397,7 +1400,8 @@ export default function Sidebar({ role, mobileOpen, onMobileClose }: SidebarProp
         user?.orgRole === "ADMIN" ||
         userPerms.includes("*") ||
         userPerms.includes("buyer.*") ||
-        userPerms.includes("buyer.marketplace.view")
+        userPerms.includes("buyer.marketplace.view") ||
+        userPerms.includes("RETAIL_DASHBOARD_VIEW")
       );
     }
 

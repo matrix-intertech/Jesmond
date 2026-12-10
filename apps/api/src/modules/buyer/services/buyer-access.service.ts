@@ -57,6 +57,12 @@ export class BuyerAccessService {
     if (orgRole === 'ADMIN' || permissions.includes('*') || permissions.includes('buyer.*')) {
       return true;
     }
+    if (
+      requiredPermission === BUYER_PERMISSIONS.MARKETPLACE_VIEW &&
+      permissions.includes('RETAIL_DASHBOARD_VIEW')
+    ) {
+      return true;
+    }
     return permissions.includes(requiredPermission);
   }
 
@@ -240,10 +246,16 @@ export class BuyerAccessService {
 
     const isEligible = ineligibleReason === null;
     const canBrowseVendors = isEligible;
+    const hasOrderPlacementPermission =
+      orgRole === 'ADMIN' ||
+      effectivePermissions.includes('*') ||
+      effectivePermissions.includes('buyer.*') ||
+      effectivePermissions.includes('buyer.orders.create');
     const canPlaceVendorOrders =
       isEligible &&
       org.status === OrgStatus.VERIFIED &&
-      verificationStatus === BusinessVerificationStatus.VERIFIED;
+      verificationStatus === BusinessVerificationStatus.VERIFIED &&
+      hasOrderPlacementPermission;
 
     if (!isEligible && !options.allowIneligible) {
       throw new ForbiddenException(ineligibleReason);

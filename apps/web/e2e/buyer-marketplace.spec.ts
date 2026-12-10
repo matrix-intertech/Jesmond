@@ -917,13 +917,13 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
       page.getByTestId('sidebar-nav-list').getByRole('link', { name: 'Vendors', exact: true }),
     ).toHaveCount(0);
 
-    // Limited Retail staff without buyer permission -> Vendors menu hidden
+    // Limited Retail staff without buyer or RETAIL_DASHBOARD_VIEW permission -> Vendors menu hidden
     const limitedStaff = {
       ...eligibleRetailBuyer,
       orgRole: 'ORG_STAFF',
       canBrowseVendors: false,
       canPlaceVendorOrders: false,
-      permissions: ['RETAIL_DASHBOARD_VIEW'],
+      permissions: ['POS_VIEW'],
     };
     await setupAuthenticatedSession(page, limitedStaff);
     await page.goto(`${BUYER_HOST}/retail`);
@@ -933,5 +933,94 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await expect(
       page.getByTestId('sidebar-nav-list').getByRole('link', { name: 'Vendors', exact: true }),
     ).toHaveCount(0);
+
+    // Incognito-style Pending Retail Dashboard user (empty localStorage, RETAIL_DASHBOARD_VIEW) -> Vendors visible & order notice shown
+    const pendingRetailStaff = {
+      ...buyerUser,
+      orgRole: 'ORG_STAFF',
+      orgStatus: 'PENDING',
+      hasRetailBranches: true,
+      canBrowseVendors: true,
+      canPlaceVendorOrders: false,
+      permissions: ['RETAIL_DASHBOARD_VIEW'],
+    };
+    await page.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    await page.route('**/api/auth/session', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: true,
+          user: pendingRetailStaff,
+          organizationId: pendingRetailStaff.organizationId,
+        }),
+      });
+    });
+    await page.route(/\/api\/v1\//, async (route) => {
+      const url = route.request().url();
+      if (url.includes('/buyer/me')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: pendingRetailStaff.id, email: pendingRetailStaff.email, orgRole: 'ORG_STAFF', permissions: pendingRetailStaff.permissions },
+            organization: {
+              id: pendingRetailStaff.organizationId,
+              name: 'Pending Retail Incognito Store',
+              abn: null,
+              orgType: 'RETAIL',
+              businessCategory: 'RETAIL',
+              status: 'PENDING',
+            },
+            verification: { overallStatus: 'NOT_SUBMITTED', isVerified: false },
+            buyerEligibility: {
+              isEligible: true,
+              canBrowseVendors: true,
+              canPlaceVendorOrders: false,
+              canDiscoverSuppliers: true,
+              canSubmitRfqAndProcure: false,
+              ineligibleReason: null,
+            },
+            branchContext: { retailBranchId: null, branchIds: [] },
+          }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers/filters')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ categories: [], countries: [], states: [], cities: [], suburbs: [] }),
+        });
+        return;
+      }
+      if (url.includes('/buyer/suppliers')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [],
+            pagination: { page: 1, limit: 12, total: 0, totalPages: 1 },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0 }) });
+    });
+
+    await page.goto(`${BUYER_HOST}/retail`);
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Toggle navigation' }).click();
+    }
+    const incognitoVendors = page
+      .getByTestId('sidebar-nav-list')
+      .getByRole('link', { name: 'Vendors', exact: true });
+    await expect(incognitoVendors).toBeVisible();
+    await incognitoVendors.click();
+    await expect(page.getByTestId('buyer-discover-page')).toBeVisible();
+    await expect(page.getByTestId('buyer-verification-order-notice')).toBeVisible();
   });
 });

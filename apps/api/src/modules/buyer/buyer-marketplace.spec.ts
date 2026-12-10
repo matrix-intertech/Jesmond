@@ -868,5 +868,64 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
         }),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('allows Pending Retail Dashboard user with RETAIL_DASHBOARD_VIEW read-only browsing (canPlaceVendorOrders=false) while keeping VendorEmployee blocked', async () => {
+      const prisma = makePrisma();
+      prisma.orgStaff.findFirst.mockResolvedValue({
+        id: 'staff-retail',
+        role: UserRole.ORG_STAFF,
+        permissions: ['RETAIL_DASHBOARD_VIEW'],
+        retailBranchId: null,
+      });
+      prisma.organization.findUnique.mockResolvedValue({
+        id: 'org-retail-pending',
+        name: 'Pending Retail Store',
+        abn: null,
+        type: OrgType.RETAIL,
+        status: OrgStatus.PENDING,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: {
+          overallStatus: BusinessVerificationStatus.NOT_SUBMITTED,
+          isCompleted: false,
+        },
+        vendorAccount: null,
+      });
+
+      const access = new BuyerAccessService(prisma);
+      const retailCtx = await access.resolveBuyerContext(buyerUser, {
+        requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+      });
+      expect(retailCtx.eligibility.canBrowseVendors).toBe(true);
+      expect(retailCtx.eligibility.canPlaceVendorOrders).toBe(false);
+
+      // RETAIL_DASHBOARD_VIEW must NOT grant SAVED_SUPPLIERS_MANAGE
+      await expect(
+        access.resolveBuyerContext(buyerUser, {
+          requiredPermission: BUYER_PERMISSIONS.SAVED_SUPPLIERS_MANAGE,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Non-owner VendorEmployee with RETAIL_DASHBOARD_VIEW must still be blocked
+      prisma.organization.findUnique.mockResolvedValue({
+        id: 'org-vendor-1',
+        name: 'Vendor Org',
+        abn: null,
+        type: OrgType.RETAIL,
+        status: OrgStatus.VERIFIED,
+        businessCategory: BusinessCategory.RETAIL,
+        deletedAt: null,
+        profileCompletion: null,
+        vendorAccount: {
+          id: 'va-1',
+          employees: [{ id: 've-1', isOwner: false, status: VendorEmployeeStatus.ACTIVE }],
+        },
+      });
+      await expect(
+        access.resolveBuyerContext(buyerUser, {
+          requiredPermission: BUYER_PERMISSIONS.MARKETPLACE_VIEW,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
   });
 });
