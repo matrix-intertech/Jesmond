@@ -27,9 +27,11 @@ export class BuyerMarketplaceService {
   constructor(private readonly prisma: PrismaService) {}
 
   private eligibleVendorOrgWhere(): Prisma.OrganizationWhereInput {
+    // B2B supplier discovery relies on VendorAccount.status === APPROVED and
+    // VendorBusinessProfile.isActive === true rather than Organization.isPubliclyVisible
+    // (which controls consumer storefront visibility on /businesses).
     return {
       deletedAt: null,
-      isPubliclyVisible: true,
       status: { notIn: [OrgStatus.SUSPENDED, OrgStatus.REJECTED] },
       businessCategory: { not: BusinessCategory.RENTALS },
     };

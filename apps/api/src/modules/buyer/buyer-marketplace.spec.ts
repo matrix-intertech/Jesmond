@@ -409,6 +409,27 @@ describe('Buyer Marketplace Phase 1 & 2', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('8b. includes B2B-approved vendors even when Organization.isPubliclyVisible is false', async () => {
+      const prisma = makePrisma();
+      prisma.vendorBusinessProfile.findMany.mockResolvedValue([]);
+      prisma.vendorBusinessProfile.count.mockResolvedValue(0);
+
+      const service = new BuyerMarketplaceService(prisma);
+      await service.discoverSuppliers(buyerCtx, {});
+
+      const whereArg = prisma.vendorBusinessProfile.findMany.mock.calls[0][0].where;
+      const baseCondition = whereArg.AND[0];
+      expect(baseCondition.vendorAccount.status).toBe(VendorAccountStatus.APPROVED);
+      expect(baseCondition.vendorAccount.organization).toEqual({
+        deletedAt: null,
+        status: { notIn: [OrgStatus.SUSPENDED, OrgStatus.REJECTED] },
+        businessCategory: { not: BusinessCategory.RENTALS },
+      });
+      expect(baseCondition.vendorAccount.organization).not.toHaveProperty(
+        'isPubliclyVisible',
+      );
+    });
+
     it('9. excludes unpublished (DRAFT/ARCHIVED) offerings from offering detail view', async () => {
       const prisma = makePrisma();
       prisma.vendorBusinessProfile.findFirst.mockResolvedValue({

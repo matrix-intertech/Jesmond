@@ -1022,5 +1022,15 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await incognitoVendors.click();
     await expect(page.getByTestId('buyer-discover-page')).toBeVisible();
     await expect(page.getByTestId('buyer-verification-order-notice')).toBeVisible();
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Toggle navigation' }).click();
+    }
+    const navList = page.getByTestId('sidebar-nav-list');
+    await expect(
+      navList.getByRole('link', { name: 'Business Overview', exact: true }),
+    ).toBeVisible();
+    await expect(
+      navList.getByRole('link', { name: 'Vendors', exact: true }),
+    ).toBeVisible();
   });
 });

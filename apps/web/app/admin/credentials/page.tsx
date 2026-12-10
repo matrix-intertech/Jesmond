@@ -377,11 +377,13 @@ export default function AdminCredentialsPage() {
                   {selectedItem.state || "National"}
                 </span>
               </div>
-              {selectedItem.organization?.RetailBranch?.[0]?.address && (
+              {(selectedItem.organization?.branchAddress ||
+                selectedItem.organization?.RetailBranch?.[0]?.address) && (
                 <div className="col-span-2 border-t border-border pt-1">
                   <span className="text-text-secondary">Branch:</span>
                   <span className="text-text-primary ml-1">
-                    {selectedItem.organization.RetailBranch[0].address}
+                    {selectedItem.organization?.branchAddress ||
+                      selectedItem.organization?.RetailBranch?.[0]?.address}
                   </span>
                 </div>
               )}

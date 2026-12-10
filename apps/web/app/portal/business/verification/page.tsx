@@ -175,7 +175,7 @@ export default function BusinessVerificationPage() {
       });
       await loadRequirements();
     } catch (e: any) {
-      console.warn("Failed to save draft", e);
+      setErrorMsg(e.message || "Failed to save credential draft");
     } finally {
       setSavingDraft(false);
     }

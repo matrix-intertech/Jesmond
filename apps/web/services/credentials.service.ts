@@ -94,12 +94,11 @@ export async function verifyAbn(
   gstRegistered: boolean;
   verified: boolean;
 }> {
-  const res = await fetch(`${getApiUrl()}/api/v1/business/credentials/verify-abn`, {
+  const base = token ? getApiUrl() : "";
+  const res = await fetch(`${base}/api/v1/business/credentials/verify-abn`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+    headers: buildCredentialHeaders(token, true),
+    credentials: "include",
     body: JSON.stringify({ abn }),
   });
   if (!res.ok) {
@@ -113,14 +112,13 @@ export async function requestAbnExemption(
   token: string,
   reason: string,
 ): Promise<any> {
+  const base = token ? getApiUrl() : "";
   const res = await fetch(
-    `${getApiUrl()}/api/v1/business/credentials/abn-exemption/request`,
+    `${base}/api/v1/business/credentials/abn-exemption/request`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
+      headers: buildCredentialHeaders(token, true),
+      credentials: "include",
       body: JSON.stringify({ reason }),
     },
   );
@@ -137,19 +135,27 @@ export async function saveCredentialDraft(
   data: {
     licenceNumber?: string;
     licenceName?: string;
+    credentialNumber?: string;
     holderName?: string;
     issuer?: string;
+    issuingAuthority?: string;
     state?: string;
     expiresAt?: string | null;
   },
 ): Promise<any> {
-  const res = await fetch(`${getApiUrl()}/api/v1/business/credentials/${code}`, {
+  const payload = {
+    credentialNumber: data.credentialNumber ?? data.licenceNumber,
+    holderName: data.holderName ?? data.licenceName,
+    issuingAuthority: data.issuingAuthority ?? data.issuer,
+    state: data.state,
+    ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}),
+  };
+  const base = token ? getApiUrl() : "";
+  const res = await fetch(`${base}/api/v1/business/credentials/${code}`, {
     method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(data),
+    headers: buildCredentialHeaders(token, true),
+    credentials: "include",
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
     const error = await res.json().catch(() => ({}));
@@ -166,13 +172,13 @@ export async function uploadCredentialDocument(
   const formData = new FormData();
   formData.append("file", file);
 
+  const base = token ? getApiUrl() : "";
   const res = await fetch(
-    `${getApiUrl()}/api/v1/business/credentials/${credentialId}/documents`,
+    `${base}/api/v1/business/credentials/${credentialId}/documents`,
     {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
+      headers: buildCredentialHeaders(token, false),
+      credentials: "include",
       body: formData,
     },
   );
@@ -188,10 +194,12 @@ export async function getDocumentSignedUrl(
   credentialId: string,
   docId: string,
 ): Promise<{ signedUrl: string; expiresIn: number }> {
+  const base = token ? getApiUrl() : "";
   const res = await fetch(
-    `${getApiUrl()}/api/v1/business/credentials/${credentialId}/documents/${docId}/signed-url`,
+    `${base}/api/v1/business/credentials/${credentialId}/documents/${docId}/signed-url`,
     {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: buildCredentialHeaders(token, false),
+      credentials: "include",
     },
   );
   if (!res.ok) {
@@ -202,12 +210,11 @@ export async function getDocumentSignedUrl(
 }
 
 export async function submitCredentials(token: string): Promise<any> {
-  const res = await fetch(`${getApiUrl()}/api/v1/business/credentials/submit`, {
+  const base = token ? getApiUrl() : "";
+  const res = await fetch(`${base}/api/v1/business/credentials/submit`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+    headers: buildCredentialHeaders(token, true),
+    credentials: "include",
     body: JSON.stringify({}),
   });
   if (!res.ok) {
@@ -253,8 +260,10 @@ export async function getAdminCredentialsQueue(
   if (params.page) query.append("page", params.page.toString());
   if (params.limit) query.append("limit", params.limit.toString());
 
-  const res = await fetch(`${getApiUrl()}/api/v1/admin/credentials/queue?${query.toString()}`, {
-    headers: { Authorization: `Bearer ${token}` },
+  const base = token ? getApiUrl() : "";
+  const res = await fetch(`${base}/api/v1/admin/credentials/queue?${query.toString()}`, {
+    headers: buildCredentialHeaders(token, false),
+    credentials: "include",
     cache: "no-store",
   });
   if (!res.ok) {
@@ -272,10 +281,12 @@ export async function getAdminAbnExemptionQueue(
   if (params.page) query.append("page", params.page.toString());
   if (params.limit) query.append("limit", params.limit.toString());
 
+  const base = token ? getApiUrl() : "";
   const res = await fetch(
-    `${getApiUrl()}/api/v1/admin/credentials/abn-exemptions?${query.toString()}`,
+    `${base}/api/v1/admin/credentials/abn-exemptions?${query.toString()}`,
     {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: buildCredentialHeaders(token, false),
+      credentials: "include",
       cache: "no-store",
     },
   );
@@ -295,14 +306,13 @@ export async function reviewAdminCredential(
     internalNotes?: string;
   },
 ): Promise<any> {
+  const base = token ? getApiUrl() : "";
   const res = await fetch(
-    `${getApiUrl()}/api/v1/admin/credentials/${credentialId}/review`,
+    `${base}/api/v1/admin/credentials/${credentialId}/review`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
+      headers: buildCredentialHeaders(token, true),
+      credentials: "include",
       body: JSON.stringify(data),
     },
   );
@@ -322,14 +332,13 @@ export async function reviewAdminAbnExemption(
     internalNotes?: string;
   },
 ): Promise<any> {
+  const base = token ? getApiUrl() : "";
   const res = await fetch(
-    `${getApiUrl()}/api/v1/admin/credentials/abn-exemptions/${orgId}/review`,
+    `${base}/api/v1/admin/credentials/abn-exemptions/${orgId}/review`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
+      headers: buildCredentialHeaders(token, true),
+      credentials: "include",
       body: JSON.stringify(data),
     },
   );
@@ -345,10 +354,12 @@ export async function getAdminSignedDocumentUrl(
   credentialId: string,
   docId: string,
 ): Promise<{ signedUrl: string; expiresIn: number }> {
+  const base = token ? getApiUrl() : "";
   const res = await fetch(
-    `${getApiUrl()}/api/v1/admin/credentials/${credentialId}/documents/${docId}/signed-url`,
+    `${base}/api/v1/admin/credentials/${credentialId}/documents/${docId}/signed-url`,
     {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: buildCredentialHeaders(token, false),
+      credentials: "include",
     },
   );
   if (!res.ok) {

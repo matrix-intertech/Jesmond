@@ -238,6 +238,88 @@ describe('RequirementsEngineService - Dynamic Resolution', () => {
     expect(result.missingMandatoryCount).toBe(0);
   });
 
+  it('should include nested currentCredential with documents and isSatisfied for saved credentials', async () => {
+    const createdAt = new Date('2026-12-10T00:00:00Z');
+    mockPrisma.organization.findUnique.mockResolvedValueOnce({
+      id: 'org-draft-1',
+      name: 'Test Retail Pty Ltd',
+      businessCategory: BusinessCategory.RETAIL,
+      abn: '51824753556',
+      RetailBranch: [{ address: '10 Market St, Sydney NSW 2000' }],
+      businessServices: [],
+      profileCompletion: {
+        isCompleted: false,
+        abnExemptionStatus: AbnExemptionStatus.NOT_REQUESTED,
+      },
+      credentials: [
+        {
+          id: 'cred-1',
+          credentialTypeId: 'type-lic',
+          credentialType: { code: 'RETAIL_LIC' },
+          status: CredentialStatus.DRAFT,
+          credentialNumber: 'LIC-9988',
+          holderName: 'Test Retail Pty Ltd',
+          expiresAt: null,
+          rejectionReason: null,
+          reviewerNotes: null,
+          documents: [
+            {
+              id: 'doc-1',
+              filename: 'licence.pdf',
+              mimeType: 'application/pdf',
+              size: 1024,
+              createdAt,
+            },
+          ],
+        },
+      ],
+    });
+
+    mockPrisma.credentialRequirement.findMany.mockResolvedValueOnce([
+      {
+        id: 'req-lic',
+        credentialTypeId: 'type-lic',
+        businessCategory: BusinessCategory.RETAIL,
+        serviceName: null,
+        state: 'NSW',
+        isMandatory: true,
+        credentialType: {
+          id: 'type-lic',
+          code: 'RETAIL_LIC',
+          name: 'Retail Licence',
+          issuer: 'NSW Fair Trading',
+          jurisdiction: 'NSW',
+          requiresDocument: true,
+          requiresExpiryDate: false,
+          requiresNumber: true,
+          isPublic: false,
+        },
+      },
+    ]);
+
+    const result = await service.resolveRequirementsForOrganization('org-draft-1');
+
+    expect(result.requirements[0].isSatisfied).toBe(true);
+    expect(result.requirements[0].currentCredential).toEqual({
+      id: 'cred-1',
+      status: CredentialStatus.DRAFT,
+      licenceNumber: 'LIC-9988',
+      licenceName: 'Test Retail Pty Ltd',
+      expiresAt: null,
+      rejectionReason: null,
+      reviewerNotes: null,
+      documents: [
+        {
+          id: 'doc-1',
+          filename: 'licence.pdf',
+          mimeType: 'application/pdf',
+          size: 1024,
+          createdAt,
+        },
+      ],
+    });
+  });
+
   describe('recalculateOrganizationVerificationStatus', () => {
     beforeEach(() => {
       mockPrisma.businessProfileCompletion = {

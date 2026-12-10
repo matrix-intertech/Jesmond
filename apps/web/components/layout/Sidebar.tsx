@@ -1352,22 +1352,30 @@ export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClos
     setOpen(false);
   }, [pathname]);
 
-  const isBuyerRoute =
+  const isBuyerWorkspaceRoute =
     pathname === "/buyer" ||
     pathname?.startsWith("/buyer/") ||
-    pathname?.startsWith("/portal/buyer");
+    pathname === "/portal/buyer";
 
   const visibleItems = navConfig.filter((i) => {
     if (!i.roles.includes(role as any)) return false;
 
-    if (isBuyerRoute) {
+    if (isBuyerWorkspaceRoute) {
       if (!i.isBuyerWorkspaceItem) return false;
       if (i.requiredBuyerPermission) {
+        if (
+          i.requiredBuyerPermission === "buyer.marketplace.view" &&
+          user?.canBrowseVendors === true
+        ) {
+          return true;
+        }
         const userPerms = user?.permissions || [];
         if (
           user?.orgRole === "ADMIN" ||
           userPerms.includes("*") ||
-          userPerms.includes("buyer.*")
+          userPerms.includes("buyer.*") ||
+          (i.requiredBuyerPermission === "buyer.marketplace.view" &&
+            userPerms.includes("RETAIL_DASHBOARD_VIEW"))
         ) {
           return true;
         }
@@ -1603,6 +1611,11 @@ export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClos
               pathname === item.href ||
               (item.href === "/vendor" && pathname === "/portal/vendor") ||
               (item.href === "/buyer" && pathname === "/portal/buyer") ||
+              (item.href === "/portal/buyer/discover" &&
+                (pathname === "/buyer/discover" ||
+                  pathname?.startsWith("/buyer/suppliers/") ||
+                  pathname?.startsWith("/portal/buyer/suppliers/") ||
+                  pathname === "/portal/buyer/saved-suppliers")) ||
               (item.href === "/buyer/discover" &&
                 (pathname === "/portal/buyer/discover" ||
                   pathname?.startsWith("/buyer/suppliers/") ||

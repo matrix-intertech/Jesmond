@@ -30,6 +30,23 @@ export interface ResolvedRequirement {
   documentsCount: number;
   rejectionReason?: string | null;
   reviewerNotes?: string | null;
+  isSatisfied: boolean;
+  currentCredential?: {
+    id: string;
+    status: CredentialStatus;
+    licenceNumber?: string | null;
+    licenceName?: string | null;
+    expiresAt?: Date | null;
+    rejectionReason?: string | null;
+    reviewerNotes?: string | null;
+    documents: Array<{
+      id: string;
+      filename: string;
+      mimeType: string;
+      size: number;
+      createdAt: Date;
+    }>;
+  } | null;
 }
 
 @Injectable()
@@ -205,6 +222,25 @@ export class RequirementsEngineService {
         documentsCount: existingCred?.documents?.length || 0,
         rejectionReason: existingCred?.rejectionReason,
         reviewerNotes: existingCred?.reviewerNotes,
+        isSatisfied,
+        currentCredential: existingCred
+          ? {
+              id: existingCred.id,
+              status: existingCred.status,
+              licenceNumber: existingCred.credentialNumber,
+              licenceName: existingCred.holderName,
+              expiresAt: existingCred.expiresAt,
+              rejectionReason: existingCred.rejectionReason,
+              reviewerNotes: existingCred.reviewerNotes,
+              documents: (existingCred.documents || []).map((d) => ({
+                id: d.id,
+                filename: d.filename,
+                mimeType: d.mimeType,
+                size: d.size,
+                createdAt: d.createdAt,
+              })),
+            }
+          : null,
       });
     }
 
