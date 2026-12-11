@@ -631,5 +631,111 @@ describe('Vendor Phase 3 — Relationships, Allowances, Orders & Reservations', 
         ),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('startFulfilment transitions ACCEPTED -> IN_FULFILMENT and rejects COMPLETED or cross-vendor orders', async () => {
+      prisma.vendorBusinessProfile.findUnique.mockResolvedValue({
+        id: profileId,
+        deletedAt: null,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+        categories: [],
+        locations: [],
+      });
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        vendorAccountId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.ACCEPTED,
+        vendorNotes: null,
+      });
+      prisma.vendorOrder.update.mockResolvedValueOnce({
+        id: orderId,
+        status: VendorOrderStatus.IN_FULFILMENT,
+      });
+
+      const res = await ordersService.startFulfilment(
+        vendorAdminUser,
+        vendorAccountId,
+        orderId,
+        { vendorNotes: 'Packing pallets' },
+      );
+      expect(res.status).toBe(VendorOrderStatus.IN_FULFILMENT);
+
+      // Invalid transition from COMPLETED
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        vendorAccountId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.COMPLETED,
+      });
+      await expect(
+        ordersService.startFulfilment(vendorAdminUser, vendorAccountId, orderId, {}),
+      ).rejects.toThrow(BadRequestException);
+
+      // Cross-vendor isolation
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        vendorAccountId: 'other-vendor-account',
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.ACCEPTED,
+      });
+      await expect(
+        ordersService.startFulfilment(vendorAdminUser, vendorAccountId, orderId, {}),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('completeOrder transitions IN_FULFILMENT -> COMPLETED and rejects PENDING_VENDOR_ACCEPTANCE', async () => {
+      prisma.vendorBusinessProfile.findUnique.mockResolvedValue({
+        id: profileId,
+        deletedAt: null,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+        categories: [],
+        locations: [],
+      });
+      prisma.vendorStockReservation = {
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        orderNumber: 'VO-20261211-0001',
+        vendorAccountId,
+        buyerOrganizationId: buyerOrgId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.IN_FULFILMENT,
+        vendorNotes: null,
+      });
+      prisma.vendorOrder.update.mockResolvedValueOnce({
+        id: orderId,
+        status: VendorOrderStatus.COMPLETED,
+      });
+
+      const res = await ordersService.completeOrder(
+        vendorAdminUser,
+        vendorAccountId,
+        orderId,
+        { vendorNotes: 'Delivered' },
+      );
+      expect(res.status).toBe(VendorOrderStatus.COMPLETED);
+
+      // Invalid transition from PENDING_VENDOR_ACCEPTANCE
+      prisma.vendorStockReservation = {
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        orderNumber: 'VO-20261211-0001',
+        vendorAccountId,
+        buyerOrganizationId: buyerOrgId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.PENDING_VENDOR_ACCEPTANCE,
+      });
+      await expect(
+        ordersService.completeOrder(vendorAdminUser, vendorAccountId, orderId, {}),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 });

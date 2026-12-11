@@ -1790,4 +1790,131 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await page.getByRole('button', { name: 'Refresh' }).click();
     await expect(page.getByTestId('buyer-orders-error')).toBeVisible();
   });
+
+  test('Vendor Orders page renders valid status actions and calls /fulfilment instead of /prepare', async ({
+    page,
+  }) => {
+    const calledActions: string[] = [];
+
+    await page.route('**/api/auth/session', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: true,
+          user: {
+            id: 'user-vendor-1',
+            email: 'demo-vendor@jesmond.demo',
+            role: 'ORG_STAFF',
+            firstName: 'Demo',
+            lastName: 'Vendor',
+            organizationId: '90000000-0000-4000-8000-000000000001',
+            orgType: 'RETAIL',
+            orgStatus: 'VERIFIED',
+            businessCategory: 'RETAIL',
+            orgRole: 'ADMIN',
+            permissions: ['*'],
+            hasVendorAccount: true,
+            vendorAccountStatus: 'APPROVED',
+            hasRetailBranches: false,
+            isVendorOwner: true,
+            vendorPermissions: ['*'],
+          },
+          organizationId: '90000000-0000-4000-8000-000000000001',
+        }),
+      });
+    });
+
+    await page.route(/\/api\/v1\//, async (route) => {
+      const req = route.request();
+      const url = req.url();
+      if (url.includes('/vendor/onboarding/status')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            hasVendorAccount: true,
+            vendorAccount: { id: 'va-1', status: 'APPROVED' },
+          }),
+        });
+        return;
+      }
+      if (url.match(/\/vendor\/orders\/[^/]+\/(accept|reject|fulfilment|complete|cancel)/)) {
+        calledActions.push(`${req.method()} ${new URL(url).pathname}`);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true }),
+        });
+        return;
+      }
+      if (url.includes('/vendor/orders') && req.method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                id: 'ord-pending',
+                orderNumber: 'VO-PENDING',
+                status: 'PENDING_VENDOR_ACCEPTANCE',
+                currency: 'AUD',
+                totalMinor: 5000,
+                buyerOrganization: { name: 'Buyer A' },
+              },
+              {
+                id: 'ord-accepted',
+                orderNumber: 'VO-ACCEPTED',
+                status: 'ACCEPTED',
+                currency: 'AUD',
+                totalMinor: 6000,
+                buyerOrganization: { name: 'Buyer B' },
+              },
+              {
+                id: 'ord-fulfilment',
+                orderNumber: 'VO-FULFIL',
+                status: 'IN_FULFILMENT',
+                currency: 'AUD',
+                totalMinor: 7000,
+                buyerOrganization: { name: 'Buyer C' },
+              },
+              {
+                id: 'ord-completed',
+                orderNumber: 'VO-DONE',
+                status: 'COMPLETED',
+                currency: 'AUD',
+                totalMinor: 8000,
+                buyerOrganization: { name: 'Buyer D' },
+              },
+            ],
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], total: 0, unreadCount: 0 }),
+      });
+    });
+
+    await page.goto(`${BUYER_HOST}/vendor/orders`);
+    await expect(page.getByText('Order #VO-PENDING')).toBeVisible();
+    await expect(page.getByText('Order #VO-ACCEPTED')).toBeVisible();
+    await expect(page.getByText('Order #VO-FULFIL')).toBeVisible();
+    await expect(page.getByText('Order #VO-DONE')).toBeVisible();
+
+    // PENDING_VENDOR_ACCEPTANCE -> Accept Order & Reject visible
+    await expect(page.getByRole('button', { name: 'Accept Order' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Reject' })).toHaveCount(1);
+
+    // ACCEPTED -> Mark Preparing calls /fulfilment (not /prepare)
+    await page.getByRole('button', { name: 'Mark Preparing' }).click();
+    expect(calledActions).toContain('POST /api/v1/vendor/orders/ord-accepted/fulfilment');
+    expect(calledActions.some((a) => a.includes('/prepare'))).toBe(false);
+
+    // IN_FULFILMENT -> Mark Completed visible and calls /complete
+    await page.getByRole('button', { name: 'Mark Completed' }).nth(1).click();
+    expect(calledActions).toContain('POST /api/v1/vendor/orders/ord-fulfilment/complete');
+  });
 });

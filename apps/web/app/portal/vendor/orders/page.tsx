@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import PageHeader from "@/components/ui/PageHeader";
 import VendorPortalGuard from "@/components/vendor/VendorPortalGuard";
 import { getApiUrl } from "@/utils/api";
-import { buildAuthHeaders } from "@/utils/auth";
+import { buildAuthHeaders, getCurrentUser } from "@/utils/auth";
 
 export default function VendorOrdersPage() {
   const apiBase = getApiUrl();
@@ -13,12 +13,20 @@ export default function VendorOrdersPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const currentUser = typeof window !== "undefined" ? getCurrentUser() : null;
+  const canVendorPerm = (perm: string) => {
+    if (!currentUser) return true;
+    if (currentUser.isVendorOwner) return true;
+    const perms = currentUser.vendorPermissions || [];
+    return perms.includes("*") || perms.includes("vendor.*") || perms.includes(perm);
+  };
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch(`${apiBase}/api/v1/vendor/orders`, {
         headers: buildAuthHeaders(),
+        credentials: "include",
       });
       if (!res.ok) throw new Error("Failed to load procurement orders");
       const data = await res.json();
@@ -37,7 +45,7 @@ export default function VendorOrdersPage() {
 
   const transitionOrder = async (
     orderId: string,
-    action: "accept" | "reject" | "prepare" | "dispatch" | "complete",
+    action: "accept" | "reject" | "fulfilment" | "complete" | "cancel",
   ) => {
     setBusy(true);
     setError("");
@@ -46,7 +54,9 @@ export default function VendorOrdersPage() {
       const body =
         action === "reject"
           ? JSON.stringify({ reason: "Rejected by vendor via dashboard" })
-          : JSON.stringify({});
+          : action === "cancel"
+            ? JSON.stringify({ reason: "Cancelled by vendor via dashboard" })
+            : JSON.stringify({});
       const res = await fetch(
         `${apiBase}/api/v1/vendor/orders/${orderId}/${action}`,
         {
@@ -55,6 +65,7 @@ export default function VendorOrdersPage() {
             ...buildAuthHeaders(),
             "Content-Type": "application/json",
           },
+          credentials: "include",
           body,
         },
       );
@@ -118,56 +129,77 @@ export default function VendorOrdersPage() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  {order.status === "PENDING_ACCEPTANCE" ? (
+                  {order.status === "PENDING_VENDOR_ACCEPTANCE" ? (
+                    <>
+                      {canVendorPerm("vendor.orders.accept") && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => transitionOrder(order.id, "accept")}
+                          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                        >
+                          Accept Order
+                        </button>
+                      )}
+                      {canVendorPerm("vendor.orders.reject") && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => transitionOrder(order.id, "reject")}
+                          className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      )}
+                    </>
+                  ) : null}
+                  {order.status === "ACCEPTED" && canVendorPerm("vendor.orders.update") ? (
                     <>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => transitionOrder(order.id, "accept")}
-                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                        onClick={() => transitionOrder(order.id, "fulfilment")}
+                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                       >
-                        Accept Order
+                        Mark Preparing
                       </button>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => transitionOrder(order.id, "reject")}
-                        className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                        onClick={() => transitionOrder(order.id, "complete")}
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                       >
-                        Reject
+                        Mark Completed
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => transitionOrder(order.id, "cancel")}
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Cancel Order
                       </button>
                     </>
                   ) : null}
-                  {order.status === "ACCEPTED" ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => transitionOrder(order.id, "prepare")}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-                    >
-                      Mark Preparing
-                    </button>
-                  ) : null}
-                  {order.status === "PREPARING" ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => transitionOrder(order.id, "dispatch")}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-                    >
-                      Mark Dispatched
-                    </button>
-                  ) : null}
-                  {order.status === "DISPATCHED" ||
-                  order.status === "READY_FOR_PICKUP" ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => transitionOrder(order.id, "complete")}
-                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
-                    >
-                      Mark Completed
-                    </button>
+                  {order.status === "IN_FULFILMENT" && canVendorPerm("vendor.orders.update") ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => transitionOrder(order.id, "complete")}
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        Mark Completed
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => transitionOrder(order.id, "cancel")}
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Cancel Order
+                      </button>
+                    </>
                   ) : null}
                 </div>
               </div>

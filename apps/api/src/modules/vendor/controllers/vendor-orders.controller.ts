@@ -132,6 +132,7 @@ export class VendorOrdersController {
   }
 
   @Post(':orderId/cancel')
+  @RequireVendorPermission('vendor.orders.update')
   async cancelOrder(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('orderId') orderId: string,
@@ -147,6 +148,7 @@ export class VendorOrdersController {
 
   @Post(':orderId/fulfilment')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.orders.update')
   async startFulfilment(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('orderId') orderId: string,
@@ -162,6 +164,7 @@ export class VendorOrdersController {
 
   @Post(':orderId/complete')
   @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.orders.update')
   async completeOrder(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('orderId') orderId: string,
