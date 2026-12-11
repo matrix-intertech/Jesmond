@@ -2,6 +2,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNotEmpty,
@@ -16,6 +17,7 @@ import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   VendorOrderStatus,
+  VendorProcurementPaymentStatus,
   VendorRelationshipStatus,
 } from '@prisma/client';
 
@@ -194,4 +196,39 @@ export class ListVendorOrdersQueryDto {
   @IsOptional()
   @IsString()
   limit?: string;
+
+  @ApiPropertyOptional({ enum: VendorProcurementPaymentStatus })
+  @IsOptional()
+  @IsEnum(VendorProcurementPaymentStatus)
+  paymentStatus?: VendorProcurementPaymentStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  @Type(() => Boolean)
+  isCreditOrder?: boolean;
+}
+
+export class UpdateVendorOrderPaymentStatusDto {
+  @ApiProperty({ enum: VendorProcurementPaymentStatus })
+  @IsEnum(VendorProcurementPaymentStatus)
+  paymentStatus!: VendorProcurementPaymentStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
+export class UpdateVendorOrderCreditDto {
+  @ApiProperty()
+  @IsBoolean()
+  isCreditOrder!: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
 }

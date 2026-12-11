@@ -116,7 +116,9 @@ model User {
   rejectedVendorOrders            VendorOrder[]                     @relation("VendorOrderRejector")
   cancelledVendorOrders           VendorOrder[]                     @relation("VendorOrderCanceller")
   completedVendorOrders           VendorOrder[]                     @relation("VendorOrderCompleter")
+  updatedVendorOrderPayments      VendorOrder[]                     @relation("VendorOrderPaymentUpdater")
   vendorOrderStatusChanges        VendorOrderStatusHistory[]        @relation("VendorOrderStatusActor")
+  vendorOrderPaymentAudits        VendorOrderPaymentAudit[]         @relation("VendorOrderPaymentAuditActor")
   createdVendorRfqs               VendorRfq[]                       @relation("VendorRfqCreator")
   uploadedVendorRfqAttachments    VendorRfqAttachment[]             @relation("VendorRfqAttachmentUploader")
   vendorRfqStatusChanges          VendorRfqStatusHistory[]          @relation("VendorRfqStatusActor")
@@ -3483,6 +3485,13 @@ enum VendorOrderStatus {
   COMPLETED
 }
 
+enum VendorProcurementPaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+}
+
 enum VendorStockReservationStatus {
   ACTIVE
   RELEASED
@@ -3566,6 +3575,8 @@ model VendorOrder {
   quotation                 VendorQuotation?      @relation("OrderFromQuotation", fields: [quotationId], references: [id], onDelete: SetNull)
   usedFirstOrderAllowance   Boolean               @default(false)
   status                    VendorOrderStatus     @default(PENDING_VENDOR_ACCEPTANCE)
+  paymentStatus             VendorProcurementPaymentStatus @default(UNPAID)
+  isCreditOrder             Boolean               @default(false)
   currency                  String                @default("AUD") @db.VarChar(3)
   subtotalMinor             Int
   totalMinor                Int
@@ -3583,16 +3594,20 @@ model VendorOrder {
   cancelledByUser           User?                 @relation("VendorOrderCanceller", fields: [cancelledByUserId], references: [id], onDelete: SetNull)
   completedByUserId         String?
   completedByUser           User?                 @relation("VendorOrderCompleter", fields: [completedByUserId], references: [id], onDelete: SetNull)
+  paymentUpdatedByUserId    String?
+  paymentUpdatedByUser      User?                 @relation("VendorOrderPaymentUpdater", fields: [paymentUpdatedByUserId], references: [id], onDelete: SetNull)
   acceptedAt                DateTime?
   rejectedAt                DateTime?
   cancelledAt               DateTime?
   inFulfilmentAt            DateTime?
   completedAt               DateTime?
+  paymentUpdatedAt          DateTime?
   createdAt                 DateTime              @default(now())
   updatedAt                 DateTime              @updatedAt
 
   items                     VendorOrderItem[]
   statusHistory             VendorOrderStatusHistory[]
+  paymentAuditHistory       VendorOrderPaymentAudit[]
   reservations              VendorStockReservation[]
   consumedAllowance         VendorFirstOrderAllowance? @relation("FirstOrderAllowanceConsumed")
   payments                  VendorOrderPayment[]
@@ -3608,6 +3623,23 @@ model VendorOrder {
   @@index([profileId, status, createdAt(sort: Desc)])
   @@index([locationId])
   @@index([relationshipId])
+}
+
+model VendorOrderPaymentAudit {
+  id                    String                         @id @default(uuid())
+  orderId               String
+  order                 VendorOrder                    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  previousPaymentStatus VendorProcurementPaymentStatus?
+  newPaymentStatus      VendorProcurementPaymentStatus
+  previousIsCreditOrder Boolean?
+  newIsCreditOrder      Boolean?
+  reason                String?
+  actorUserId           String
+  actorUser             User                           @relation("VendorOrderPaymentAuditActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt             DateTime                       @default(now())
+
+  @@index([orderId, createdAt(sort: Desc)])
+  @@index([actorUserId])
 }
 
 model VendorOrderItem {

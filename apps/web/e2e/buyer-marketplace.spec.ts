@@ -1839,12 +1839,51 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
         });
         return;
       }
-      if (url.match(/\/vendor\/orders\/[^/]+\/(accept|reject|fulfilment|complete|cancel)/)) {
+      if (url.match(/\/vendor\/orders\/[^/]+\/(accept|reject|fulfilment|complete|cancel|payment-status|credit-order)/)) {
         calledActions.push(`${req.method()} ${new URL(url).pathname}`);
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({ ok: true }),
+        });
+        return;
+      }
+      if (url.match(/\/vendor\/orders\/ord-completed$/) && req.method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: 'ord-completed',
+            orderNumber: 'VO-DONE',
+            status: 'COMPLETED',
+            paymentStatus: 'UNPAID',
+            isCreditOrder: true,
+            currency: 'AUD',
+            totalMinor: 8000,
+            buyerOrganization: { name: 'Buyer D' },
+            invoices: [
+              {
+                id: 'inv-1',
+                invoiceNumber: 'INV-2026-001',
+                status: 'SUBMITTED',
+                dueDate: '2026-12-30T00:00:00Z',
+                totalMinor: 8000,
+              },
+            ],
+            payments: [],
+            paymentAuditHistory: [
+              {
+                id: 'aud-1',
+                previousPaymentStatus: null,
+                newPaymentStatus: 'UNPAID',
+                previousIsCreditOrder: false,
+                newIsCreditOrder: true,
+                reason: '30-day credit terms',
+                createdAt: '2026-12-11T00:00:00Z',
+                actorUser: { firstName: 'Demo', lastName: 'Vendor', email: 'demo-vendor@jesmond.demo' },
+              },
+            ],
+          }),
         });
         return;
       }
@@ -1858,6 +1897,8 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
                 id: 'ord-pending',
                 orderNumber: 'VO-PENDING',
                 status: 'PENDING_VENDOR_ACCEPTANCE',
+                paymentStatus: 'UNPAID',
+                isCreditOrder: false,
                 currency: 'AUD',
                 totalMinor: 5000,
                 buyerOrganization: { name: 'Buyer A' },
@@ -1866,6 +1907,8 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
                 id: 'ord-accepted',
                 orderNumber: 'VO-ACCEPTED',
                 status: 'ACCEPTED',
+                paymentStatus: 'PARTIALLY_PAID',
+                isCreditOrder: false,
                 currency: 'AUD',
                 totalMinor: 6000,
                 buyerOrganization: { name: 'Buyer B' },
@@ -1874,6 +1917,8 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
                 id: 'ord-fulfilment',
                 orderNumber: 'VO-FULFIL',
                 status: 'IN_FULFILMENT',
+                paymentStatus: 'OVERDUE',
+                isCreditOrder: true,
                 currency: 'AUD',
                 totalMinor: 7000,
                 buyerOrganization: { name: 'Buyer C' },
@@ -1882,9 +1927,21 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
                 id: 'ord-completed',
                 orderNumber: 'VO-DONE',
                 status: 'COMPLETED',
+                paymentStatus: 'UNPAID',
+                isCreditOrder: true,
                 currency: 'AUD',
                 totalMinor: 8000,
                 buyerOrganization: { name: 'Buyer D' },
+                invoices: [
+                  {
+                    id: 'inv-1',
+                    invoiceNumber: 'INV-2026-001',
+                    status: 'SUBMITTED',
+                    dueDate: '2026-12-30T00:00:00Z',
+                    totalMinor: 8000,
+                  },
+                ],
+                payments: [],
               },
             ],
           }),
@@ -1916,5 +1973,26 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     // IN_FULFILMENT -> Mark Completed visible and calls /complete
     await page.getByRole('button', { name: 'Mark Completed' }).nth(1).click();
     expect(calledActions).toContain('POST /api/v1/vendor/orders/ord-fulfilment/complete');
+
+    // Payment Status & Credit Order badges visible across all stages
+    await expect(page.getByTestId('order-payment-badge-ord-completed')).toContainText('Unpaid');
+    await expect(page.getByTestId('order-credit-badge-ord-completed')).toContainText('Credit Order');
+    await expect(page.getByTestId('order-credit-badge-ord-pending')).toContainText('Non-Credit Order');
+
+    // Update Payment Status on COMPLETED order -> PATCH /payment-status
+    await page.getByLabel('Payment status for VO-DONE').selectOption('PAID');
+    await page.getByRole('button', { name: 'Update Payment' }).nth(3).click();
+    expect(calledActions).toContain('PATCH /api/v1/vendor/orders/ord-completed/payment-status');
+
+    // Toggle Credit Order -> PATCH /credit-order
+    await page.getByRole('button', { name: 'Mark Credit Order' }).first().click();
+    expect(calledActions).toContain('PATCH /api/v1/vendor/orders/ord-pending/credit-order');
+
+    // Order Details modal shows payment, credit, invoice due date, and audit history
+    await page.getByRole('button', { name: 'Order Details' }).nth(3).click();
+    await expect(page.getByTestId('vendor-order-detail-modal')).toBeVisible();
+    await expect(page.getByTestId('vendor-order-detail-modal')).toContainText('INV-2026-001');
+    await expect(page.getByTestId('vendor-order-detail-modal')).toContainText('30-day credit terms');
+    await page.getByTestId('vendor-order-detail-modal').getByRole('button', { name: 'Close' }).click();
   });
 });

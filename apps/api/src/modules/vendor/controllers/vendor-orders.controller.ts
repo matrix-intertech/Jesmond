@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   Request,
@@ -30,6 +31,8 @@ import {
   ListVendorOrdersQueryDto,
   RejectVendorOrderDto,
   UpdateOrderFulfilmentDto,
+  UpdateVendorOrderCreditDto,
+  UpdateVendorOrderPaymentStatusDto,
 } from '../dto/vendor-procurement.dto';
 import { AuthenticatedOrgUser } from '../services/vendor-onboarding.service';
 import { VendorOrdersService } from '../services/vendor-orders.service';
@@ -171,6 +174,36 @@ export class VendorOrdersController {
     @Body() dto: CompleteVendorOrderDto,
   ) {
     return this.ordersService.completeOrder(
+      req.user,
+      req.vendorAccount.id,
+      orderId,
+      dto,
+    );
+  }
+
+  @Patch(':orderId/payment-status')
+  @RequireVendorPermission('vendor.orders.payment.update')
+  async updatePaymentStatus(
+    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Param('orderId') orderId: string,
+    @Body() dto: UpdateVendorOrderPaymentStatusDto,
+  ) {
+    return this.ordersService.updatePaymentStatus(
+      req.user,
+      req.vendorAccount.id,
+      orderId,
+      dto,
+    );
+  }
+
+  @Patch(':orderId/credit-order')
+  @RequireVendorPermission('vendor.orders.credit.update')
+  async updateCreditOrder(
+    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Param('orderId') orderId: string,
+    @Body() dto: UpdateVendorOrderCreditDto,
+  ) {
+    return this.ordersService.updateCreditOrder(
       req.user,
       req.vendorAccount.id,
       orderId,

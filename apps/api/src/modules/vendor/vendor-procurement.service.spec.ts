@@ -11,6 +11,7 @@ import {
   VendorOfferingType,
   VendorOrderStatus,
   VendorPricingModel,
+  VendorProcurementPaymentStatus,
   VendorRelationshipStatus,
   VendorStockMovementType,
   VendorStockReservationStatus,
@@ -736,6 +737,130 @@ describe('Vendor Phase 3 — Relationships, Allowances, Orders & Reservations', 
       await expect(
         ordersService.completeOrder(vendorAdminUser, vendorAccountId, orderId, {}),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('updatePaymentStatus updates payment status on COMPLETED order, records audit history, and enforces transition/ownership rules', async () => {
+      prisma.vendorOrderPaymentAudit = { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) };
+      prisma.vendorBusinessProfile.findUnique.mockResolvedValue({
+        id: profileId,
+        deletedAt: null,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+        categories: [],
+        locations: [],
+      });
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        vendorAccountId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.COMPLETED,
+        paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+        isCreditOrder: true,
+        totalMinor: 10000,
+      });
+      prisma.vendorOrder.update.mockResolvedValueOnce({
+        id: orderId,
+        status: VendorOrderStatus.COMPLETED,
+        paymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+        isCreditOrder: true,
+        totalMinor: 10000,
+      });
+
+      const updated = await ordersService.updatePaymentStatus(
+        vendorAdminUser,
+        vendorAccountId,
+        orderId,
+        {
+          paymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+          reason: 'Deposit received',
+        },
+      );
+
+      expect(updated.paymentStatus).toBe(VendorProcurementPaymentStatus.PARTIALLY_PAID);
+      expect(updated.status).toBe(VendorOrderStatus.COMPLETED);
+      expect(updated.totalMinor).toBe(10000);
+      expect(prisma.vendorOrderPaymentAudit.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId,
+          previousPaymentStatus: VendorProcurementPaymentStatus.UNPAID,
+          newPaymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+          actorUserId: vendorAdminUser.id,
+          reason: 'Deposit received',
+        }),
+      });
+
+      // Invalid transition PAID -> OVERDUE
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        vendorAccountId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.COMPLETED,
+        paymentStatus: VendorProcurementPaymentStatus.PAID,
+        isCreditOrder: false,
+      });
+      await expect(
+        ordersService.updatePaymentStatus(vendorAdminUser, vendorAccountId, orderId, {
+          paymentStatus: VendorProcurementPaymentStatus.OVERDUE,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Cross-vendor isolation
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        vendorAccountId: otherVendorAccountId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.ACCEPTED,
+        paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+      });
+      await expect(
+        ordersService.updatePaymentStatus(vendorAdminUser, vendorAccountId, orderId, {
+          paymentStatus: VendorProcurementPaymentStatus.PAID,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('updateCreditOrder persists Credit Order designation and records audit history', async () => {
+      prisma.vendorOrderPaymentAudit = { create: jest.fn().mockResolvedValue({ id: 'audit-2' }) };
+      prisma.vendorBusinessProfile.findUnique.mockResolvedValue({
+        id: profileId,
+        deletedAt: null,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+        categories: [],
+        locations: [],
+      });
+      prisma.vendorOrder.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        vendorAccountId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.ACCEPTED,
+        paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+        isCreditOrder: false,
+      });
+      prisma.vendorOrder.update.mockResolvedValueOnce({
+        id: orderId,
+        isCreditOrder: true,
+        paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+      });
+
+      const res = await ordersService.updateCreditOrder(
+        vendorAdminUser,
+        vendorAccountId,
+        orderId,
+        { isCreditOrder: true, reason: 'Approved 30-day credit' },
+      );
+
+      expect(res.isCreditOrder).toBe(true);
+      expect(prisma.vendorOrderPaymentAudit.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderId,
+          previousIsCreditOrder: false,
+          newIsCreditOrder: true,
+          actorUserId: vendorAdminUser.id,
+        }),
+      });
     });
   });
 });

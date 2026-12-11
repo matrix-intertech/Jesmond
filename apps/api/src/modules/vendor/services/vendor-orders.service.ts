@@ -17,6 +17,7 @@ import {
   VendorOfferingType,
   VendorOrderStatus,
   VendorPricingModel,
+  VendorProcurementPaymentStatus,
 } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -28,6 +29,8 @@ import {
   ListVendorOrdersQueryDto,
   RejectVendorOrderDto,
   UpdateOrderFulfilmentDto,
+  UpdateVendorOrderCreditDto,
+  UpdateVendorOrderPaymentStatusDto,
 } from '../dto/vendor-procurement.dto';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
@@ -671,6 +674,10 @@ export class VendorOrdersService {
     const where: Prisma.VendorOrderWhereInput = {
       vendorAccountId,
       ...(query.status ? { status: query.status } : {}),
+      ...(query.paymentStatus ? { paymentStatus: query.paymentStatus } : {}),
+      ...(typeof query.isCreditOrder === 'boolean'
+        ? { isCreditOrder: query.isCreditOrder }
+        : {}),
       ...(query.profileId ? { profileId: query.profileId } : {}),
       ...locationFilter,
     };
@@ -686,6 +693,31 @@ export class VendorOrdersService {
           profile: { select: { id: true, name: true } },
           location: { select: { id: true, name: true } },
           items: true,
+          invoices: {
+            where: { status: { not: 'CANCELLED' } },
+            select: {
+              id: true,
+              invoiceNumber: true,
+              status: true,
+              dueDate: true,
+              totalMinor: true,
+            },
+            orderBy: { invoiceDate: 'desc' },
+            take: 1,
+          },
+          payments: {
+            where: { status: 'CONFIRMED' },
+            select: { id: true, amountMinor: true },
+          },
+          paymentAuditHistory: {
+            orderBy: { createdAt: 'desc' },
+            take: 5,
+            include: {
+              actorUser: {
+                select: { id: true, firstName: true, lastName: true, email: true },
+              },
+            },
+          },
         },
       }),
       this.prisma.vendorOrder.count({ where }),
@@ -712,10 +744,34 @@ export class VendorOrdersService {
       include: {
         items: true,
         statusHistory: { orderBy: { createdAt: 'desc' } },
+        paymentAuditHistory: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            actorUser: {
+              select: { id: true, firstName: true, lastName: true, email: true },
+            },
+          },
+        },
         reservations: true,
         buyerOrganization: { select: { id: true, name: true, abn: true } },
         profile: { select: { id: true, name: true, slug: true } },
         location: { select: { id: true, name: true } },
+        invoices: {
+          where: { status: { not: 'CANCELLED' } },
+          select: {
+            id: true,
+            invoiceNumber: true,
+            status: true,
+            dueDate: true,
+            totalMinor: true,
+          },
+          orderBy: { invoiceDate: 'desc' },
+          take: 1,
+        },
+        payments: {
+          where: { status: 'CONFIRMED' },
+          select: { id: true, amountMinor: true },
+        },
       },
     });
     if (!order) {
@@ -1317,5 +1373,178 @@ export class VendorOrdersService {
     });
 
     return order;
+  }
+
+  async updatePaymentStatus(
+    user: AuthenticatedOrgUser,
+    vendorAccountId: string,
+    orderId: string,
+    dto: UpdateVendorOrderPaymentStatusDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorOrder" WHERE id = ${orderId} FOR UPDATE`;
+      }
+      const order = await tx.vendorOrder.findUnique({ where: { id: orderId } });
+      if (!order) {
+        throw new NotFoundException('Procurement order not found.');
+      }
+      if (order.vendorAccountId !== vendorAccountId) {
+        throw new ForbiddenException(
+          'You do not have access to this procurement order.',
+        );
+      }
+
+      await this.accessService.assertStaffHasProfileAccess(
+        order.profileId,
+        user,
+        { locationId: order.locationId ?? undefined },
+      );
+
+      if (
+        order.status === VendorOrderStatus.REJECTED ||
+        order.status === VendorOrderStatus.CANCELLED
+      ) {
+        throw new BadRequestException(
+          `Cannot update payment status for ${order.status} order.`,
+        );
+      }
+
+      if (order.paymentStatus === dto.paymentStatus) {
+        throw new BadRequestException(
+          `Order payment status is already ${dto.paymentStatus}.`,
+        );
+      }
+
+      if (
+        order.paymentStatus === VendorProcurementPaymentStatus.PAID &&
+        dto.paymentStatus === VendorProcurementPaymentStatus.OVERDUE
+      ) {
+        throw new BadRequestException(
+          'A PAID order cannot transition directly to OVERDUE.',
+        );
+      }
+
+      const now = new Date();
+      const saved = await tx.vendorOrder.update({
+        where: { id: order.id },
+        data: {
+          paymentStatus: dto.paymentStatus,
+          paymentUpdatedByUserId: user.id,
+          paymentUpdatedAt: now,
+        },
+      });
+
+      await tx.vendorOrderPaymentAudit.create({
+        data: {
+          orderId: order.id,
+          previousPaymentStatus: order.paymentStatus,
+          newPaymentStatus: dto.paymentStatus,
+          previousIsCreditOrder: order.isCreditOrder,
+          newIsCreditOrder: order.isCreditOrder,
+          reason: dto.reason?.trim() || null,
+          actorUserId: user.id,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          actorType: ActorType.USER,
+          action: 'vendor.order.payment_status_updated',
+          resourceType: 'VendorOrder',
+          resourceId: order.id,
+          changes: {
+            previousPaymentStatus: order.paymentStatus,
+            newPaymentStatus: dto.paymentStatus,
+            reason: dto.reason?.trim() || null,
+          },
+        },
+      });
+
+      return saved;
+    });
+  }
+
+  async updateCreditOrder(
+    user: AuthenticatedOrgUser,
+    vendorAccountId: string,
+    orderId: string,
+    dto: UpdateVendorOrderCreditDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorOrder" WHERE id = ${orderId} FOR UPDATE`;
+      }
+      const order = await tx.vendorOrder.findUnique({ where: { id: orderId } });
+      if (!order) {
+        throw new NotFoundException('Procurement order not found.');
+      }
+      if (order.vendorAccountId !== vendorAccountId) {
+        throw new ForbiddenException(
+          'You do not have access to this procurement order.',
+        );
+      }
+
+      await this.accessService.assertStaffHasProfileAccess(
+        order.profileId,
+        user,
+        { locationId: order.locationId ?? undefined },
+      );
+
+      if (
+        order.status === VendorOrderStatus.REJECTED ||
+        order.status === VendorOrderStatus.CANCELLED
+      ) {
+        throw new BadRequestException(
+          `Cannot update credit designation for ${order.status} order.`,
+        );
+      }
+
+      if (order.isCreditOrder === dto.isCreditOrder) {
+        throw new BadRequestException(
+          `Order credit designation is already ${dto.isCreditOrder ? 'Credit Order' : 'Non-Credit Order'}.`,
+        );
+      }
+
+      const now = new Date();
+      const saved = await tx.vendorOrder.update({
+        where: { id: order.id },
+        data: {
+          isCreditOrder: dto.isCreditOrder,
+          paymentUpdatedByUserId: user.id,
+          paymentUpdatedAt: now,
+        },
+      });
+
+      await tx.vendorOrderPaymentAudit.create({
+        data: {
+          orderId: order.id,
+          previousPaymentStatus: order.paymentStatus,
+          newPaymentStatus: order.paymentStatus,
+          previousIsCreditOrder: order.isCreditOrder,
+          newIsCreditOrder: dto.isCreditOrder,
+          reason: dto.reason?.trim() || null,
+          actorUserId: user.id,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          actorType: ActorType.USER,
+          action: 'vendor.order.credit_designation_updated',
+          resourceType: 'VendorOrder',
+          resourceId: order.id,
+          changes: {
+            previousIsCreditOrder: order.isCreditOrder,
+            newIsCreditOrder: dto.isCreditOrder,
+            reason: dto.reason?.trim() || null,
+          },
+        },
+      });
+
+      return saved;
+    });
   }
 }
