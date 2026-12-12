@@ -1427,4 +1427,228 @@ describe('VendorInvoicesService', () => {
     expect(invB?.balanceDueMinor).toBe(0);
     expect(invB?.paymentStatus).toBe(VendorProcurementPaymentStatus.PAID);
   });
+
+  it('recordDirectInvoicePayment records remaining payment on partially paid invoice, transitions to PAID, and leaves pending buyer payments untouched', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.update = jest.fn().mockResolvedValue({});
+    prisma.vendorOrderPayment = {
+      findMany: jest.fn().mockResolvedValue([]),
+      create: jest.fn().mockResolvedValue({
+        id: 'pay-rem-2',
+        invoiceId: 'inv-part-1',
+        amountMinor: 6250,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.CONFIRMED,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        paymentSource: VendorPaymentSource.VENDOR_DIRECT,
+        externalReference: 'EFT-REM-2',
+        paidAt: new Date('2026-12-12T00:00:00Z'),
+      }),
+      update: jest.fn(),
+    };
+    prisma.vendorOrderPaymentStatusHistory = { create: jest.fn() };
+    prisma.vendorOrderPaymentAudit = { create: jest.fn() };
+
+    prisma.vendorInvoice.findUnique
+      .mockResolvedValueOnce({
+        id: 'inv-part-1',
+        orderId: 'ord-part-1',
+        vendorAccountId: 'va-1',
+      })
+      .mockResolvedValueOnce({
+        id: 'inv-part-1',
+        invoiceNumber: 'INV-2026-00006-HTU0',
+        orderId: 'ord-part-1',
+        vendorAccountId: 'va-1',
+        buyerOrganizationId: 'org-buyer-1',
+        profileId: 'prof-1',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        subtotalMinor: 12500,
+        totalMinor: 12500,
+        invoiceDate: new Date('2026-12-11T00:00:00Z'),
+        dueDate: new Date('2099-01-01T00:00:00Z'),
+        buyerOrganization: { id: 'org-buyer-1', name: 'Buyer', abn: null },
+        profile: { id: 'prof-1', name: 'Profile' },
+        order: {
+          id: 'ord-part-1',
+          orderNumber: 'VO-20261211-8DA4C6',
+          status: VendorOrderStatus.IN_FULFILMENT,
+          profileId: 'prof-1',
+          locationId: 'loc-1',
+          totalMinor: 12500,
+          currency: 'AUD',
+          isCreditOrder: true,
+          paymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+          invoices: [{ id: 'inv-part-1', status: VendorInvoiceStatus.SUBMITTED }],
+          payments: [
+            {
+              id: 'pay-first-1',
+              invoiceId: 'inv-part-1',
+              amountMinor: 6250,
+              currency: 'AUD',
+              status: VendorOrderPaymentStatus.CONFIRMED,
+              paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+              paymentSource: VendorPaymentSource.VENDOR_DIRECT,
+              paidAt: new Date('2026-12-11T00:00:00Z'),
+            },
+          ],
+          refunds: [],
+        },
+      });
+
+    prisma.vendorOrder.findUnique.mockResolvedValue({
+      id: 'ord-part-1',
+      status: VendorOrderStatus.IN_FULFILMENT,
+      currency: 'AUD',
+      totalMinor: 12500,
+      paymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+      isCreditOrder: true,
+      payments: [
+        { id: 'pay-first-1', amountMinor: 6250, currency: 'AUD' },
+        { id: 'pay-rem-2', amountMinor: 6250, currency: 'AUD' },
+      ],
+      refunds: [],
+      invoices: [
+        {
+          id: 'inv-part-1',
+          status: VendorInvoiceStatus.SUBMITTED,
+          totalMinor: 12500,
+          dueDate: new Date('2099-01-01T00:00:00Z'),
+        },
+      ],
+    });
+
+    const mockNotifications: any = {
+      notifyOrganizationAdmins: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new VendorInvoicesService(
+      prisma,
+      undefined,
+      mockNotifications,
+    );
+
+    const updated = await service.recordDirectInvoicePayment(
+      vendorUser,
+      'inv-part-1',
+      {
+        amountMinor: 6250,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        paymentReference: 'EFT-REM-2',
+        paymentDate: '2026-12-12T00:00:00Z',
+      },
+    );
+
+    expect(updated.amountPaidMinor).toBe(12500);
+    expect(updated.balanceDueMinor).toBe(0);
+    expect(updated.paymentStatus).toBe(VendorProcurementPaymentStatus.PAID);
+    expect(updated.effectiveStatus).toBe(VendorInvoiceStatus.PAID);
+    expect(prisma.vendorOrderPayment.update).not.toHaveBeenCalled();
+    expect(prisma.vendorOrder.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          paymentStatus: VendorProcurementPaymentStatus.PAID,
+          isCreditOrder: false,
+        }),
+      }),
+    );
+    expect(mockNotifications.notifyOrganizationAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'VENDOR_INVOICE_PAID',
+        idempotencyPrefix: 'vendor-inv-paid:inv-part-1',
+      }),
+    );
+  });
+
+  it('recordDirectInvoicePayment rejects zero/negative amounts, overpayments, and non-approved vendors', async () => {
+    const prisma = makePrisma();
+    const service = new VendorInvoicesService(prisma);
+
+    await expect(
+      service.recordDirectInvoicePayment(vendorUser, 'inv-1', { amountMinor: 0 }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      service.recordDirectInvoicePayment(vendorUser, 'inv-1', { amountMinor: -50 }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    // Overpayment against invoice outstanding balance
+    prisma.vendorInvoice.findUnique
+      .mockResolvedValueOnce({
+        id: 'inv-1',
+        orderId: 'ord-1',
+        vendorAccountId: 'va-1',
+      })
+      .mockResolvedValueOnce({
+        id: 'inv-1',
+        invoiceNumber: 'INV-1',
+        orderId: 'ord-1',
+        vendorAccountId: 'va-1',
+        buyerOrganizationId: 'org-buyer-1',
+        profileId: 'prof-1',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        subtotalMinor: 12500,
+        totalMinor: 12500,
+        dueDate: new Date('2099-01-01T00:00:00Z'),
+        order: {
+          id: 'ord-1',
+          orderNumber: 'VO-1',
+          status: VendorOrderStatus.IN_FULFILMENT,
+          profileId: 'prof-1',
+          locationId: null,
+          totalMinor: 25000,
+          currency: 'AUD',
+          invoices: [{ id: 'inv-1', status: VendorInvoiceStatus.SUBMITTED }],
+          payments: [
+            {
+              id: 'p-1',
+              invoiceId: 'inv-1',
+              amountMinor: 6250,
+              currency: 'AUD',
+              status: VendorOrderPaymentStatus.CONFIRMED,
+            },
+          ],
+          refunds: [],
+        },
+      });
+
+    await expect(
+      service.recordDirectInvoicePayment(vendorUser, 'inv-1', { amountMinor: 7000 }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    // Non-approved vendor rejected
+    prisma.vendorAccount.findUnique.mockResolvedValueOnce({
+      id: 'va-1',
+      status: VendorAccountStatus.PENDING_VERIFICATION,
+    });
+    await expect(
+      service.recordDirectInvoicePayment(vendorUser, 'inv-1', { amountMinor: 1000 }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('listEligibleOrders keeps order with existing fully paid invoice eligible if uninvoiced balance remains', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.findMany.mockResolvedValue([
+      {
+        id: 'ord-split-paid',
+        orderNumber: 'VO-20261211-8DA4C6',
+        status: VendorOrderStatus.IN_FULFILMENT,
+        currency: 'AUD',
+        subtotalMinor: 25000,
+        totalMinor: 25000,
+        createdAt: new Date('2026-12-11T00:00:00Z'),
+        buyerOrganization: { id: 'org-buyer-1', name: 'Buyer Pty Ltd' },
+        invoices: [{ id: 'inv-1', totalMinor: 12500 }],
+        payments: [{ amountMinor: 12500, currency: 'AUD' }],
+        refunds: [],
+      },
+    ]);
+
+    const service = new VendorInvoicesService(prisma);
+    const eligible = await service.listEligibleOrders(vendorUser);
+    expect(eligible.items).toHaveLength(1);
+    expect(eligible.items[0].remainingInvoicableMinor).toBe(12500);
+    expect(eligible.items[0].invoicedMinor).toBe(12500);
+  });
 });

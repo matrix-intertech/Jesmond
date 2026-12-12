@@ -200,6 +200,17 @@ export default function VendorInvoicesPage() {
   );
   const [confirmDirectPayment, setConfirmDirectPayment] = useState(false);
 
+  // Record Payment modal (for existing unpaid / partially paid invoices)
+  const [recordingPaymentInvoice, setRecordingPaymentInvoice] =
+    useState<VendorInvoiceRow | null>(null);
+  const [recordPayAmountInput, setRecordPayAmountInput] = useState("");
+  const [recordPayMethod, setRecordPayMethod] = useState("BANK_TRANSFER");
+  const [recordPayReference, setRecordPayReference] = useState("");
+  const [recordPayDate, setRecordPayDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+  const [recordPayError, setRecordPayError] = useState("");
+
   const selectedOrder =
     eligibleOrders.find((o) => o.id === selectedOrderId) || null;
   const selectedOrderCurrency = selectedOrder?.currency || "AUD";
@@ -465,6 +476,83 @@ export default function VendorInvoicesPage() {
       await loadInvoices();
     } catch (err: any) {
       setError(err?.message || "Unable to submit invoice");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openRecordPaymentModal = (inv: VendorInvoiceRow) => {
+    setRecordingPaymentInvoice(inv);
+    setRecordPayAmountInput(
+      formatMinorInput(inv.balanceDueMinor, inv.currency),
+    );
+    setRecordPayMethod("BANK_TRANSFER");
+    setRecordPayReference("");
+    setRecordPayDate(new Date().toISOString().slice(0, 10));
+    setRecordPayError("");
+    setError("");
+    setMessage("");
+  };
+
+  const parsedRecordPayment = recordingPaymentInvoice
+    ? parseCurrencyAmountMinor(
+        recordPayAmountInput,
+        recordingPaymentInvoice.balanceDueMinor,
+        recordingPaymentInvoice.currency,
+        { allowZero: false, label: "Amount received" },
+      )
+    : { valid: true, amountMinor: 0, error: "" };
+
+  const handleRecordInvoicePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recordingPaymentInvoice) return;
+    setRecordPayError("");
+
+    if (!parsedRecordPayment.valid) {
+      setRecordPayError(
+        parsedRecordPayment.error || "Enter a valid payment amount.",
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const payload: Record<string, unknown> = {
+        amountMinor: parsedRecordPayment.amountMinor,
+        paymentMethod: recordPayMethod,
+      };
+      if (recordPayReference.trim()) {
+        payload.paymentReference = recordPayReference.trim();
+      }
+      if (recordPayDate) {
+        payload.paymentDate = new Date(
+          `${recordPayDate}T12:00:00.000Z`,
+        ).toISOString();
+      }
+
+      const res = await fetch(
+        `${apiBase}/api/v1/vendor/invoices/${recordingPaymentInvoice.id}/payments`,
+        {
+          method: "POST",
+          headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+          credentials: "include",
+          body: JSON.stringify(payload),
+        },
+      );
+      const json = await res.json().catch((): null => null);
+      if (!res.ok) {
+        throw new Error(json?.message || "Failed to record payment");
+      }
+
+      const invNum = recordingPaymentInvoice.invoiceNumber;
+      const cur = recordingPaymentInvoice.currency;
+      setRecordingPaymentInvoice(null);
+      setMessage(
+        `Recorded ${formatMoney(parsedRecordPayment.amountMinor, cur)} payment on ${invNum}.`,
+      );
+      await loadInvoices();
+    } catch (err: any) {
+      setRecordPayError(err?.message || "Unable to record payment");
     } finally {
       setBusy(false);
     }
@@ -1100,6 +1188,16 @@ export default function VendorInvoicesPage() {
                         >
                           PDF
                         </button>
+                        {inv.status !== "CANCELLED" && inv.balanceDueMinor > 0 && (
+                          <button
+                            type="button"
+                            data-testid={`record-payment-btn-${inv.id}`}
+                            onClick={() => openRecordPaymentModal(inv)}
+                            className="rounded bg-emerald-600 px-2 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Record Payment
+                          </button>
+                        )}
                         {inv.status === "DRAFT" && (
                           <>
                             <button
@@ -1138,6 +1236,190 @@ export default function VendorInvoicesPage() {
             </table>
           )}
         </div>
+
+        {/* Record Payment Modal */}
+        {recordingPaymentInvoice && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+            data-testid="record-invoice-payment-modal"
+          >
+            <form
+              onSubmit={handleRecordInvoicePayment}
+              className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Record Payment — {recordingPaymentInvoice.invoiceNumber}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Order: {recordingPaymentInvoice.order?.orderNumber || "—"} ·{" "}
+                    {recordingPaymentInvoice.buyerOrganization?.name || "Buyer"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRecordingPaymentInvoice(null)}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-4">
+                <div>
+                  <p className="text-[11px] uppercase text-slate-500">Invoice Total</p>
+                  <p className="mt-0.5 font-semibold text-slate-900">
+                    {formatMoney(
+                      recordingPaymentInvoice.totalMinor,
+                      recordingPaymentInvoice.currency,
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] uppercase text-slate-500">Confirmed Paid</p>
+                  <p className="mt-0.5 font-semibold text-emerald-700">
+                    {formatMoney(
+                      recordingPaymentInvoice.amountPaidMinor,
+                      recordingPaymentInvoice.currency,
+                    )}
+                  </p>
+                </div>
+                {(recordingPaymentInvoice.pendingVerificationMinor ?? 0) > 0 && (
+                  <div>
+                    <p className="text-[11px] uppercase text-slate-500">Pending</p>
+                    <p className="mt-0.5 font-semibold text-amber-700">
+                      {formatMoney(
+                        recordingPaymentInvoice.pendingVerificationMinor ?? 0,
+                        recordingPaymentInvoice.currency,
+                      )}
+                    </p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-[11px] uppercase text-slate-500">
+                    Outstanding Balance
+                  </p>
+                  <p className="mt-0.5 font-bold text-indigo-700">
+                    {formatMoney(
+                      recordingPaymentInvoice.balanceDueMinor,
+                      recordingPaymentInvoice.currency,
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {recordPayError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {recordPayError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-600">
+                    Amount Received Now ({recordingPaymentInvoice.currency}) *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    data-testid="record-payment-amount-input"
+                    value={recordPayAmountInput}
+                    onChange={(e) => {
+                      setRecordPayAmountInput(e.target.value);
+                      setRecordPayError("");
+                    }}
+                    className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${
+                      parsedRecordPayment.error
+                        ? "border-red-400"
+                        : "border-slate-300"
+                    }`}
+                  />
+                  {parsedRecordPayment.error ? (
+                    <p className="mt-1 text-xs font-medium text-red-600">
+                      {parsedRecordPayment.error}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Max:{" "}
+                      {formatMoney(
+                        recordingPaymentInvoice.balanceDueMinor,
+                        recordingPaymentInvoice.currency,
+                      )}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-600">
+                    Payment Method *
+                  </label>
+                  <select
+                    data-testid="record-payment-method-select"
+                    value={recordPayMethod}
+                    onChange={(e) => setRecordPayMethod(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="CASH">Cash</option>
+                    <option value="CARD_TERMINAL_OFFLINE">Card Terminal (Offline)</option>
+                    <option value="CHEQUE">Cheque</option>
+                    <option value="UPI">UPI</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-600">
+                    Payment Reference (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    data-testid="record-payment-reference-input"
+                    value={recordPayReference}
+                    onChange={(e) => setRecordPayReference(e.target.value)}
+                    placeholder="e.g. EFT-2026-002"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-600">
+                    Payment Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    data-testid="record-payment-date-input"
+                    value={recordPayDate}
+                    onChange={(e) => setRecordPayDate(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRecordingPaymentInvoice(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || !parsedRecordPayment.valid}
+                  data-testid="submit-record-payment-btn"
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {busy ? "Recording..." : "Confirm & Record Payment"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     </VendorPortalGuard>
   );

@@ -30,6 +30,7 @@ import {
   CreateVendorInvoiceDto,
   ListVendorCreditSalesQueryDto,
   ListVendorInvoicesQueryDto,
+  RecordInvoiceDirectPaymentDto,
   UpdateVendorInvoiceDto,
 } from '../dto/vendor-invoice.dto';
 import { buildVendorInvoicePdfBuffer } from '../utils/invoice-pdf.util';
@@ -518,7 +519,10 @@ export class VendorInvoicesService {
         );
       }
 
-      if (typeof (tx as any).vendorOrderPayment?.findMany === 'function') {
+      if (
+        amountReceivedMinor > 0 &&
+        typeof (tx as any).vendorOrderPayment?.findMany === 'function'
+      ) {
         const existingPayments = await tx.vendorOrderPayment.findMany({
           where: {
             orderId: order.id,
@@ -530,26 +534,16 @@ export class VendorInvoicesService {
               ],
             },
           },
-          select: { amountMinor: true, status: true },
+          select: { amountMinor: true },
         });
-        const confirmedOrderMinor = existingPayments
-          .filter((p) => p.status === VendorOrderPaymentStatus.CONFIRMED)
-          .reduce((sum, p) => sum + p.amountMinor, 0);
-        if (confirmedOrderMinor >= order.totalMinor && order.totalMinor > 0) {
+        const allocatedMinor = existingPayments.reduce(
+          (sum, p) => sum + p.amountMinor,
+          0,
+        );
+        if (allocatedMinor + amountReceivedMinor > order.totalMinor) {
           throw new ConflictException(
-            'Procurement order is already fully paid.',
+            `Payment of ${amountReceivedMinor} exceeds remaining allocatable order balance (${Math.max(0, order.totalMinor - allocatedMinor)}).`,
           );
-        }
-        if (amountReceivedMinor > 0) {
-          const allocatedMinor = existingPayments.reduce(
-            (sum, p) => sum + p.amountMinor,
-            0,
-          );
-          if (allocatedMinor + amountReceivedMinor > order.totalMinor) {
-            throw new ConflictException(
-              `Payment of ${amountReceivedMinor} exceeds remaining allocatable order balance (${Math.max(0, order.totalMinor - allocatedMinor)}).`,
-            );
-          }
         }
       }
 
@@ -1026,9 +1020,7 @@ export class VendorInvoicesService {
           buyerOrganization: order.buyerOrganization,
         };
       })
-      .filter(
-        (o) => o.remainingInvoicableMinor > 0 && o.remainingPayableMinor > 0,
-      );
+      .filter((o) => o.remainingInvoicableMinor > 0);
 
     return { items: eligible, total: eligible.length };
   }
@@ -1170,6 +1162,259 @@ export class VendorInvoicesService {
     });
 
     return this.formatInvoiceSummary(updated);
+  }
+
+  async recordDirectInvoicePayment(
+    user: AuthenticatedOrgUser,
+    invoiceId: string,
+    dto: RecordInvoiceDirectPaymentDto,
+  ) {
+    const { vendorAccountId, vendorAccountStatus } =
+      await this.assertVendorOrgContext(user);
+
+    if (vendorAccountStatus !== VendorAccountStatus.APPROVED) {
+      throw new ForbiddenException(
+        'Vendor account must be APPROVED to record confirmed payments.',
+      );
+    }
+
+    if (!Number.isInteger(dto.amountMinor) || dto.amountMinor <= 0) {
+      throw new BadRequestException(
+        'amountMinor must be a positive integer.',
+      );
+    }
+
+    let paidAt = new Date();
+    if (dto.paymentDate !== undefined) {
+      const parsedPaidAt = new Date(dto.paymentDate);
+      if (Number.isNaN(parsedPaidAt.getTime())) {
+        throw new BadRequestException('Invalid paymentDate');
+      }
+      paidAt = parsedPaidAt;
+    }
+
+    const { updatedInvoice, recordedPayment } = await this.prisma.$transaction(
+      async (tx) => {
+        const preLookup = await tx.vendorInvoice.findUnique({
+          where: { id: invoiceId },
+          select: { id: true, orderId: true, vendorAccountId: true },
+        });
+        if (!preLookup || preLookup.vendorAccountId !== vendorAccountId) {
+          throw new NotFoundException('Invoice not found.');
+        }
+
+        if (typeof (tx as any).$queryRaw === 'function') {
+          await (tx as any).$queryRaw`SELECT id FROM "VendorOrder" WHERE id = ${preLookup.orderId} FOR UPDATE`;
+        }
+
+        const existing = await tx.vendorInvoice.findUnique({
+          where: { id: invoiceId },
+          include: {
+            buyerOrganization: { select: { id: true, name: true, abn: true } },
+            profile: { select: { id: true, name: true } },
+            order: {
+              select: {
+                id: true,
+                orderNumber: true,
+                status: true,
+                profileId: true,
+                locationId: true,
+                totalMinor: true,
+                currency: true,
+                isCreditOrder: true,
+                paymentStatus: true,
+                invoices: {
+                  where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+                  select: { id: true, status: true },
+                },
+                payments: {
+                  orderBy: { paidAt: 'desc' },
+                  select: {
+                    id: true,
+                    invoiceId: true,
+                    amountMinor: true,
+                    currency: true,
+                    status: true,
+                    paymentMethod: true,
+                    paymentSource: true,
+                    externalReference: true,
+                    paidAt: true,
+                  },
+                },
+                refunds: {
+                  select: {
+                    invoiceId: true,
+                    amountMinor: true,
+                    currency: true,
+                    status: true,
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        if (!existing || existing.vendorAccountId !== vendorAccountId) {
+          throw new NotFoundException('Invoice not found.');
+        }
+
+        if (this.accessService) {
+          await this.accessService.assertStaffHasProfileAccess(
+            existing.order.profileId,
+            user,
+            { locationId: existing.order.locationId ?? undefined },
+          );
+        }
+
+        if (existing.status === VendorInvoiceStatus.CANCELLED) {
+          throw new BadRequestException(
+            'Cannot record payments on a CANCELLED invoice.',
+          );
+        }
+        if (
+          existing.order.status === VendorOrderStatus.CANCELLED ||
+          existing.order.status === VendorOrderStatus.REJECTED
+        ) {
+          throw new BadRequestException(
+            `Cannot record payments for ${existing.order.status} order.`,
+          );
+        }
+
+        const computed = this.computePaymentAndEffectiveStatus(existing);
+        if (computed.balanceDueMinor <= 0) {
+          throw new ConflictException('Invoice is already fully paid.');
+        }
+        if (dto.amountMinor > computed.balanceDueMinor) {
+          throw new ConflictException(
+            `Payment amount (${dto.amountMinor}) exceeds invoice outstanding balance (${computed.balanceDueMinor}).`,
+          );
+        }
+
+        const orderPayments = existing.order.payments ?? [];
+        const orderAllocatedMinor = orderPayments
+          .filter(
+            (p) =>
+              p.status === VendorOrderPaymentStatus.CONFIRMED ||
+              p.status === VendorOrderPaymentStatus.PENDING_VERIFICATION ||
+              p.status === VendorOrderPaymentStatus.DISPUTED,
+          )
+          .reduce((sum, p) => sum + p.amountMinor, 0);
+        const orderRefundedMinor = (existing.order.refunds ?? [])
+          .filter((r) => r.status === VendorOrderRefundStatus.CONFIRMED_BY_BUYER)
+          .reduce((sum, r) => sum + r.amountMinor, 0);
+        const netOrderAllocated = Math.max(
+          0,
+          orderAllocatedMinor - orderRefundedMinor,
+        );
+        if (netOrderAllocated + dto.amountMinor > existing.order.totalMinor) {
+          throw new ConflictException(
+            `Payment of ${dto.amountMinor} exceeds remaining allocatable order balance (${Math.max(0, existing.order.totalMinor - netOrderAllocated)}).`,
+          );
+        }
+
+        const payment = await tx.vendorOrderPayment.create({
+          data: {
+            orderId: existing.orderId,
+            invoiceId: existing.id,
+            buyerOrganizationId: existing.buyerOrganizationId,
+            vendorAccountId: existing.vendorAccountId,
+            amountMinor: dto.amountMinor,
+            currency: existing.currency,
+            paymentMethod:
+              dto.paymentMethod ?? VendorOfflinePaymentMethod.BANK_TRANSFER,
+            paymentSource: VendorPaymentSource.VENDOR_DIRECT,
+            status: VendorOrderPaymentStatus.CONFIRMED,
+            externalReference: dto.paymentReference?.trim() || null,
+            paidAt,
+            notes:
+              dto.notes?.trim() ||
+              `Direct payment recorded on invoice ${existing.invoiceNumber}`,
+            recordedByUserId: user.id,
+            verifiedByUserId: user.id,
+            verifiedAt: new Date(),
+          },
+        });
+
+        if (
+          typeof (tx as any).vendorOrderPaymentStatusHistory?.create ===
+          'function'
+        ) {
+          await tx.vendorOrderPaymentStatusHistory.create({
+            data: {
+              paymentId: payment.id,
+              previousStatus: null,
+              newStatus: VendorOrderPaymentStatus.CONFIRMED,
+              reason: `Direct payment recorded on invoice ${existing.invoiceNumber}`,
+              actorUserId: user.id,
+            },
+          });
+        }
+
+        await this.recalculateOrderPaymentAndCredit(
+          tx,
+          existing.orderId,
+          user.id,
+          `Direct payment (${existing.currency} ${(dto.amountMinor / 100).toFixed(2)}) recorded on invoice ${existing.invoiceNumber}`,
+        );
+
+        await tx.auditLog.create({
+          data: {
+            actorId: user.id,
+            actorType: ActorType.USER,
+            action: 'vendor.invoice.payment_recorded',
+            resourceType: 'VendorOrderPayment',
+            resourceId: payment.id,
+            changes: {
+              invoiceId: existing.id,
+              invoiceNumber: existing.invoiceNumber,
+              orderId: existing.orderId,
+              amountMinor: dto.amountMinor,
+              paymentSource: VendorPaymentSource.VENDOR_DIRECT,
+            },
+          },
+        });
+
+        existing.order.payments = [payment as any, ...orderPayments];
+        return { updatedInvoice: existing, recordedPayment: payment };
+      },
+    );
+
+    const formatted = this.formatInvoiceSummary(updatedInvoice);
+
+    if (this.vendorNotifications) {
+      await this.vendorNotifications.notifyOrganizationAdmins({
+        organizationId: updatedInvoice.buyerOrganizationId,
+        type: 'VENDOR_DIRECT_PAYMENT_RECORDED',
+        title: `Payment Recorded for Invoice ${updatedInvoice.invoiceNumber}`,
+        body: `Vendor confirmed receipt of ${updatedInvoice.currency} ${(dto.amountMinor / 100).toFixed(2)} for invoice ${updatedInvoice.invoiceNumber}${formatted.balanceDueMinor === 0 ? ' (Fully Paid).' : '.'}`,
+        actionUrl: `/portal/buyer/orders`,
+        metadata: {
+          invoiceId: updatedInvoice.id,
+          orderId: updatedInvoice.orderId,
+          paymentId: recordedPayment.id,
+          amountMinor: dto.amountMinor,
+          balanceDueMinor: formatted.balanceDueMinor,
+        },
+        idempotencyPrefix: `vendor-inv-pay:${recordedPayment.id}`,
+      });
+
+      if (formatted.balanceDueMinor === 0) {
+        await this.vendorNotifications.notifyOrganizationAdmins({
+          organizationId: updatedInvoice.buyerOrganizationId,
+          type: 'VENDOR_INVOICE_PAID',
+          title: `Invoice ${updatedInvoice.invoiceNumber} Fully Paid`,
+          body: `Invoice ${updatedInvoice.invoiceNumber} is now fully paid.`,
+          actionUrl: `/portal/buyer/orders`,
+          metadata: {
+            invoiceId: updatedInvoice.id,
+            orderId: updatedInvoice.orderId,
+          },
+          idempotencyPrefix: `vendor-inv-paid:${updatedInvoice.id}`,
+        });
+      }
+    }
+
+    return formatted;
   }
 
   async submitInvoice(user: AuthenticatedOrgUser, invoiceId: string) {

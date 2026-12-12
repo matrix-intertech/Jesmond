@@ -98,6 +98,35 @@ export class CancelVendorInvoiceDto {
   reason?: string;
 }
 
+export class RecordInvoiceDirectPaymentDto {
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  amountMinor!: number;
+
+  @ApiPropertyOptional({ enum: VendorOfflinePaymentMethod })
+  @IsOptional()
+  @IsEnum(VendorOfflinePaymentMethod)
+  paymentMethod?: VendorOfflinePaymentMethod;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  paymentReference?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  paymentDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
 export class ListVendorInvoicesQueryDto {
   @ApiPropertyOptional({ enum: VendorInvoiceStatus })
   @IsOptional()

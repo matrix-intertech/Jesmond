@@ -15,7 +15,10 @@ import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
-import { VendorAccountGuard } from '../guards/vendor-account.guard';
+import {
+  RequireApprovedVendor,
+  VendorAccountGuard,
+} from '../guards/vendor-account.guard';
 import {
   RequireVendorPermission,
   VendorAccessContext,
@@ -28,6 +31,7 @@ import {
   CreateVendorInvoiceDto,
   ListVendorCreditSalesQueryDto,
   ListVendorInvoicesQueryDto,
+  RecordInvoiceDirectPaymentDto,
   UpdateVendorInvoiceDto,
 } from '../dto/vendor-invoice.dto';
 
@@ -125,6 +129,17 @@ export class VendorInvoicesController {
     @Body() dto: CancelVendorInvoiceDto,
   ) {
     return this.invoicesService.cancelInvoice(req.user, id, dto?.reason);
+  }
+
+  @Post(':id/payments')
+  @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.payments.confirm')
+  async recordDirectPayment(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+    @Body() dto: RecordInvoiceDirectPaymentDto,
+  ) {
+    return this.invoicesService.recordDirectInvoicePayment(req.user, id, dto);
   }
 
   @Get(':id/pdf')
