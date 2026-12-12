@@ -5,9 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  VendorAccountStatus,
   VendorInvoiceStatus,
+  VendorOfflinePaymentMethod,
   VendorOrderPaymentStatus,
   VendorOrderStatus,
+  VendorProcurementPaymentStatus,
 } from '@prisma/client';
 import { VendorInvoicesService } from './services/vendor-invoices.service';
 
@@ -41,7 +44,10 @@ describe('VendorInvoicesService', () => {
   function makePrisma(overrides: Record<string, any> = {}) {
     const base: any = {
       vendorAccount: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'va-1' }),
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'va-1',
+          status: VendorAccountStatus.APPROVED,
+        }),
       },
       vendorOrder: {
         findUnique: jest.fn(),
@@ -491,6 +497,583 @@ describe('VendorInvoicesService', () => {
         where: expect.objectContaining({
           OR: [{ locationId: null }, { locationId: { in: [] } }],
         }),
+      }),
+    );
+  });
+
+  it('creates invoice with zero payment (UNPAID, isCreditOrder=true, no payment record)', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.update = jest.fn().mockResolvedValue({});
+    prisma.vendorOrderPayment = {
+      findMany: jest.fn().mockResolvedValue([]),
+      create: jest.fn(),
+    };
+    prisma.vendorOrderPaymentAudit = {
+      create: jest.fn().mockResolvedValue({ id: 'pa-1' }),
+    };
+    prisma.vendorOrder.findUnique
+      .mockResolvedValueOnce({
+        id: 'ord-1',
+        orderNumber: 'VO-2026-0010',
+        vendorAccountId: 'va-1',
+        buyerOrganizationId: 'org-buyer-1',
+        profileId: 'prof-1',
+        locationId: 'loc-1',
+        status: VendorOrderStatus.ACCEPTED,
+        currency: 'AUD',
+        subtotalMinor: 12500,
+        totalMinor: 12500,
+      })
+      .mockResolvedValueOnce({
+        id: 'ord-1',
+        status: VendorOrderStatus.ACCEPTED,
+        currency: 'AUD',
+        totalMinor: 12500,
+        paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+        isCreditOrder: false,
+        payments: [],
+        invoices: [{ id: 'inv-1', status: VendorInvoiceStatus.SUBMITTED, totalMinor: 12500, dueDate: new Date('2099-01-01T00:00:00Z') }],
+      });
+
+    prisma.vendorInvoice.create.mockResolvedValue({
+      id: 'inv-1',
+      invoiceNumber: 'INV-2026-00010-ZERO',
+      orderId: 'ord-1',
+      vendorAccountId: 'va-1',
+      buyerOrganizationId: 'org-buyer-1',
+      profileId: 'prof-1',
+      status: VendorInvoiceStatus.SUBMITTED,
+      currency: 'AUD',
+      subtotalMinor: 12500,
+      totalMinor: 12500,
+      invoiceDate: new Date('2026-12-12T00:00:00Z'),
+      dueDate: new Date('2099-01-01T00:00:00Z'),
+      buyerOrganization: { id: 'org-buyer-1', name: 'Buyer Pty Ltd', abn: null },
+      profile: { id: 'prof-1', name: 'Vendor Profile' },
+      order: {
+        id: 'ord-1',
+        orderNumber: 'VO-2026-0010',
+        status: VendorOrderStatus.ACCEPTED,
+        invoices: [{ id: 'inv-1', status: VendorInvoiceStatus.SUBMITTED }],
+        payments: [],
+        refunds: [],
+      },
+    });
+
+    const service = new VendorInvoicesService(prisma);
+    const res = await service.createInvoice(vendorUser, {
+      orderId: 'ord-1',
+      dueDate: '2099-01-01T00:00:00Z',
+      submitImmediately: true,
+      amountReceivedMinor: 0,
+    });
+
+    expect(res.paymentStatus).toBe(VendorProcurementPaymentStatus.UNPAID);
+    expect(res.isCreditInvoice).toBe(true);
+    expect(res.balanceDueMinor).toBe(12500);
+    expect(prisma.vendorOrderPayment.create).not.toHaveBeenCalled();
+    expect(prisma.vendorOrder.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+          isCreditOrder: true,
+        }),
+      }),
+    );
+  });
+
+  it('creates invoice with partial payment atomically (PARTIALLY_PAID, isCreditOrder=true, payment + audit created)', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.update = jest.fn().mockResolvedValue({});
+    prisma.vendorOrderPayment = {
+      findMany: jest.fn().mockResolvedValue([]),
+      create: jest.fn().mockResolvedValue({
+        id: 'pay-partial-1',
+        invoiceId: 'inv-2',
+        amountMinor: 5000,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.CONFIRMED,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        externalReference: 'EFT-5000',
+        paidAt: new Date('2026-12-12T00:00:00Z'),
+      }),
+    };
+    prisma.vendorOrderPaymentStatusHistory = {
+      create: jest.fn().mockResolvedValue({ id: 'psh-1' }),
+    };
+    prisma.vendorOrderPaymentAudit = {
+      create: jest.fn().mockResolvedValue({ id: 'pa-2' }),
+    };
+    prisma.vendorOrder.findUnique
+      .mockResolvedValueOnce({
+        id: 'ord-2',
+        orderNumber: 'VO-2026-0011',
+        vendorAccountId: 'va-1',
+        buyerOrganizationId: 'org-buyer-1',
+        profileId: 'prof-1',
+        locationId: 'loc-1',
+        status: VendorOrderStatus.ACCEPTED,
+        currency: 'AUD',
+        subtotalMinor: 12500,
+        totalMinor: 12500,
+      })
+      .mockResolvedValueOnce({
+        id: 'ord-2',
+        status: VendorOrderStatus.ACCEPTED,
+        currency: 'AUD',
+        totalMinor: 12500,
+        paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+        isCreditOrder: false,
+        payments: [{ id: 'pay-partial-1', amountMinor: 5000, currency: 'AUD' }],
+        invoices: [{ id: 'inv-2', status: VendorInvoiceStatus.SUBMITTED, totalMinor: 12500, dueDate: new Date('2099-01-01T00:00:00Z') }],
+      });
+
+    prisma.vendorInvoice.create.mockResolvedValue({
+      id: 'inv-2',
+      invoiceNumber: 'INV-2026-00011-PART',
+      orderId: 'ord-2',
+      vendorAccountId: 'va-1',
+      buyerOrganizationId: 'org-buyer-1',
+      profileId: 'prof-1',
+      status: VendorInvoiceStatus.SUBMITTED,
+      currency: 'AUD',
+      subtotalMinor: 12500,
+      totalMinor: 12500,
+      invoiceDate: new Date('2026-12-12T00:00:00Z'),
+      dueDate: new Date('2099-01-01T00:00:00Z'),
+      buyerOrganization: { id: 'org-buyer-1', name: 'Buyer Pty Ltd', abn: null },
+      profile: { id: 'prof-1', name: 'Vendor Profile' },
+      order: {
+        id: 'ord-2',
+        orderNumber: 'VO-2026-0011',
+        status: VendorOrderStatus.ACCEPTED,
+        invoices: [{ id: 'inv-2', status: VendorInvoiceStatus.SUBMITTED }],
+        payments: [],
+        refunds: [],
+      },
+    });
+
+    const service = new VendorInvoicesService(prisma);
+    const res = await service.createInvoice(vendorUser, {
+      orderId: 'ord-2',
+      dueDate: '2099-01-01T00:00:00Z',
+      submitImmediately: true,
+      amountReceivedMinor: 5000,
+      paymentReference: 'EFT-5000',
+      paymentDate: '2026-12-12T00:00:00Z',
+    });
+
+    expect(res.paymentStatus).toBe(VendorProcurementPaymentStatus.PARTIALLY_PAID);
+    expect(res.amountPaidMinor).toBe(5000);
+    expect(res.balanceDueMinor).toBe(7500);
+    expect(res.isCreditInvoice).toBe(true);
+    expect(res.latestPaymentReference).toBe('EFT-5000');
+    expect(prisma.vendorOrderPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orderId: 'ord-2',
+          invoiceId: 'inv-2',
+          amountMinor: 5000,
+          status: VendorOrderPaymentStatus.CONFIRMED,
+          externalReference: 'EFT-5000',
+        }),
+      }),
+    );
+    expect(prisma.vendorOrder.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          paymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+          isCreditOrder: true,
+        }),
+      }),
+    );
+    expect(prisma.vendorOrderPaymentAudit.create).toHaveBeenCalled();
+  });
+
+  it('creates invoice with full payment (PAID, isCreditOrder=false, balanceDueMinor=0)', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.update = jest.fn().mockResolvedValue({});
+    prisma.vendorOrderPayment = {
+      findMany: jest.fn().mockResolvedValue([]),
+      create: jest.fn().mockResolvedValue({
+        id: 'pay-full-1',
+        invoiceId: 'inv-3',
+        amountMinor: 12500,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.CONFIRMED,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        externalReference: 'EFT-FULL',
+        paidAt: new Date('2026-12-12T00:00:00Z'),
+      }),
+    };
+    prisma.vendorOrderPaymentStatusHistory = { create: jest.fn() };
+    prisma.vendorOrderPaymentAudit = { create: jest.fn() };
+    prisma.vendorOrder.findUnique
+      .mockResolvedValueOnce({
+        id: 'ord-3',
+        orderNumber: 'VO-2026-0012',
+        vendorAccountId: 'va-1',
+        buyerOrganizationId: 'org-buyer-1',
+        profileId: 'prof-1',
+        locationId: 'loc-1',
+        status: VendorOrderStatus.COMPLETED,
+        currency: 'AUD',
+        subtotalMinor: 12500,
+        totalMinor: 12500,
+      })
+      .mockResolvedValueOnce({
+        id: 'ord-3',
+        status: VendorOrderStatus.COMPLETED,
+        currency: 'AUD',
+        totalMinor: 12500,
+        paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+        isCreditOrder: true,
+        payments: [{ id: 'pay-full-1', amountMinor: 12500, currency: 'AUD' }],
+        invoices: [{ id: 'inv-3', status: VendorInvoiceStatus.SUBMITTED, totalMinor: 12500, dueDate: new Date('2099-01-01T00:00:00Z') }],
+      });
+
+    prisma.vendorInvoice.create.mockResolvedValue({
+      id: 'inv-3',
+      invoiceNumber: 'INV-2026-00012-FULL',
+      orderId: 'ord-3',
+      vendorAccountId: 'va-1',
+      buyerOrganizationId: 'org-buyer-1',
+      profileId: 'prof-1',
+      status: VendorInvoiceStatus.DRAFT,
+      currency: 'AUD',
+      subtotalMinor: 12500,
+      totalMinor: 12500,
+      invoiceDate: new Date('2026-12-12T00:00:00Z'),
+      dueDate: new Date('2099-01-01T00:00:00Z'),
+      buyerOrganization: { id: 'org-buyer-1', name: 'Buyer Pty Ltd', abn: null },
+      profile: { id: 'prof-1', name: 'Vendor Profile' },
+      order: {
+        id: 'ord-3',
+        orderNumber: 'VO-2026-0012',
+        status: VendorOrderStatus.COMPLETED,
+        invoices: [{ id: 'inv-3', status: VendorInvoiceStatus.DRAFT }],
+        payments: [],
+        refunds: [],
+      },
+    });
+
+    const service = new VendorInvoicesService(prisma);
+    const res = await service.createInvoice(vendorUser, {
+      orderId: 'ord-3',
+      dueDate: '2099-01-01T00:00:00Z',
+      submitImmediately: false,
+      amountReceivedMinor: 12500,
+      paymentReference: 'EFT-FULL',
+    });
+
+    // Invoice lifecycle status stays DRAFT, independent of payment status
+    expect(res.status).toBe(VendorInvoiceStatus.DRAFT);
+    expect(res.paymentStatus).toBe(VendorProcurementPaymentStatus.PAID);
+    expect(res.balanceDueMinor).toBe(0);
+    expect(res.isCreditInvoice).toBe(false);
+    expect(prisma.vendorOrder.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          paymentStatus: VendorProcurementPaymentStatus.PAID,
+          isCreditOrder: false,
+        }),
+      }),
+    );
+  });
+
+  it('rejects negative payment amounts, amounts exceeding total, and missing vendor.payments.confirm permission', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.findUnique.mockResolvedValue({
+      id: 'ord-4',
+      orderNumber: 'VO-2026-0013',
+      vendorAccountId: 'va-1',
+      buyerOrganizationId: 'org-buyer-1',
+      profileId: 'prof-1',
+      locationId: 'loc-1',
+      status: VendorOrderStatus.ACCEPTED,
+      currency: 'AUD',
+      subtotalMinor: 10000,
+      totalMinor: 10000,
+    });
+
+    const service = new VendorInvoicesService(prisma);
+
+    await expect(
+      service.createInvoice(vendorUser, {
+        orderId: 'ord-4',
+        dueDate: '2099-01-01T00:00:00Z',
+        amountReceivedMinor: -100,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      service.createInvoice(vendorUser, {
+        orderId: 'ord-4',
+        dueDate: '2099-01-01T00:00:00Z',
+        amountReceivedMinor: 10001,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      service.createInvoice(
+        vendorUser,
+        {
+          orderId: 'ord-4',
+          dueDate: '2099-01-01T00:00:00Z',
+          amountReceivedMinor: 5000,
+        },
+        {
+          isOwner: false,
+          permissions: ['vendor.invoices.create'],
+          branchScope: 'ALL_BRANCHES' as any,
+          assignedLocationIds: [],
+        },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('prevents double-counting payments across multiple invoices on the same procurement order', async () => {
+    const prisma = makePrisma();
+    prisma.vendorInvoice.findMany.mockResolvedValue([
+      {
+        id: 'inv-a',
+        invoiceNumber: 'INV-A',
+        orderId: 'ord-multi',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        subtotalMinor: 5000,
+        totalMinor: 5000,
+        invoiceDate: new Date('2026-12-01T00:00:00Z'),
+        dueDate: new Date('2099-01-01T00:00:00Z'),
+        buyerOrganization: { id: 'org-buyer-1', name: 'Buyer Pty Ltd', abn: null },
+        profile: { id: 'prof-1', name: 'Vendor Profile' },
+        order: {
+          id: 'ord-multi',
+          orderNumber: 'VO-MULTI',
+          status: VendorOrderStatus.IN_FULFILMENT,
+          invoices: [
+            { id: 'inv-a', status: VendorInvoiceStatus.SUBMITTED },
+            { id: 'inv-b', status: VendorInvoiceStatus.SUBMITTED },
+          ],
+          payments: [
+            {
+              id: 'p-1',
+              invoiceId: 'inv-a',
+              amountMinor: 5000,
+              currency: 'AUD',
+              status: VendorOrderPaymentStatus.CONFIRMED,
+              paidAt: new Date('2026-12-02T00:00:00Z'),
+            },
+          ],
+          refunds: [],
+        },
+      },
+      {
+        id: 'inv-b',
+        invoiceNumber: 'INV-B',
+        orderId: 'ord-multi',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        subtotalMinor: 5000,
+        totalMinor: 5000,
+        invoiceDate: new Date('2026-12-05T00:00:00Z'),
+        dueDate: new Date('2099-01-01T00:00:00Z'),
+        buyerOrganization: { id: 'org-buyer-1', name: 'Buyer Pty Ltd', abn: null },
+        profile: { id: 'prof-1', name: 'Vendor Profile' },
+        order: {
+          id: 'ord-multi',
+          orderNumber: 'VO-MULTI',
+          status: VendorOrderStatus.IN_FULFILMENT,
+          invoices: [
+            { id: 'inv-a', status: VendorInvoiceStatus.SUBMITTED },
+            { id: 'inv-b', status: VendorInvoiceStatus.SUBMITTED },
+          ],
+          payments: [
+            {
+              id: 'p-1',
+              invoiceId: 'inv-a',
+              amountMinor: 5000,
+              currency: 'AUD',
+              status: VendorOrderPaymentStatus.CONFIRMED,
+              paidAt: new Date('2026-12-02T00:00:00Z'),
+            },
+          ],
+          refunds: [],
+        },
+      },
+    ]);
+
+    const service = new VendorInvoicesService(prisma);
+    const list = await service.listVendorInvoices(vendorUser, {});
+    const invA = list.items.find((i: any) => i.id === 'inv-a');
+    const invB = list.items.find((i: any) => i.id === 'inv-b');
+
+    expect(invA?.amountPaidMinor).toBe(5000);
+    expect(invA?.balanceDueMinor).toBe(0);
+    expect(invA?.paymentStatus).toBe(VendorProcurementPaymentStatus.PAID);
+
+    expect(invB?.amountPaidMinor).toBe(0);
+    expect(invB?.balanceDueMinor).toBe(5000);
+    expect(invB?.paymentStatus).toBe(VendorProcurementPaymentStatus.UNPAID);
+  });
+
+  it('rejects payment recording when vendor account is PENDING_VERIFICATION or SUSPENDED, while allowing unpaid invoice creation', async () => {
+    const prismaPending = makePrisma({
+      vendorAccount: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'va-1',
+          status: VendorAccountStatus.PENDING_VERIFICATION,
+        }),
+      },
+    });
+    const servicePending = new VendorInvoicesService(prismaPending);
+
+    await expect(
+      servicePending.createInvoice(vendorUser, {
+        orderId: 'ord-pending-1',
+        dueDate: '2099-01-01T00:00:00Z',
+        amountReceivedMinor: 2500,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    const prismaSuspended = makePrisma({
+      vendorAccount: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'va-1',
+          status: VendorAccountStatus.SUSPENDED,
+        }),
+      },
+    });
+    const serviceSuspended = new VendorInvoicesService(prismaSuspended);
+
+    await expect(
+      serviceSuspended.createInvoice(vendorUser, {
+        orderId: 'ord-susp-1',
+        dueDate: '2099-01-01T00:00:00Z',
+        amountReceivedMinor: 2500,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // Non-approved vendor can still create an unpaid invoice (amountReceivedMinor = 0)
+    prismaPending.vendorOrder.findUnique.mockResolvedValue({
+      id: 'ord-pending-1',
+      orderNumber: 'VO-2026-0099',
+      vendorAccountId: 'va-1',
+      buyerOrganizationId: 'org-buyer-1',
+      profileId: 'prof-1',
+      locationId: 'loc-1',
+      status: VendorOrderStatus.ACCEPTED,
+      currency: 'AUD',
+      subtotalMinor: 10000,
+      totalMinor: 10000,
+    });
+    prismaPending.vendorInvoice.create.mockResolvedValue({
+      id: 'inv-pending-unpaid',
+      invoiceNumber: 'INV-2026-00099-UNPD',
+      orderId: 'ord-pending-1',
+      vendorAccountId: 'va-1',
+      buyerOrganizationId: 'org-buyer-1',
+      profileId: 'prof-1',
+      status: VendorInvoiceStatus.DRAFT,
+      currency: 'AUD',
+      subtotalMinor: 10000,
+      totalMinor: 10000,
+      invoiceDate: new Date('2026-12-12T00:00:00Z'),
+      dueDate: new Date('2099-01-01T00:00:00Z'),
+      buyerOrganization: { id: 'org-buyer-1', name: 'Buyer Pty Ltd', abn: null },
+      profile: { id: 'prof-1', name: 'Vendor Profile' },
+      order: {
+        id: 'ord-pending-1',
+        orderNumber: 'VO-2026-0099',
+        status: VendorOrderStatus.ACCEPTED,
+        invoices: [{ id: 'inv-pending-unpaid', status: VendorInvoiceStatus.DRAFT }],
+        payments: [],
+        refunds: [],
+      },
+    });
+
+    const unpaidRes = await servicePending.createInvoice(vendorUser, {
+      orderId: 'ord-pending-1',
+      dueDate: '2099-01-01T00:00:00Z',
+      amountReceivedMinor: 0,
+    });
+    expect(unpaidRes.paymentStatus).toBe(VendorProcurementPaymentStatus.UNPAID);
+    expect(unpaidRes.balanceDueMinor).toBe(10000);
+  });
+
+  it('allows cancelling unpaid Invoice B when Invoice A on the same order is paid', async () => {
+    const prisma = makePrisma();
+    prisma.vendorInvoice.findUnique.mockResolvedValue({
+      id: 'inv-b',
+      invoiceNumber: 'INV-B',
+      orderId: 'ord-multi',
+      vendorAccountId: 'va-1',
+      status: VendorInvoiceStatus.SUBMITTED,
+      currency: 'AUD',
+      subtotalMinor: 20000,
+      totalMinor: 20000,
+      dueDate: new Date('2099-01-01T00:00:00Z'),
+      order: {
+        id: 'ord-multi',
+        orderNumber: 'VO-MULTI',
+        status: VendorOrderStatus.IN_FULFILMENT,
+        invoices: [
+          { id: 'inv-a', status: VendorInvoiceStatus.SUBMITTED },
+          { id: 'inv-b', status: VendorInvoiceStatus.SUBMITTED },
+        ],
+        payments: [
+          {
+            id: 'p-a',
+            invoiceId: 'inv-a',
+            amountMinor: 10000,
+            currency: 'AUD',
+            status: VendorOrderPaymentStatus.CONFIRMED,
+            paidAt: new Date('2026-12-01T00:00:00Z'),
+          },
+        ],
+        refunds: [],
+      },
+    });
+
+    prisma.vendorInvoice.update.mockResolvedValue({
+      id: 'inv-b',
+      invoiceNumber: 'INV-B',
+      orderId: 'ord-multi',
+      vendorAccountId: 'va-1',
+      status: VendorInvoiceStatus.CANCELLED,
+      currency: 'AUD',
+      subtotalMinor: 20000,
+      totalMinor: 20000,
+      dueDate: new Date('2099-01-01T00:00:00Z'),
+      buyerOrganization: { id: 'org-buyer-1', name: 'Buyer Pty Ltd', abn: null },
+      profile: { id: 'prof-1', name: 'Vendor Profile' },
+      order: {
+        id: 'ord-multi',
+        orderNumber: 'VO-MULTI',
+        status: VendorOrderStatus.IN_FULFILMENT,
+        invoices: [{ id: 'inv-a', status: VendorInvoiceStatus.SUBMITTED }],
+        payments: [
+          {
+            id: 'p-a',
+            invoiceId: 'inv-a',
+            amountMinor: 10000,
+            currency: 'AUD',
+            status: VendorOrderPaymentStatus.CONFIRMED,
+            paidAt: new Date('2026-12-01T00:00:00Z'),
+          },
+        ],
+        refunds: [],
+      },
+    });
+
+    const service = new VendorInvoicesService(prisma);
+    const cancelled = await service.cancelInvoice(vendorUser, 'inv-b', 'Duplicate');
+    expect(cancelled.status).toBe(VendorInvoiceStatus.CANCELLED);
+    expect(cancelled.amountPaidMinor).toBe(0);
+    expect(prisma.vendorInvoice.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'inv-b' },
+        data: expect.objectContaining({ status: VendorInvoiceStatus.CANCELLED }),
       }),
     );
   });

@@ -11,9 +11,11 @@ import {
   Prisma,
   UserRole,
   VendorAccountStatus,
+  VendorInvoiceStatus,
   VendorOrderPaymentStatus,
   VendorOrderRefundStatus,
   VendorOrderStatus,
+  VendorProcurementPaymentStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../properties/core/storage.service';
@@ -54,6 +56,116 @@ export class VendorPaymentsService {
         ? Math.min(100, parsedLimit)
         : 20;
     return { safePage, safeLimit };
+  }
+
+  private async recalculateOrderPaymentAndCredit(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    actorUserId: string,
+    reason: string,
+  ) {
+    if (
+      typeof (tx as any).vendorOrder?.findUnique !== 'function' ||
+      typeof (tx as any).vendorOrder?.update !== 'function'
+    ) {
+      return;
+    }
+
+    const ord = await tx.vendorOrder.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        status: true,
+        currency: true,
+        totalMinor: true,
+        paymentStatus: true,
+        isCreditOrder: true,
+        payments: {
+          where: { status: VendorOrderPaymentStatus.CONFIRMED },
+          select: { amountMinor: true, currency: true },
+        },
+        refunds: {
+          where: { status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER },
+          select: { amountMinor: true, currency: true },
+        },
+        invoices: {
+          where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+          select: { totalMinor: true, status: true, dueDate: true },
+        },
+      },
+    });
+    if (!ord) return;
+
+    const orderCurrency = ord.currency?.toUpperCase();
+    const confirmedMinor = (ord.payments ?? []).reduce((sum, p) => {
+      if (orderCurrency && p.currency && p.currency.toUpperCase() !== orderCurrency) {
+        return sum;
+      }
+      return sum + p.amountMinor;
+    }, 0);
+    const refundedMinor = (ord.refunds ?? []).reduce((sum, r) => {
+      if (orderCurrency && r.currency && r.currency.toUpperCase() !== orderCurrency) {
+        return sum;
+      }
+      return sum + r.amountMinor;
+    }, 0);
+    const netConfirmedMinor = Math.max(0, confirmedMinor - refundedMinor);
+
+    const activeInvoices = ord.invoices ?? [];
+    const activeInvTotal = activeInvoices.reduce((s, i) => s + i.totalMinor, 0);
+    const totalObligation = Math.max(ord.totalMinor ?? 0, activeInvTotal);
+    const isClosed =
+      ord.status === VendorOrderStatus.CANCELLED ||
+      ord.status === VendorOrderStatus.REJECTED;
+    const outstanding = isClosed
+      ? 0
+      : Math.max(0, totalObligation - netConfirmedMinor);
+    const nextIsCredit = !isClosed && outstanding > 0;
+
+    const hasOverdue = activeInvoices.some((i) => {
+      if (i.status === VendorInvoiceStatus.DRAFT) return false;
+      const d = i.dueDate instanceof Date ? i.dueDate : new Date(i.dueDate);
+      return !Number.isNaN(d.getTime()) && d.getTime() < Date.now();
+    });
+
+    let nextPayStatus: VendorProcurementPaymentStatus =
+      VendorProcurementPaymentStatus.UNPAID;
+    if (netConfirmedMinor >= totalObligation && totalObligation > 0) {
+      nextPayStatus = VendorProcurementPaymentStatus.PAID;
+    } else if (hasOverdue && outstanding > 0) {
+      nextPayStatus = VendorProcurementPaymentStatus.OVERDUE;
+    } else if (netConfirmedMinor > 0) {
+      nextPayStatus = VendorProcurementPaymentStatus.PARTIALLY_PAID;
+    }
+
+    if (
+      ord.paymentStatus !== nextPayStatus ||
+      Boolean(ord.isCreditOrder) !== nextIsCredit
+    ) {
+      await tx.vendorOrder.update({
+        where: { id: ord.id },
+        data: {
+          paymentStatus: nextPayStatus,
+          isCreditOrder: nextIsCredit,
+          paymentUpdatedByUserId: actorUserId,
+          paymentUpdatedAt: new Date(),
+        },
+      });
+      if (typeof (tx as any).vendorOrderPaymentAudit?.create === 'function') {
+        await (tx as any).vendorOrderPaymentAudit.create({
+          data: {
+            orderId: ord.id,
+            previousPaymentStatus:
+              ord.paymentStatus ?? VendorProcurementPaymentStatus.UNPAID,
+            newPaymentStatus: nextPayStatus,
+            previousIsCreditOrder: Boolean(ord.isCreditOrder),
+            newIsCreditOrder: nextIsCredit,
+            reason,
+            actorUserId,
+          },
+        });
+      }
+    }
   }
 
   private sanitizePayment<T extends { proofKey?: string | null }>(payment: T) {
@@ -741,6 +853,13 @@ export class VendorPaymentsService {
         },
       });
 
+      await this.recalculateOrderPaymentAndCredit(
+        tx,
+        payment.orderId,
+        user.id,
+        `Payment ${saved.id} confirmed`,
+      );
+
       return { saved, orderNumber: payment.order.orderNumber };
     });
 
@@ -1063,6 +1182,10 @@ export class VendorPaymentsService {
         );
       }
 
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorOrder" WHERE id = ${orderId} FOR UPDATE`;
+      }
+
       const saved = await tx.vendorOrderRefundRecord.update({
         where: { id: refund.id },
         data: {
@@ -1072,6 +1195,13 @@ export class VendorPaymentsService {
           ...(dto.notes ? { notes: dto.notes.trim() } : {}),
         },
       });
+
+      await this.recalculateOrderPaymentAndCredit(
+        tx,
+        orderId,
+        user.id,
+        `Refund ${saved.id} confirmed by buyer`,
+      );
 
       await tx.auditLog.create({
         data: {

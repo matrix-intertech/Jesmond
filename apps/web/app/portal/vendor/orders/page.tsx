@@ -217,13 +217,16 @@ export default function VendorOrdersPage() {
               const isCredit = Boolean(order.isCreditOrder);
               const isClosed =
                 order.status === "REJECTED" || order.status === "CANCELLED";
-              const confirmedPaidMinor = Array.isArray(order.payments)
-                ? order.payments.reduce((s: number, p: any) => s + (p.amountMinor || 0), 0)
-                : 0;
-              const outstandingMinor = Math.max(
-                0,
-                (order.totalMinor || 0) - confirmedPaidMinor,
-              );
+              const confirmedPaidMinor =
+                typeof order.confirmedPaidMinor === "number"
+                  ? order.confirmedPaidMinor
+                  : Array.isArray(order.payments)
+                    ? order.payments.reduce((s: number, p: any) => s + (p.amountMinor || 0), 0)
+                    : 0;
+              const outstandingMinor =
+                typeof order.outstandingMinor === "number"
+                  ? order.outstandingMinor
+                  : Math.max(0, (order.totalMinor || 0) - confirmedPaidMinor);
               const latestInvoice = Array.isArray(order.invoices)
                 ? order.invoices[0]
                 : null;
@@ -242,13 +245,14 @@ export default function VendorOrdersPage() {
                       </h3>
                       <p className="text-xs text-slate-500">
                         Buyer: {order.buyerOrganization?.name || order.buyerOrganizationId} ·{" "}
-                        {order.currency}{" "}
-                        {((order.totalMinor || 0) / 100).toFixed(2)}
+                        Total {order.currency}{" "}
+                        {((order.totalMinor || 0) / 100).toFixed(2)} · Confirmed Paid{" "}
+                        {order.currency} {(confirmedPaidMinor / 100).toFixed(2)}
                         {isCredit && latestInvoice?.dueDate
                           ? ` · Due ${new Date(latestInvoice.dueDate).toLocaleDateString()}`
                           : ""}
                       </p>
-                      {isCredit && outstandingMinor > 0 && (
+                      {(isCredit || outstandingMinor > 0) && (
                         <p className="mt-0.5 text-[11px] font-medium text-amber-700">
                           Outstanding Balance: {order.currency}{" "}
                           {(outstandingMinor / 100).toFixed(2)}

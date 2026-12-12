@@ -471,8 +471,25 @@ export class VendorOrdersService {
       this.prisma.vendorOrder.count({ where }),
     ]);
 
+    const enrichedItems = items.map((order: any) => {
+      const confirmedPaidMinor = Array.isArray(order.payments)
+        ? order.payments.reduce((s: number, p: any) => s + (p.amountMinor || 0), 0)
+        : 0;
+      const isClosed =
+        order.status === VendorOrderStatus.CANCELLED ||
+        order.status === VendorOrderStatus.REJECTED;
+      const outstandingMinor = isClosed
+        ? 0
+        : Math.max(0, (order.totalMinor || 0) - confirmedPaidMinor);
+      return {
+        ...order,
+        confirmedPaidMinor,
+        outstandingMinor,
+      };
+    });
+
     return {
-      items,
+      items: enrichedItems,
       pagination: {
         page: safePage,
         limit: safeLimit,
@@ -723,8 +740,25 @@ export class VendorOrdersService {
       this.prisma.vendorOrder.count({ where }),
     ]);
 
+    const enrichedItems = items.map((order: any) => {
+      const confirmedPaidMinor = Array.isArray(order.payments)
+        ? order.payments.reduce((s: number, p: any) => s + (p.amountMinor || 0), 0)
+        : 0;
+      const isClosed =
+        order.status === VendorOrderStatus.CANCELLED ||
+        order.status === VendorOrderStatus.REJECTED;
+      const outstandingMinor = isClosed
+        ? 0
+        : Math.max(0, (order.totalMinor || 0) - confirmedPaidMinor);
+      return {
+        ...order,
+        confirmedPaidMinor,
+        outstandingMinor,
+      };
+    });
+
     return {
-      items,
+      items: enrichedItems,
       pagination: {
         page: safePage,
         limit: safeLimit,
@@ -787,7 +821,24 @@ export class VendorOrdersService {
       locationId: order.locationId ?? undefined,
     });
 
-    return order;
+    const confirmedPaidMinor = Array.isArray((order as any).payments)
+      ? (order as any).payments.reduce(
+          (s: number, p: any) => s + (p.amountMinor || 0),
+          0,
+        )
+      : 0;
+    const isClosed =
+      order.status === VendorOrderStatus.CANCELLED ||
+      order.status === VendorOrderStatus.REJECTED;
+    const outstandingMinor = isClosed
+      ? 0
+      : Math.max(0, (order.totalMinor || 0) - confirmedPaidMinor);
+
+    return {
+      ...order,
+      confirmedPaidMinor,
+      outstandingMinor,
+    };
   }
 
   async acceptOrder(

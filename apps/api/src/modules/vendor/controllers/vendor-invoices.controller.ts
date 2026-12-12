@@ -75,10 +75,18 @@ export class VendorInvoicesController {
   @Post()
   @RequireVendorPermission('vendor.invoices.create')
   async createInvoice(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Body() dto: CreateVendorInvoiceDto,
   ) {
-    return this.invoicesService.createInvoice(req.user, dto);
+    return this.invoicesService.createInvoice(
+      req.user,
+      dto,
+      req.vendorAccessContext,
+    );
   }
 
   @Get(':id')

@@ -3980,9 +3980,11 @@ enum VendorReviewModerationStatus {
 model VendorOrderPayment {
   id                  String                     @id @default(uuid())
   orderId             String
+  invoiceId           String?
   buyerOrganizationId String
   vendorAccountId     String
   order               VendorOrder                @relation(fields: [orderId, buyerOrganizationId, vendorAccountId], references: [id, buyerOrganizationId, vendorAccountId], onDelete: Restrict)
+  invoice             VendorInvoice?             @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   buyerOrganization   Organization               @relation("BuyerVendorOrderPayments", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
   vendorAccount       VendorAccount              @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
   amountMinor         Int
@@ -4012,6 +4014,7 @@ model VendorOrderPayment {
   refunds       VendorOrderRefundRecord[]
 
   @@index([orderId, status])
+  @@index([invoiceId])
   @@index([buyerOrganizationId, status, createdAt(sort: Desc)])
   @@index([vendorAccountId, status, createdAt(sort: Desc)])
 }
@@ -4300,6 +4303,7 @@ model VendorInvoice {
   createdByUser       User                  @relation("VendorInvoiceCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   submittedByUserId   String?
   submittedByUser     User?                 @relation("VendorInvoiceSubmitter", fields: [submittedByUserId], references: [id], onDelete: SetNull)
+  payments            VendorOrderPayment[]
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
 

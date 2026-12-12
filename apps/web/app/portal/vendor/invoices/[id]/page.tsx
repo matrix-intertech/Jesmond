@@ -210,11 +210,19 @@ export default function VendorInvoiceDetailPage() {
                   Invoice Metadata
                 </p>
                 <p className="mt-1 text-sm text-slate-700">
-                  Status:{" "}
+                  Invoice Status:{" "}
                   <span className="font-semibold">
                     {String(invoice.effectiveStatus).replace(/_/g, " ")}
                   </span>
                 </p>
+                {invoice.paymentStatus ? (
+                  <p className="text-sm text-slate-700">
+                    Payment Status:{" "}
+                    <span className="font-semibold">
+                      {String(invoice.paymentStatus).replace(/_/g, " ")}
+                    </span>
+                  </p>
+                ) : null}
                 <p className="text-sm text-slate-700">
                   Order:{" "}
                   <span className="font-semibold">
@@ -227,6 +235,19 @@ export default function VendorInvoiceDetailPage() {
                 <p className="text-sm text-slate-700">
                   Due Date: {formatDate(invoice.dueDate)}
                 </p>
+                {invoice.latestPaymentReference ? (
+                  <p className="text-sm text-slate-700">
+                    Payment Reference:{" "}
+                    <span className="font-semibold">
+                      {invoice.latestPaymentReference}
+                    </span>
+                  </p>
+                ) : null}
+                {invoice.latestPaymentDate ? (
+                  <p className="text-sm text-slate-700">
+                    Payment Date: {formatDate(invoice.latestPaymentDate)}
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -304,47 +325,64 @@ export default function VendorInvoiceDetailPage() {
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-xs uppercase text-slate-500">Amount Paid (Confirmed)</p>
+                  <p className="text-xs uppercase text-slate-500">Amount Received (Confirmed)</p>
                   <p className="mt-1 text-lg font-semibold text-emerald-700">
                     {formatMoney(invoice.amountPaidMinor, invoice.currency)}
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-xs uppercase text-slate-500">Balance Due</p>
+                  <p className="text-xs uppercase text-slate-500">Outstanding Balance</p>
                   <p className="mt-1 text-lg font-semibold text-slate-900">
                     {formatMoney(invoice.balanceDueMinor, invoice.currency)}
                   </p>
                 </div>
               </div>
 
-              {(invoice.order?.payments || []).length === 0 ? (
-                <p className="mt-4 text-sm text-slate-500">
-                  No offline payment records have been recorded for this order yet.
-                </p>
-              ) : (
-                <div className="mt-4 space-y-2">
-                  {invoice.order.payments.map((p: any) => (
-                    <div
-                      key={p.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm"
-                    >
-                      <div>
-                        <span className="font-semibold text-slate-900">
-                          {formatMoney(p.amountMinor, p.currency || invoice.currency)}
-                        </span>
-                        <span className="ml-2 text-xs text-slate-500">
-                          {String(p.paymentMethod).replace(/_/g, " ")} •{" "}
-                          {formatDate(p.paidAt)}
-                          {p.externalReference ? ` • Ref: ${p.externalReference}` : ""}
+              {(() => {
+                const activeInvoices = (invoice.order?.invoices || []).filter(
+                  (i: any) => i.status !== "CANCELLED",
+                );
+                const allowUnlinked = activeInvoices.length <= 1;
+                const invoicePayments = (invoice.order?.payments || []).filter(
+                  (p: any) => {
+                    if (p.invoiceId) return p.invoiceId === invoice.id;
+                    return allowUnlinked;
+                  },
+                );
+
+                if (invoicePayments.length === 0) {
+                  return (
+                    <p className="mt-4 text-sm text-slate-500">
+                      No offline payment records have been recorded for this invoice yet.
+                    </p>
+                  );
+                }
+
+                return (
+                  <div className="mt-4 space-y-2">
+                    {invoicePayments.map((p: any) => (
+                      <div
+                        key={p.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm"
+                      >
+                        <div>
+                          <span className="font-semibold text-slate-900">
+                            {formatMoney(p.amountMinor, p.currency || invoice.currency)}
+                          </span>
+                          <span className="ml-2 text-xs text-slate-500">
+                            {String(p.paymentMethod).replace(/_/g, " ")} •{" "}
+                            {formatDate(p.paidAt)}
+                            {p.externalReference ? ` • Ref: ${p.externalReference}` : ""}
+                          </span>
+                        </div>
+                        <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                          {p.status}
                         </span>
                       </div>
-                      <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                        {p.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           </>
         ) : null}

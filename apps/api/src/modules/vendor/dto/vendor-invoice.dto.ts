@@ -1,13 +1,18 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { VendorInvoiceStatus } from '@prisma/client';
+import {
+  VendorInvoiceStatus,
+  VendorOfflinePaymentMethod,
+} from '@prisma/client';
 import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 export class CreateVendorInvoiceDto {
@@ -29,6 +34,31 @@ export class CreateVendorInvoiceDto {
   @IsOptional()
   @IsBoolean()
   submitImmediately?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Amount already received in minor currency units (e.g. cents)',
+    minimum: 0,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  amountReceivedMinor?: number;
+
+  @ApiPropertyOptional({ enum: VendorOfflinePaymentMethod })
+  @IsOptional()
+  @IsEnum(VendorOfflinePaymentMethod)
+  paymentMethod?: VendorOfflinePaymentMethod;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  paymentReference?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  paymentDate?: string;
 }
 
 export class UpdateVendorInvoiceDto {

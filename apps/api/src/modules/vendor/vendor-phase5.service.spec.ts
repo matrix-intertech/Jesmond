@@ -7,10 +7,12 @@ import {
   BusinessCategory,
   OrgStatus,
   VendorAccountStatus,
+  VendorInvoiceStatus,
   VendorOfflinePaymentMethod,
   VendorOrderPaymentStatus,
   VendorOrderRefundStatus,
   VendorOrderStatus,
+  VendorProcurementPaymentStatus,
   VendorReviewModerationStatus,
 } from '@prisma/client';
 import { VendorAccessService } from './services/vendor-access.service';
@@ -343,6 +345,171 @@ describe('Vendor Phase 5 — Offline Payments, Refunds, Reviews & Moderation', (
           refundedAt: '2026-12-05T00:00:00Z',
         }),
       ).rejects.toThrow(ConflictException);
+    });
+
+    it('confirmRefundByBuyer recalculates full refund -> UNPAID & isCreditOrder=true with audit', async () => {
+      prisma.vendorOrder.update = jest.fn().mockResolvedValue({});
+      prisma.vendorOrderPaymentAudit = {
+        create: jest.fn().mockResolvedValue({ id: 'pa-ref-1' }),
+      };
+      prisma.vendorOrderRefundRecord.findUnique.mockResolvedValue({
+        id: refundId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 10000,
+        currency: 'AUD',
+        status: VendorOrderRefundStatus.RECORDED,
+        vendorAccount: { organizationId: vendorOrgId },
+      });
+      prisma.vendorOrderRefundRecord.update.mockResolvedValue({
+        id: refundId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 10000,
+        currency: 'AUD',
+        status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER,
+      });
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        status: VendorOrderStatus.COMPLETED,
+        currency: 'AUD',
+        totalMinor: 10000,
+        paymentStatus: VendorProcurementPaymentStatus.PAID,
+        isCreditOrder: false,
+        payments: [{ amountMinor: 10000, currency: 'AUD' }],
+        refunds: [{ amountMinor: 10000, currency: 'AUD' }],
+        invoices: [
+          {
+            totalMinor: 10000,
+            status: VendorInvoiceStatus.SUBMITTED,
+            dueDate: new Date('2099-01-01T00:00:00Z'),
+          },
+        ],
+      });
+
+      const saved = await service.confirmRefundByBuyer(
+        buyerUser,
+        orderId,
+        refundId,
+        { notes: 'Refund received' },
+      );
+
+      expect(saved.status).toBe(VendorOrderRefundStatus.CONFIRMED_BY_BUYER);
+      expect(prisma.vendorOrder.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: orderId },
+          data: expect.objectContaining({
+            paymentStatus: VendorProcurementPaymentStatus.UNPAID,
+            isCreditOrder: true,
+          }),
+        }),
+      );
+      expect(prisma.vendorOrderPaymentAudit.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            orderId,
+            previousPaymentStatus: VendorProcurementPaymentStatus.PAID,
+            newPaymentStatus: VendorProcurementPaymentStatus.UNPAID,
+            previousIsCreditOrder: false,
+            newIsCreditOrder: true,
+          }),
+        }),
+      );
+    });
+
+    it('confirmRefundByBuyer handles partial refund across multiple invoices -> PARTIALLY_PAID & isCreditOrder=true', async () => {
+      prisma.vendorOrder.update = jest.fn().mockResolvedValue({});
+      prisma.vendorOrderPaymentAudit = {
+        create: jest.fn().mockResolvedValue({ id: 'pa-ref-2' }),
+      };
+      prisma.vendorOrderRefundRecord.findUnique.mockResolvedValue({
+        id: refundId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 4000,
+        currency: 'AUD',
+        status: VendorOrderRefundStatus.RECORDED,
+        vendorAccount: { organizationId: vendorOrgId },
+      });
+      prisma.vendorOrderRefundRecord.update.mockResolvedValue({
+        id: refundId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 4000,
+        currency: 'AUD',
+        status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER,
+      });
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        status: VendorOrderStatus.COMPLETED,
+        currency: 'AUD',
+        totalMinor: 10000,
+        paymentStatus: VendorProcurementPaymentStatus.PAID,
+        isCreditOrder: false,
+        payments: [
+          { amountMinor: 5000, currency: 'AUD' },
+          { amountMinor: 5000, currency: 'AUD' },
+        ],
+        refunds: [{ amountMinor: 4000, currency: 'AUD' }],
+        invoices: [
+          {
+            totalMinor: 5000,
+            status: VendorInvoiceStatus.SUBMITTED,
+            dueDate: new Date('2099-01-01T00:00:00Z'),
+          },
+          {
+            totalMinor: 5000,
+            status: VendorInvoiceStatus.SUBMITTED,
+            dueDate: new Date('2099-01-01T00:00:00Z'),
+          },
+        ],
+      });
+
+      await service.confirmRefundByBuyer(buyerUser, orderId, refundId, {});
+
+      expect(prisma.vendorOrder.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            paymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+            isCreditOrder: true,
+          }),
+        }),
+      );
+      expect(prisma.vendorOrderPaymentAudit.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            previousPaymentStatus: VendorProcurementPaymentStatus.PAID,
+            newPaymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+            previousIsCreditOrder: false,
+            newIsCreditOrder: true,
+          }),
+        }),
+      );
+    });
+
+    it('confirmRefundByBuyer rejects duplicate refund confirmation without updating order', async () => {
+      prisma.vendorOrder.update = jest.fn();
+      prisma.vendorOrderPaymentAudit = { create: jest.fn() };
+      prisma.vendorOrderRefundRecord.findUnique.mockResolvedValue({
+        id: refundId,
+        orderId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 4000,
+        currency: 'AUD',
+        status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER,
+        vendorAccount: { organizationId: vendorOrgId },
+      });
+
+      await expect(
+        service.confirmRefundByBuyer(buyerUser, orderId, refundId, {}),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.vendorOrder.update).not.toHaveBeenCalled();
+      expect(prisma.vendorOrderPaymentAudit.create).not.toHaveBeenCalled();
     });
   });
 

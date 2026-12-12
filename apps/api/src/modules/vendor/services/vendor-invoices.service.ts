@@ -4,18 +4,26 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ActorType,
   Prisma,
+  VendorAccountStatus,
   VendorInvoiceStatus,
+  VendorOfflinePaymentMethod,
   VendorOrderPaymentStatus,
   VendorOrderRefundStatus,
   VendorOrderStatus,
+  VendorProcurementPaymentStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
+import {
+  VendorAccessContext,
+  hasVendorPermission,
+} from '../guards/vendor-permission.guard';
 import {
   CreateVendorInvoiceDto,
   ListVendorCreditSalesQueryDto,
@@ -32,7 +40,10 @@ const INVOICE_ELIGIBLE_ORDER_STATUSES: VendorOrderStatus[] = [
 
 @Injectable()
 export class VendorInvoicesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly accessService?: VendorAccessService,
+  ) {}
 
   private assertOrgContext(user: AuthenticatedOrgUser): string {
     if (!user?.organizationId) {
@@ -45,24 +56,36 @@ export class VendorInvoicesService {
     const organizationId = this.assertOrgContext(user);
     const account = await this.prisma.vendorAccount.findUnique({
       where: { organizationId },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!account) {
       throw new ForbiddenException('VendorAccount not found for organization.');
     }
-    return { organizationId, vendorAccountId: account.id };
+    return {
+      organizationId,
+      vendorAccountId: account.id,
+      vendorAccountStatus: account.status,
+    };
   }
 
   private computePaymentAndEffectiveStatus(invoice: {
+    id?: string;
     status: VendorInvoiceStatus;
     currency?: string;
     totalMinor: number;
     dueDate: Date | string;
     order?: {
+      isCreditOrder?: boolean;
+      paymentStatus?: VendorProcurementPaymentStatus;
+      invoices?: Array<{ id: string; status: VendorInvoiceStatus }>;
       payments?: Array<{
+        id?: string;
+        invoiceId?: string | null;
         amountMinor: number;
         currency?: string;
         status: VendorOrderPaymentStatus;
+        externalReference?: string | null;
+        paidAt?: Date | string;
       }>;
       refunds?: Array<{
         amountMinor: number;
@@ -71,13 +94,27 @@ export class VendorInvoicesService {
       }>;
     } | null;
   }) {
-    const payments = invoice.order?.payments ?? [];
+    const allPayments = invoice.order?.payments ?? [];
     const refunds = invoice.order?.refunds ?? [];
     const invoiceCurrency = invoice.currency?.toUpperCase();
+    const activeInvoices = (invoice.order?.invoices ?? []).filter(
+      (i) => i.status !== VendorInvoiceStatus.CANCELLED,
+    );
+    const allowUnlinkedPayments = activeInvoices.length <= 1;
+    const payments = allPayments.filter((p) => {
+      if (p.invoiceId && invoice.id) {
+        return p.invoiceId === invoice.id;
+      }
+      return !p.invoiceId && allowUnlinkedPayments;
+    });
 
     let confirmedPaidMinor = 0;
     let pendingVerificationMinor = 0;
     let disputedMinor = 0;
+    let latestConfirmedPayment: {
+      externalReference?: string | null;
+      paidAt?: Date | string;
+    } | null = null;
 
     for (const p of payments) {
       if (invoiceCurrency && p.currency && p.currency.toUpperCase() !== invoiceCurrency) {
@@ -85,6 +122,15 @@ export class VendorInvoicesService {
       }
       if (p.status === VendorOrderPaymentStatus.CONFIRMED) {
         confirmedPaidMinor += p.amountMinor;
+        if (
+          !latestConfirmedPayment ||
+          (p.paidAt &&
+            latestConfirmedPayment.paidAt &&
+            new Date(p.paidAt).getTime() >
+              new Date(latestConfirmedPayment.paidAt).getTime())
+        ) {
+          latestConfirmedPayment = p;
+        }
       } else if (p.status === VendorOrderPaymentStatus.PENDING_VERIFICATION) {
         pendingVerificationMinor += p.amountMinor;
       } else if (p.status === VendorOrderPaymentStatus.DISPUTED) {
@@ -107,17 +153,18 @@ export class VendorInvoicesService {
       ? 0
       : Math.max(0, invoice.totalMinor - confirmedPaidMinor);
 
+    const due =
+      invoice.dueDate instanceof Date
+        ? invoice.dueDate
+        : new Date(invoice.dueDate);
+    const pastDue = !Number.isNaN(due.getTime()) && due.getTime() < Date.now();
+
     let effectiveStatus: VendorInvoiceStatus = invoice.status;
     let isOverdue = false;
     if (
       invoice.status !== VendorInvoiceStatus.DRAFT &&
       invoice.status !== VendorInvoiceStatus.CANCELLED
     ) {
-      const due =
-        invoice.dueDate instanceof Date
-          ? invoice.dueDate
-          : new Date(invoice.dueDate);
-      const pastDue = !Number.isNaN(due.getTime()) && due.getTime() < Date.now();
       if (confirmedPaidMinor >= invoice.totalMinor && invoice.totalMinor > 0) {
         effectiveStatus = VendorInvoiceStatus.PAID;
       } else if (confirmedPaidMinor > 0) {
@@ -131,8 +178,22 @@ export class VendorInvoicesService {
       }
     }
 
+    let paymentStatus: VendorProcurementPaymentStatus =
+      VendorProcurementPaymentStatus.UNPAID;
+    if (confirmedPaidMinor >= invoice.totalMinor && invoice.totalMinor > 0) {
+      paymentStatus = VendorProcurementPaymentStatus.PAID;
+    } else if (isOverdue) {
+      paymentStatus = VendorProcurementPaymentStatus.OVERDUE;
+    } else if (confirmedPaidMinor > 0) {
+      paymentStatus = VendorProcurementPaymentStatus.PARTIALLY_PAID;
+    }
+
+    const isCreditInvoice = !isCancelled && balanceDueMinor > 0;
+
     return {
       effectiveStatus,
+      paymentStatus,
+      isCreditInvoice,
       isOverdue,
       amountPaidMinor: confirmedPaidMinor,
       pendingVerificationMinor,
@@ -140,7 +201,139 @@ export class VendorInvoicesService {
       refundedMinor,
       netConfirmedPaidMinor: confirmedPaidMinor - refundedMinor,
       balanceDueMinor,
+      latestPaymentReference: latestConfirmedPayment?.externalReference ?? null,
+      latestPaymentDate: latestConfirmedPayment?.paidAt ?? null,
     };
+  }
+
+  private async recalculateOrderPaymentAndCredit(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    actorUserId: string,
+    reason: string,
+  ) {
+    if (typeof (tx.vendorOrder as any)?.update !== 'function') {
+      return;
+    }
+
+    const order = await tx.vendorOrder.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        status: true,
+        currency: true,
+        totalMinor: true,
+        paymentStatus: true,
+        isCreditOrder: true,
+        payments: {
+          where: { status: VendorOrderPaymentStatus.CONFIRMED },
+          select: { id: true, amountMinor: true, currency: true },
+        },
+        refunds: {
+          where: { status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER },
+          select: { amountMinor: true, currency: true },
+        },
+        invoices: {
+          where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+          select: { id: true, status: true, totalMinor: true, dueDate: true },
+        },
+      },
+    });
+    if (!order) return;
+
+    const orderCurrency = order.currency?.toUpperCase();
+    const confirmedOrderPaymentsMinor = (order.payments ?? []).reduce(
+      (sum, p) => {
+        if (orderCurrency && p.currency && p.currency.toUpperCase() !== orderCurrency) {
+          return sum;
+        }
+        return sum + p.amountMinor;
+      },
+      0,
+    );
+    const refundedOrderMinor = (order.refunds ?? []).reduce((sum, r) => {
+      if (orderCurrency && r.currency && r.currency.toUpperCase() !== orderCurrency) {
+        return sum;
+      }
+      return sum + r.amountMinor;
+    }, 0);
+    const netConfirmedOrderPaymentsMinor = Math.max(
+      0,
+      confirmedOrderPaymentsMinor - refundedOrderMinor,
+    );
+
+    const activeInvoices = order.invoices ?? [];
+    const activeInvoicesTotalMinor = activeInvoices.reduce(
+      (sum, inv) => sum + inv.totalMinor,
+      0,
+    );
+    const totalObligationMinor = Math.max(
+      order.totalMinor ?? 0,
+      activeInvoicesTotalMinor,
+    );
+    const isCancelledOrRejected =
+      order.status === VendorOrderStatus.CANCELLED ||
+      order.status === VendorOrderStatus.REJECTED;
+    const aggregateOutstandingMinor = isCancelledOrRejected
+      ? 0
+      : Math.max(0, totalObligationMinor - netConfirmedOrderPaymentsMinor);
+
+    const nextIsCreditOrder =
+      !isCancelledOrRejected && aggregateOutstandingMinor > 0;
+
+    const nowMs = Date.now();
+    const hasOverdueActiveInvoice = activeInvoices.some((inv) => {
+      if (inv.status === VendorInvoiceStatus.DRAFT) return false;
+      const due = inv.dueDate instanceof Date ? inv.dueDate : new Date(inv.dueDate);
+      return !Number.isNaN(due.getTime()) && due.getTime() < nowMs;
+    });
+
+    let nextPaymentStatus: VendorProcurementPaymentStatus =
+      VendorProcurementPaymentStatus.UNPAID;
+    if (
+      netConfirmedOrderPaymentsMinor >= totalObligationMinor &&
+      totalObligationMinor > 0
+    ) {
+      nextPaymentStatus = VendorProcurementPaymentStatus.PAID;
+    } else if (hasOverdueActiveInvoice && aggregateOutstandingMinor > 0) {
+      nextPaymentStatus = VendorProcurementPaymentStatus.OVERDUE;
+    } else if (netConfirmedOrderPaymentsMinor > 0) {
+      nextPaymentStatus = VendorProcurementPaymentStatus.PARTIALLY_PAID;
+    }
+
+    const prevPaymentStatus =
+      order.paymentStatus ?? VendorProcurementPaymentStatus.UNPAID;
+    const prevIsCreditOrder = Boolean(order.isCreditOrder);
+
+    if (
+      prevPaymentStatus !== nextPaymentStatus ||
+      prevIsCreditOrder !== nextIsCreditOrder
+    ) {
+      const now = new Date();
+      await tx.vendorOrder.update({
+        where: { id: order.id },
+        data: {
+          paymentStatus: nextPaymentStatus,
+          isCreditOrder: nextIsCreditOrder,
+          paymentUpdatedByUserId: actorUserId,
+          paymentUpdatedAt: now,
+        },
+      });
+
+      if (typeof (tx as any).vendorOrderPaymentAudit?.create === 'function') {
+        await (tx as any).vendorOrderPaymentAudit.create({
+          data: {
+            orderId: order.id,
+            previousPaymentStatus: prevPaymentStatus,
+            newPaymentStatus: nextPaymentStatus,
+            previousIsCreditOrder: prevIsCreditOrder,
+            newIsCreditOrder: nextIsCreditOrder,
+            reason,
+            actorUserId,
+          },
+        });
+      }
+    }
   }
 
   private formatInvoiceSummary<
@@ -159,6 +352,8 @@ export class VendorInvoicesService {
     return {
       ...invoice,
       effectiveStatus: computed.effectiveStatus,
+      paymentStatus: computed.paymentStatus,
+      isCreditInvoice: computed.isCreditInvoice,
       isOverdue: computed.isOverdue,
       amountPaidMinor: computed.amountPaidMinor,
       pendingVerificationMinor: computed.pendingVerificationMinor,
@@ -166,6 +361,8 @@ export class VendorInvoicesService {
       refundedMinor: computed.refundedMinor,
       netConfirmedPaidMinor: computed.netConfirmedPaidMinor,
       balanceDueMinor: computed.balanceDueMinor,
+      latestPaymentReference: computed.latestPaymentReference,
+      latestPaymentDate: computed.latestPaymentDate,
     };
   }
 
@@ -177,15 +374,57 @@ export class VendorInvoicesService {
     return `INV-${year}-${seq}-${suffix}`;
   }
 
-  async createInvoice(user: AuthenticatedOrgUser, dto: CreateVendorInvoiceDto) {
-    const { vendorAccountId } = await this.assertVendorOrgContext(user);
+  async createInvoice(
+    user: AuthenticatedOrgUser,
+    dto: CreateVendorInvoiceDto,
+    vendorAccessContext?: VendorAccessContext,
+  ) {
+    const { vendorAccountId, vendorAccountStatus } =
+      await this.assertVendorOrgContext(user);
 
     const dueDate = new Date(dto.dueDate);
     if (Number.isNaN(dueDate.getTime())) {
       throw new BadRequestException('Invalid dueDate');
     }
 
+    const amountReceivedMinor = dto.amountReceivedMinor ?? 0;
+    if (!Number.isInteger(amountReceivedMinor) || amountReceivedMinor < 0) {
+      throw new BadRequestException(
+        'amountReceivedMinor must be a non-negative integer.',
+      );
+    }
+
+    if (amountReceivedMinor > 0) {
+      if (vendorAccountStatus !== VendorAccountStatus.APPROVED) {
+        throw new ForbiddenException(
+          'Vendor account must be APPROVED to record confirmed payments.',
+        );
+      }
+      if (
+        vendorAccessContext &&
+        !vendorAccessContext.isOwner &&
+        !hasVendorPermission(vendorAccessContext.permissions, 'vendor.payments.confirm')
+      ) {
+        throw new ForbiddenException(
+          'Missing required vendor permission: vendor.payments.confirm',
+        );
+      }
+    }
+
+    let paidAt = new Date();
+    if (dto.paymentDate !== undefined) {
+      const parsedPaidAt = new Date(dto.paymentDate);
+      if (Number.isNaN(parsedPaidAt.getTime())) {
+        throw new BadRequestException('Invalid paymentDate');
+      }
+      paidAt = parsedPaidAt;
+    }
+
     const created = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw`SELECT id FROM "VendorOrder" WHERE id = ${dto.orderId} FOR UPDATE`;
+      }
+
       const order = await tx.vendorOrder.findUnique({
         where: { id: dto.orderId },
         select: {
@@ -194,6 +433,7 @@ export class VendorInvoicesService {
           vendorAccountId: true,
           buyerOrganizationId: true,
           profileId: true,
+          locationId: true,
           status: true,
           currency: true,
           subtotalMinor: true,
@@ -205,9 +445,23 @@ export class VendorInvoicesService {
         throw new NotFoundException('Procurement order not found.');
       }
 
+      if (this.accessService) {
+        await this.accessService.assertStaffHasProfileAccess(
+          order.profileId,
+          user,
+          { locationId: order.locationId ?? undefined },
+        );
+      }
+
       if (!INVOICE_ELIGIBLE_ORDER_STATUSES.includes(order.status)) {
         throw new BadRequestException(
           `Invoices can only be created for ACCEPTED, IN_FULFILMENT, or COMPLETED orders (current: ${order.status}).`,
+        );
+      }
+
+      if (amountReceivedMinor > order.totalMinor) {
+        throw new BadRequestException(
+          `Amount received (${amountReceivedMinor}) cannot exceed invoice total (${order.totalMinor}).`,
         );
       }
 
@@ -226,12 +480,40 @@ export class VendorInvoicesService {
         });
       }
 
+      if (
+        amountReceivedMinor > 0 &&
+        typeof (tx as any).vendorOrderPayment?.findMany === 'function'
+      ) {
+        const existingPayments = await tx.vendorOrderPayment.findMany({
+          where: {
+            orderId: order.id,
+            status: {
+              in: [
+                VendorOrderPaymentStatus.CONFIRMED,
+                VendorOrderPaymentStatus.PENDING_VERIFICATION,
+                VendorOrderPaymentStatus.DISPUTED,
+              ],
+            },
+          },
+          select: { amountMinor: true },
+        });
+        const allocatedMinor = existingPayments.reduce(
+          (sum, p) => sum + p.amountMinor,
+          0,
+        );
+        if (allocatedMinor + amountReceivedMinor > order.totalMinor) {
+          throw new ConflictException(
+            `Payment of ${amountReceivedMinor} exceeds remaining allocatable order balance (${Math.max(0, order.totalMinor - allocatedMinor)}).`,
+          );
+        }
+      }
+
       const invoiceNumber = await this.generateInvoiceNumber(tx);
       const initialStatus = dto.submitImmediately
         ? VendorInvoiceStatus.SUBMITTED
         : VendorInvoiceStatus.DRAFT;
 
-      const invoice = await tx.vendorInvoice.create({
+      const createdInvoice = await tx.vendorInvoice.create({
         data: {
           invoiceNumber,
           orderId: order.id,
@@ -257,10 +539,18 @@ export class VendorInvoicesService {
               id: true,
               orderNumber: true,
               status: true,
+              isCreditOrder: true,
+              paymentStatus: true,
+              invoices: {
+                where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+                select: { id: true, status: true },
+              },
               payments: {
                 select: {
                   id: true,
+                  invoiceId: true,
                   amountMinor: true,
+                  currency: true,
                   status: true,
                   paymentMethod: true,
                   externalReference: true,
@@ -273,23 +563,81 @@ export class VendorInvoicesService {
         },
       });
 
+      let recordedPayment: any = null;
+      if (amountReceivedMinor > 0) {
+        recordedPayment = await tx.vendorOrderPayment.create({
+          data: {
+            orderId: order.id,
+            invoiceId: createdInvoice.id,
+            buyerOrganizationId: order.buyerOrganizationId,
+            vendorAccountId: order.vendorAccountId,
+            amountMinor: amountReceivedMinor,
+            currency: order.currency,
+            paymentMethod:
+              dto.paymentMethod ?? VendorOfflinePaymentMethod.BANK_TRANSFER,
+            status: VendorOrderPaymentStatus.CONFIRMED,
+            externalReference: dto.paymentReference?.trim() || null,
+            paidAt,
+            notes: `Recorded during invoice ${createdInvoice.invoiceNumber} creation`,
+            recordedByUserId: user.id,
+            verifiedByUserId: user.id,
+            verifiedAt: new Date(),
+          },
+        });
+
+        if (
+          typeof (tx as any).vendorOrderPaymentStatusHistory?.create ===
+          'function'
+        ) {
+          await tx.vendorOrderPaymentStatusHistory.create({
+            data: {
+              paymentId: recordedPayment.id,
+              previousStatus: null,
+              newStatus: VendorOrderPaymentStatus.CONFIRMED,
+              reason: `Recorded during invoice ${createdInvoice.invoiceNumber} creation`,
+              actorUserId: user.id,
+            },
+          });
+        }
+      }
+
+      await this.recalculateOrderPaymentAndCredit(
+        tx,
+        order.id,
+        user.id,
+        `Invoice ${createdInvoice.invoiceNumber} created${
+          amountReceivedMinor > 0
+            ? ` with confirmed payment (${order.currency} ${(amountReceivedMinor / 100).toFixed(2)})`
+            : ''
+        }`,
+      );
+
       await tx.auditLog.create({
         data: {
           actorId: user.id,
           actorType: ActorType.USER,
           action: 'vendor.invoice.create',
           resourceType: 'VendorInvoice',
-          resourceId: invoice.id,
+          resourceId: createdInvoice.id,
           changes: {
-            invoiceNumber: invoice.invoiceNumber,
+            invoiceNumber: createdInvoice.invoiceNumber,
             orderId: order.id,
-            status: invoice.status,
-            totalMinor: invoice.totalMinor,
+            status: createdInvoice.status,
+            totalMinor: createdInvoice.totalMinor,
+            amountReceivedMinor,
+            paymentId: recordedPayment?.id ?? null,
           },
         },
       });
 
-      return invoice;
+      if (recordedPayment && createdInvoice.order?.payments) {
+        createdInvoice.order.payments = [
+          recordedPayment,
+          ...createdInvoice.order.payments,
+        ];
+      }
+
+      return createdInvoice;
     });
 
     return this.formatInvoiceSummary(created);
@@ -341,10 +689,17 @@ export class VendorInvoicesService {
             id: true,
             orderNumber: true,
             status: true,
+            isCreditOrder: true,
+            paymentStatus: true,
+            invoices: {
+              where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+              select: { id: true, status: true },
+            },
             payments: {
               orderBy: { paidAt: 'desc' },
               select: {
                 id: true,
+                invoiceId: true,
                 amountMinor: true,
                 currency: true,
                 status: true,
@@ -440,10 +795,17 @@ export class VendorInvoicesService {
             id: true,
             orderNumber: true,
             status: true,
+            isCreditOrder: true,
+            paymentStatus: true,
+            invoices: {
+              where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+              select: { id: true, status: true },
+            },
             payments: {
               orderBy: { paidAt: 'desc' },
               select: {
                 id: true,
+                invoiceId: true,
                 amountMinor: true,
                 currency: true,
                 status: true,
@@ -578,6 +940,7 @@ export class VendorInvoicesService {
               orderBy: { paidAt: 'desc' },
               select: {
                 id: true,
+                invoiceId: true,
                 amountMinor: true,
                 currency: true,
                 paymentMethod: true,
@@ -587,6 +950,10 @@ export class VendorInvoicesService {
                 notes: true,
                 disputeReason: true,
               },
+            },
+            invoices: {
+              where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+              select: { id: true, status: true },
             },
             refunds: {
               orderBy: { refundedAt: 'desc' },
@@ -651,7 +1018,20 @@ export class VendorInvoicesService {
             id: true,
             orderNumber: true,
             status: true,
-            payments: { select: { amountMinor: true, status: true } },
+            invoices: {
+              where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+              select: { id: true, status: true },
+            },
+            payments: {
+              select: {
+                invoiceId: true,
+                amountMinor: true,
+                status: true,
+                currency: true,
+                paidAt: true,
+                externalReference: true,
+              },
+            },
             refunds: { select: { amountMinor: true, status: true } },
           },
         },
@@ -692,12 +1072,32 @@ export class VendorInvoicesService {
               id: true,
               orderNumber: true,
               status: true,
-              payments: { select: { amountMinor: true, status: true } },
+              invoices: {
+                where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+                select: { id: true, status: true },
+              },
+              payments: {
+                select: {
+                  invoiceId: true,
+                  amountMinor: true,
+                  status: true,
+                  currency: true,
+                  paidAt: true,
+                  externalReference: true,
+                },
+              },
               refunds: { select: { amountMinor: true, status: true } },
             },
           },
         },
       });
+
+      await this.recalculateOrderPaymentAndCredit(
+        tx,
+        existing.orderId,
+        user.id,
+        `Invoice ${saved.invoiceNumber} submitted to buyer`,
+      );
 
       await tx.auditLog.create({
         data: {
@@ -735,7 +1135,20 @@ export class VendorInvoicesService {
               id: true,
               orderNumber: true,
               status: true,
-              payments: { select: { amountMinor: true, status: true } },
+              invoices: {
+                where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+                select: { id: true, status: true },
+              },
+              payments: {
+                select: {
+                  invoiceId: true,
+                  amountMinor: true,
+                  status: true,
+                  currency: true,
+                  paidAt: true,
+                  externalReference: true,
+                },
+              },
               refunds: { select: { amountMinor: true, status: true } },
             },
           },
@@ -771,12 +1184,32 @@ export class VendorInvoicesService {
               id: true,
               orderNumber: true,
               status: true,
-              payments: { select: { amountMinor: true, status: true } },
+              invoices: {
+                where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+                select: { id: true, status: true },
+              },
+              payments: {
+                select: {
+                  invoiceId: true,
+                  amountMinor: true,
+                  status: true,
+                  currency: true,
+                  paidAt: true,
+                  externalReference: true,
+                },
+              },
               refunds: { select: { amountMinor: true, status: true } },
             },
           },
         },
       });
+
+      await this.recalculateOrderPaymentAndCredit(
+        tx,
+        existing.orderId,
+        user.id,
+        `Invoice ${saved.invoiceNumber} cancelled`,
+      );
 
       await tx.auditLog.create({
         data: {
@@ -799,11 +1232,25 @@ export class VendorInvoicesService {
     return this.formatInvoiceSummary(updated);
   }
 
+  private filterPaymentsForInvoice(invoice: any) {
+    const allPayments = invoice.order?.payments ?? [];
+    const activeInvoices = (invoice.order?.invoices ?? []).filter(
+      (i: any) => i.status !== VendorInvoiceStatus.CANCELLED,
+    );
+    const allowUnlinked = activeInvoices.length <= 1;
+    return allPayments.filter((p: any) => {
+      if (p.status === 'CANCELLED') return false;
+      if (p.invoiceId && invoice.id) return p.invoiceId === invoice.id;
+      return !p.invoiceId && allowUnlinked;
+    });
+  }
+
   async getVendorInvoicePdf(user: AuthenticatedOrgUser, invoiceId: string) {
     const invoice = await this.getVendorInvoice(user, invoiceId);
     const buffer = buildVendorInvoicePdfBuffer({
       invoiceNumber: invoice.invoiceNumber,
       effectiveStatus: invoice.effectiveStatus,
+      paymentStatus: invoice.paymentStatus,
       invoiceDate: invoice.invoiceDate,
       dueDate: invoice.dueDate,
       currency: invoice.currency,
@@ -823,9 +1270,7 @@ export class VendorInvoicesService {
       buyerOrganizationName: invoice.buyerOrganization.name,
       buyerAbn: invoice.buyerOrganization.abn,
       items: invoice.order.items,
-      payments: (invoice.order.payments ?? []).filter(
-        (p: any) => p.status !== 'CANCELLED',
-      ),
+      payments: this.filterPaymentsForInvoice(invoice),
     });
     return {
       filename: `${invoice.invoiceNumber}.pdf`,
@@ -856,7 +1301,20 @@ export class VendorInvoicesService {
             id: true,
             orderNumber: true,
             status: true,
-            payments: { select: { amountMinor: true, status: true } },
+            invoices: {
+              where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+              select: { id: true, status: true },
+            },
+            payments: {
+              select: {
+                invoiceId: true,
+                amountMinor: true,
+                status: true,
+                currency: true,
+                paidAt: true,
+                externalReference: true,
+              },
+            },
             refunds: { select: { amountMinor: true, status: true } },
           },
         },
@@ -898,10 +1356,15 @@ export class VendorInvoicesService {
                 lineTotalMinor: true,
               },
             },
+            invoices: {
+              where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+              select: { id: true, status: true },
+            },
             payments: {
               orderBy: { paidAt: 'desc' },
               select: {
                 id: true,
+                invoiceId: true,
                 amountMinor: true,
                 currency: true,
                 paymentMethod: true,
@@ -935,6 +1398,7 @@ export class VendorInvoicesService {
     const buffer = buildVendorInvoicePdfBuffer({
       invoiceNumber: invoice.invoiceNumber,
       effectiveStatus: invoice.effectiveStatus,
+      paymentStatus: invoice.paymentStatus,
       invoiceDate: invoice.invoiceDate,
       dueDate: invoice.dueDate,
       currency: invoice.currency,
@@ -954,9 +1418,7 @@ export class VendorInvoicesService {
       buyerOrganizationName: invoice.buyerOrganization.name,
       buyerAbn: invoice.buyerOrganization.abn,
       items: invoice.order.items,
-      payments: (invoice.order.payments ?? []).filter(
-        (p: any) => p.status !== 'CANCELLED',
-      ),
+      payments: this.filterPaymentsForInvoice(invoice),
     });
     return {
       filename: `${invoice.invoiceNumber}.pdf`,

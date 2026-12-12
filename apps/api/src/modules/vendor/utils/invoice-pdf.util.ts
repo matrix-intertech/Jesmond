@@ -5,6 +5,7 @@ import * as zlib from 'zlib';
 export interface InvoicePdfInput {
   invoiceNumber: string;
   effectiveStatus: string;
+  paymentStatus?: string;
   invoiceDate: Date | string;
   dueDate: Date | string;
   currency: string;
@@ -773,7 +774,10 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
 
   const visiblePayments = (input.payments ?? []).slice(0, 3);
   const paymentLinesCount =
-    3 + (input.pendingVerificationMinor > 0 ? 1 : 0) + (visiblePayments.length > 0 ? visiblePayments.length + 1 : 0);
+    3 +
+    (input.paymentStatus ? 1 : 0) +
+    (input.pendingVerificationMinor > 0 ? 1 : 0) +
+    (visiblePayments.length > 0 ? visiblePayments.length + 1 : 0);
   const paymentCardH = 26 + paymentLinesCount * 12.5 + 8;
   const summaryCardH = 12 + (summaryRows.length - 1) * 18 + 26 + 8;
   const lowerSectionH = Math.max(paymentCardH, summaryCardH);
@@ -817,6 +821,14 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
     color: COLOR_BODY,
   });
   payY += 13;
+  if (input.paymentStatus) {
+    page.text(`Payment Status: ${input.paymentStatus.replace(/_/g, ' ')}`, MARGIN_L + 10, payY, {
+      size: 8.3,
+      bold: true,
+      color: COLOR_BODY,
+    });
+    payY += 13;
+  }
   if (input.pendingVerificationMinor > 0) {
     page.text(
       `Pending Verification: ${formatMoney(input.pendingVerificationMinor, input.currency)}`,
@@ -842,7 +854,8 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
     payY += 11.5;
     for (const p of visiblePayments) {
       const ref = p.externalReference ? ` (${p.externalReference})` : '';
-      const line = `* ${formatPaymentMethod(p.paymentMethod)}${ref} - ${formatMoney(p.amountMinor, p.currency)} [${p.status}]`;
+      const dateStr = p.paidAt ? ` • ${formatDisplayDate(p.paidAt)}` : '';
+      const line = `* ${formatPaymentMethod(p.paymentMethod)}${ref}${dateStr} - ${formatMoney(p.amountMinor, p.currency)} [${p.status}]`;
       const wrapped = wrapText(line, leftW - 20, 7.6, false);
       if (wrapped[0]) {
         page.text(wrapped[0], MARGIN_L + 10, payY, { size: 7.6, color: COLOR_BODY });

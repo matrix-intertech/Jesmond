@@ -14,6 +14,8 @@ interface CreditSaleRow {
   invoiceNumber: string;
   orderId: string;
   effectiveStatus: CreditSaleStatus;
+  paymentStatus?: "UNPAID" | "PARTIALLY_PAID" | "PAID" | "OVERDUE";
+  isCreditInvoice?: boolean;
   isOverdue: boolean;
   currency: string;
   totalMinor: number;
@@ -24,7 +26,7 @@ interface CreditSaleRow {
   invoiceDate: string;
   dueDate: string;
   buyerOrganization?: { id: string; name: string };
-  order?: { id: string; orderNumber: string; status: string };
+  order?: { id: string; orderNumber: string; status: string; isCreditOrder?: boolean };
 }
 
 interface CreditSalesSummary {
@@ -294,6 +296,7 @@ export default function VendorCreditSalesPage() {
                   <th className="px-4 py-3">Amount Received</th>
                   <th className="px-4 py-3">Outstanding Balance</th>
                   <th className="px-4 py-3">Payment Status</th>
+                  <th className="px-4 py-3">Credit Status</th>
                   <th className="px-4 py-3">Actions</th>
                 </tr>
               </thead>
@@ -337,6 +340,17 @@ export default function VendorCreditSalesPage() {
                         }`}
                       >
                         {row.effectiveStatus.replace(/_/g, " ")}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                          row.balanceDueMinor > 0
+                            ? "border-purple-200 bg-purple-50 text-purple-700"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        {row.balanceDueMinor > 0 ? "Credit Order" : "Settled"}
                       </span>
                     </td>
                     <td className="px-4 py-3">

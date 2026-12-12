@@ -15,12 +15,16 @@ type InvoiceStatus =
   | "OVERDUE"
   | "CANCELLED";
 
+type ProcurementPaymentStatus = "UNPAID" | "PARTIALLY_PAID" | "PAID" | "OVERDUE";
+
 interface VendorInvoiceRow {
   id: string;
   invoiceNumber: string;
   orderId: string;
   status: InvoiceStatus;
   effectiveStatus: InvoiceStatus;
+  paymentStatus?: ProcurementPaymentStatus;
+  isCreditInvoice?: boolean;
   currency: string;
   subtotalMinor: number;
   totalMinor: number;
@@ -61,8 +65,67 @@ const STATUS_BADGE: Record<InvoiceStatus, string> = {
   CANCELLED: "bg-rose-100 text-rose-700 border-rose-200",
 };
 
+const PAYMENT_STATUS_BADGE: Record<ProcurementPaymentStatus, string> = {
+  UNPAID: "bg-slate-100 text-slate-700 border-slate-200",
+  PARTIALLY_PAID: "bg-amber-100 text-amber-800 border-amber-200",
+  PAID: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  OVERDUE: "bg-red-100 text-red-800 border-red-200",
+};
+
+const ZERO_DECIMAL_CURRENCIES = new Set(["JPY", "KRW", "VND"]);
+
+function getCurrencyDecimals(currency = "AUD"): number {
+  return ZERO_DECIMAL_CURRENCIES.has(currency.toUpperCase()) ? 0 : 2;
+}
+
 function formatMoney(minor: number, currency = "AUD") {
-  return `${currency.toUpperCase()} ${(minor / 100).toFixed(2)}`;
+  const decimals = getCurrencyDecimals(currency);
+  const divisor = 10 ** decimals;
+  return `${currency.toUpperCase()} ${(minor / divisor).toFixed(decimals)}`;
+}
+
+function parseAmountReceivedMinor(
+  raw: string,
+  maxMinor: number,
+  currency = "AUD",
+): { valid: boolean; amountMinor: number; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, amountMinor: 0, error: "" };
+  }
+  const decimals = getCurrencyDecimals(currency);
+  const pattern =
+    decimals === 0 ? /^\d+$/ : new RegExp(`^\\d+(\\.\\d{1,${decimals}})?$`);
+  if (trimmed.startsWith("-")) {
+    return {
+      valid: false,
+      amountMinor: 0,
+      error: "Amount received cannot be negative.",
+    };
+  }
+  if (!pattern.test(trimmed)) {
+    return {
+      valid: false,
+      amountMinor: 0,
+      error:
+        decimals === 0
+          ? `Enter a whole number amount for ${currency.toUpperCase()}.`
+          : `Enter a valid amount with up to ${decimals} decimal places.`,
+    };
+  }
+  const numeric = Number(trimmed);
+  if (!Number.isFinite(numeric) || numeric < 0) {
+    return { valid: false, amountMinor: 0, error: "Invalid payment amount." };
+  }
+  const amountMinor = Math.round(numeric * 10 ** decimals);
+  if (amountMinor > maxMinor) {
+    return {
+      valid: false,
+      amountMinor,
+      error: `Amount received cannot exceed invoice total (${formatMoney(maxMinor, currency)}).`,
+    };
+  }
+  return { valid: true, amountMinor, error: "" };
 }
 
 function formatDate(val: string) {
@@ -108,6 +171,33 @@ export default function VendorInvoicesPage() {
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
   const [submitImmediately, setSubmitImmediately] = useState(false);
+  const [amountReceivedInput, setAmountReceivedInput] = useState("0");
+  const [paymentReference, setPaymentReference] = useState("");
+  const [paymentDate, setPaymentDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+
+  const selectedOrder =
+    eligibleOrders.find((o) => o.id === selectedOrderId) || null;
+  const selectedOrderTotalMinor = selectedOrder?.totalMinor ?? 0;
+  const selectedOrderCurrency = selectedOrder?.currency || "AUD";
+  const parsedPayment = parseAmountReceivedMinor(
+    amountReceivedInput,
+    selectedOrderTotalMinor,
+    selectedOrderCurrency,
+  );
+  const liveOutstandingMinor = Math.max(
+    0,
+    selectedOrderTotalMinor - (parsedPayment.valid ? parsedPayment.amountMinor : 0),
+  );
+  const livePaymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PAID" =
+    !parsedPayment.valid || parsedPayment.amountMinor <= 0
+      ? "UNPAID"
+      : parsedPayment.amountMinor >= selectedOrderTotalMinor &&
+          selectedOrderTotalMinor > 0
+        ? "PAID"
+        : "PARTIALLY_PAID";
+  const liveIsCreditOrder = liveOutstandingMinor > 0;
 
   const loadInvoices = useCallback(async () => {
     setLoading(true);
@@ -187,6 +277,9 @@ export default function VendorInvoicesPage() {
     setDueDate(defaultDue);
     setNotes("");
     setSubmitImmediately(false);
+    setAmountReceivedInput("0");
+    setPaymentReference("");
+    setPaymentDate(new Date().toISOString().slice(0, 10));
     setShowCreate(true);
     setError("");
     setDuplicateConflict(null);
@@ -227,16 +320,31 @@ export default function VendorInvoicesPage() {
         setEditingInvoice(null);
         setMessage(`Draft invoice ${editingInvoice.invoiceNumber} updated.`);
       } else {
+        if (!parsedPayment.valid) {
+          throw new Error(parsedPayment.error || "Invalid payment amount");
+        }
+        const payload: Record<string, unknown> = {
+          orderId: selectedOrderId,
+          dueDate: new Date(`${dueDate}T23:59:59.000Z`).toISOString(),
+          notes: notes.trim() || undefined,
+          submitImmediately,
+          amountReceivedMinor: parsedPayment.amountMinor,
+        };
+        if (parsedPayment.amountMinor > 0) {
+          if (paymentReference.trim()) {
+            payload.paymentReference = paymentReference.trim();
+          }
+          if (paymentDate) {
+            payload.paymentDate = new Date(
+              `${paymentDate}T12:00:00.000Z`,
+            ).toISOString();
+          }
+        }
         const res = await fetch(`${apiBase}/api/v1/vendor/invoices`, {
           method: "POST",
           headers,
           credentials: "include",
-          body: JSON.stringify({
-            orderId: selectedOrderId,
-            dueDate: new Date(`${dueDate}T23:59:59.000Z`).toISOString(),
-            notes: notes.trim() || undefined,
-            submitImmediately,
-          }),
+          body: JSON.stringify(payload),
         });
         const json = await res.json().catch((): null => null);
         if (!res.ok) {
@@ -540,10 +648,165 @@ export default function VendorInvoicesPage() {
               />
             </div>
 
+            {!editingInvoice && selectedOrder && (
+              <div
+                className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+                data-testid="invoice-payment-details-section"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Payment Details
+                  </h4>
+                  <span
+                    data-testid="invoice-payment-status-display"
+                    className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                      PAYMENT_STATUS_BADGE[livePaymentStatus]
+                    }`}
+                  >
+                    {livePaymentStatus.replace(/_/g, " ")}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="invoice-amount-received"
+                      className="block text-xs font-semibold uppercase text-slate-600"
+                    >
+                      Amount Already Received ({selectedOrderCurrency})
+                    </label>
+                    <input
+                      id="invoice-amount-received"
+                      data-testid="invoice-amount-received-input"
+                      type="text"
+                      inputMode="decimal"
+                      value={amountReceivedInput}
+                      onChange={(e) => setAmountReceivedInput(e.target.value)}
+                      placeholder="0.00"
+                      className={`mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm ${
+                        parsedPayment.error
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-slate-300"
+                      }`}
+                    />
+                    {parsedPayment.error ? (
+                      <p
+                        data-testid="invoice-amount-received-error"
+                        className="mt-1 text-xs font-medium text-red-600"
+                      >
+                        {parsedPayment.error}
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Max: {formatMoney(selectedOrderTotalMinor, selectedOrderCurrency)}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="invoice-payment-reference"
+                      className="block text-xs font-semibold uppercase text-slate-600"
+                    >
+                      Payment Reference (Optional)
+                    </label>
+                    <input
+                      id="invoice-payment-reference"
+                      data-testid="invoice-payment-reference-input"
+                      type="text"
+                      maxLength={120}
+                      value={paymentReference}
+                      onChange={(e) => setPaymentReference(e.target.value)}
+                      placeholder="e.g. EFT-90210"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
+
+                  {parsedPayment.valid && parsedPayment.amountMinor > 0 && (
+                    <div>
+                      <label
+                        htmlFor="invoice-payment-date"
+                        className="block text-xs font-semibold uppercase text-slate-600"
+                      >
+                        Payment Date
+                      </label>
+                      <input
+                        id="invoice-payment-date"
+                        data-testid="invoice-payment-date-input"
+                        type="date"
+                        required
+                        value={paymentDate}
+                        onChange={(e) => setPaymentDate(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Live Payment Summary */}
+                <div
+                  data-testid="invoice-live-payment-summary"
+                  className="grid grid-cols-2 gap-3 rounded-lg border border-indigo-100 bg-white p-3 sm:grid-cols-5"
+                >
+                  <div>
+                    <p className="text-[11px] font-medium uppercase text-slate-500">
+                      Invoice Total
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                      {formatMoney(selectedOrderTotalMinor, selectedOrderCurrency)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium uppercase text-slate-500">
+                      Amount Received
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-emerald-700">
+                      {formatMoney(
+                        parsedPayment.valid ? parsedPayment.amountMinor : 0,
+                        selectedOrderCurrency,
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium uppercase text-slate-500">
+                      Outstanding Balance
+                    </p>
+                    <p className="mt-0.5 text-sm font-bold text-amber-700">
+                      {formatMoney(liveOutstandingMinor, selectedOrderCurrency)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium uppercase text-slate-500">
+                      Payment Status
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                      {livePaymentStatus}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium uppercase text-slate-500">
+                      Credit Order
+                    </p>
+                    <p
+                      className={`mt-0.5 text-sm font-semibold ${
+                        liveIsCreditOrder ? "text-purple-700" : "text-slate-600"
+                      }`}
+                    >
+                      {liveIsCreditOrder ? "YES" : "NO"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={busy || (!editingInvoice && eligibleOrders.length === 0)}
+                disabled={
+                  busy ||
+                  (!editingInvoice &&
+                    (eligibleOrders.length === 0 || !parsedPayment.valid))
+                }
                 className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 {busy
@@ -578,6 +841,7 @@ export default function VendorInvoicesPage() {
                   <th className="px-4 py-3">Total</th>
                   <th className="px-4 py-3">Paid</th>
                   <th className="px-4 py-3">Balance Due</th>
+                  <th className="px-4 py-3">Payment Status</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Actions</th>
                 </tr>
@@ -613,6 +877,15 @@ export default function VendorInvoicesPage() {
                     </td>
                     <td className="px-4 py-3 font-semibold text-slate-900">
                       {formatMoney(inv.balanceDueMinor, inv.currency)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                          PAYMENT_STATUS_BADGE[inv.paymentStatus || "UNPAID"]
+                        }`}
+                      >
+                        {(inv.paymentStatus || "UNPAID").replace(/_/g, " ")}
+                      </span>
                     </td>
                     <td className="px-4 py-3">
                       <span
