@@ -21,6 +21,13 @@ import {
 } from '@prisma/client';
 
 export class RecordVendorPaymentDto {
+  @ApiPropertyOptional({
+    description: 'Optional invoice ID to allocate this payment to',
+  })
+  @IsOptional()
+  @IsUUID()
+  invoiceId?: string;
+
   @ApiProperty({ minimum: 1 })
   @IsInt()
   @Min(1)

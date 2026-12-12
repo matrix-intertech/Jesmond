@@ -36,6 +36,15 @@ export class CreateVendorInvoiceDto {
   submitImmediately?: boolean;
 
   @ApiPropertyOptional({
+    description: 'Invoice amount in minor currency units (defaults to remaining uninvoiced order balance)',
+    minimum: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  invoiceAmountMinor?: number;
+
+  @ApiPropertyOptional({
     description: 'Amount already received in minor currency units (e.g. cents)',
     minimum: 0,
   })
@@ -43,6 +52,13 @@ export class CreateVendorInvoiceDto {
   @IsInt()
   @Min(0)
   amountReceivedMinor?: number;
+
+  @ApiPropertyOptional({
+    description: 'Explicit confirmation that payment was already received directly by the vendor',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmDirectPayment?: boolean;
 
   @ApiPropertyOptional({ enum: VendorOfflinePaymentMethod })
   @IsOptional()

@@ -3964,6 +3964,11 @@ enum VendorOrderPaymentStatus {
   REVERSED
 }
 
+enum VendorPaymentSource {
+  BUYER_SUBMITTED
+  VENDOR_DIRECT
+}
+
 enum VendorOrderRefundStatus {
   RECORDED
   CONFIRMED_BY_BUYER
@@ -3990,6 +3995,7 @@ model VendorOrderPayment {
   amountMinor         Int
   currency            String                     @default("AUD") @db.VarChar(3)
   paymentMethod       VendorOfflinePaymentMethod
+  paymentSource       VendorPaymentSource        @default(BUYER_SUBMITTED)
   status              VendorOrderPaymentStatus   @default(PENDING_VERIFICATION)
   externalReference   String?
   paidAt              DateTime

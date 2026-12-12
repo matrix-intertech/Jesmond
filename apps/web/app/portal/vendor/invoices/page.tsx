@@ -29,6 +29,7 @@ interface VendorInvoiceRow {
   subtotalMinor: number;
   totalMinor: number;
   amountPaidMinor: number;
+  pendingVerificationMinor?: number;
   balanceDueMinor: number;
   invoiceDate: string;
   dueDate: string;
@@ -53,6 +54,9 @@ interface EligibleOrder {
   status: string;
   currency: string;
   totalMinor: number;
+  invoicedMinor?: number;
+  remainingInvoicableMinor?: number;
+  confirmedPaidMinor?: number;
   buyerOrganization?: { name: string };
 }
 
@@ -84,14 +88,18 @@ function formatMoney(minor: number, currency = "AUD") {
   return `${currency.toUpperCase()} ${(minor / divisor).toFixed(decimals)}`;
 }
 
-function parseAmountReceivedMinor(
+function parseCurrencyAmountMinor(
   raw: string,
   maxMinor: number,
   currency = "AUD",
+  options: { allowZero?: boolean; label?: string } = {},
 ): { valid: boolean; amountMinor: number; error: string } {
+  const { allowZero = true, label = "Amount" } = options;
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { valid: true, amountMinor: 0, error: "" };
+    return allowZero
+      ? { valid: true, amountMinor: 0, error: "" }
+      : { valid: false, amountMinor: 0, error: `${label} is required.` };
   }
   const decimals = getCurrencyDecimals(currency);
   const pattern =
@@ -100,7 +108,7 @@ function parseAmountReceivedMinor(
     return {
       valid: false,
       amountMinor: 0,
-      error: "Amount received cannot be negative.",
+      error: `${label} cannot be negative.`,
     };
   }
   if (!pattern.test(trimmed)) {
@@ -115,17 +123,29 @@ function parseAmountReceivedMinor(
   }
   const numeric = Number(trimmed);
   if (!Number.isFinite(numeric) || numeric < 0) {
-    return { valid: false, amountMinor: 0, error: "Invalid payment amount." };
+    return { valid: false, amountMinor: 0, error: `Invalid ${label.toLowerCase()}.` };
   }
   const amountMinor = Math.round(numeric * 10 ** decimals);
+  if (!allowZero && amountMinor <= 0) {
+    return {
+      valid: false,
+      amountMinor,
+      error: `${label} must be greater than zero.`,
+    };
+  }
   if (amountMinor > maxMinor) {
     return {
       valid: false,
       amountMinor,
-      error: `Amount received cannot exceed invoice total (${formatMoney(maxMinor, currency)}).`,
+      error: `${label} cannot exceed ${formatMoney(maxMinor, currency)}.`,
     };
   }
   return { valid: true, amountMinor, error: "" };
+}
+
+function formatMinorInput(minor: number, currency = "AUD"): string {
+  const decimals = getCurrencyDecimals(currency);
+  return (minor / 10 ** decimals).toFixed(decimals);
 }
 
 function formatDate(val: string) {
@@ -171,33 +191,52 @@ export default function VendorInvoicesPage() {
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
   const [submitImmediately, setSubmitImmediately] = useState(false);
+  const [invoiceAmountInput, setInvoiceAmountInput] = useState("");
   const [amountReceivedInput, setAmountReceivedInput] = useState("0");
+  const [paymentMethod, setPaymentMethod] = useState("BANK_TRANSFER");
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentDate, setPaymentDate] = useState(() =>
     new Date().toISOString().slice(0, 10),
   );
+  const [confirmDirectPayment, setConfirmDirectPayment] = useState(false);
 
   const selectedOrder =
     eligibleOrders.find((o) => o.id === selectedOrderId) || null;
-  const selectedOrderTotalMinor = selectedOrder?.totalMinor ?? 0;
   const selectedOrderCurrency = selectedOrder?.currency || "AUD";
-  const parsedPayment = parseAmountReceivedMinor(
-    amountReceivedInput,
-    selectedOrderTotalMinor,
+  const remainingInvoicableMinor =
+    selectedOrder?.remainingInvoicableMinor ?? selectedOrder?.totalMinor ?? 0;
+  const parsedInvoiceAmount = parseCurrencyAmountMinor(
+    invoiceAmountInput,
+    remainingInvoicableMinor,
     selectedOrderCurrency,
+    { allowZero: false, label: "Invoice amount" },
+  );
+  const effectiveInvoiceTotalMinor = parsedInvoiceAmount.valid
+    ? parsedInvoiceAmount.amountMinor
+    : remainingInvoicableMinor;
+  const parsedPayment = parseCurrencyAmountMinor(
+    amountReceivedInput,
+    effectiveInvoiceTotalMinor,
+    selectedOrderCurrency,
+    { allowZero: true, label: "Amount received" },
   );
   const liveOutstandingMinor = Math.max(
     0,
-    selectedOrderTotalMinor - (parsedPayment.valid ? parsedPayment.amountMinor : 0),
+    effectiveInvoiceTotalMinor -
+      (parsedPayment.valid ? parsedPayment.amountMinor : 0),
   );
   const livePaymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PAID" =
     !parsedPayment.valid || parsedPayment.amountMinor <= 0
       ? "UNPAID"
-      : parsedPayment.amountMinor >= selectedOrderTotalMinor &&
-          selectedOrderTotalMinor > 0
+      : parsedPayment.amountMinor >= effectiveInvoiceTotalMinor &&
+          effectiveInvoiceTotalMinor > 0
         ? "PAID"
         : "PARTIALLY_PAID";
   const liveIsCreditOrder = liveOutstandingMinor > 0;
+  const needsDirectConfirmation =
+    parsedPayment.valid && parsedPayment.amountMinor > 0;
+  const directConfirmationValid =
+    !needsDirectConfirmation || confirmDirectPayment;
 
   const loadInvoices = useCallback(async () => {
     setLoading(true);
@@ -270,7 +309,13 @@ export default function VendorInvoicesPage() {
 
   const openCreateModal = () => {
     setEditingInvoice(null);
-    setSelectedOrderId(eligibleOrders[0]?.id || "");
+    const firstOrder = eligibleOrders[0];
+    setSelectedOrderId(firstOrder?.id || "");
+    const firstRemaining =
+      firstOrder?.remainingInvoicableMinor ?? firstOrder?.totalMinor ?? 0;
+    setInvoiceAmountInput(
+      firstOrder ? formatMinorInput(firstRemaining, firstOrder.currency) : "",
+    );
     const defaultDue = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 10);
@@ -278,8 +323,10 @@ export default function VendorInvoicesPage() {
     setNotes("");
     setSubmitImmediately(false);
     setAmountReceivedInput("0");
+    setPaymentMethod("BANK_TRANSFER");
     setPaymentReference("");
     setPaymentDate(new Date().toISOString().slice(0, 10));
+    setConfirmDirectPayment(false);
     setShowCreate(true);
     setError("");
     setDuplicateConflict(null);
@@ -320,17 +367,28 @@ export default function VendorInvoicesPage() {
         setEditingInvoice(null);
         setMessage(`Draft invoice ${editingInvoice.invoiceNumber} updated.`);
       } else {
+        if (!parsedInvoiceAmount.valid) {
+          throw new Error(parsedInvoiceAmount.error || "Invalid invoice amount");
+        }
         if (!parsedPayment.valid) {
           throw new Error(parsedPayment.error || "Invalid payment amount");
+        }
+        if (!directConfirmationValid) {
+          throw new Error(
+            "Please confirm that the direct payment has already been received.",
+          );
         }
         const payload: Record<string, unknown> = {
           orderId: selectedOrderId,
           dueDate: new Date(`${dueDate}T23:59:59.000Z`).toISOString(),
           notes: notes.trim() || undefined,
           submitImmediately,
+          invoiceAmountMinor: parsedInvoiceAmount.amountMinor,
           amountReceivedMinor: parsedPayment.amountMinor,
         };
         if (parsedPayment.amountMinor > 0) {
+          payload.paymentMethod = paymentMethod;
+          payload.confirmDirectPayment = true;
           if (paymentReference.trim()) {
             payload.paymentReference = paymentReference.trim();
           }
@@ -587,22 +645,96 @@ export default function VendorInvoicesPage() {
                     data-testid="no-eligible-orders-notice"
                     className="mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900"
                   >
-                    All accepted, in-fulfilment, or completed procurement orders already have an active invoice. Cancel an unpaid invoice or accept a new order to create another invoice.
+                    All accepted, in-fulfilment, or completed procurement orders are already fully invoiced or paid. Cancel an unpaid invoice or accept a new order to create another invoice.
                   </div>
                 ) : (
-                  <select
-                    required
-                    value={selectedOrderId}
-                    onChange={(e) => setSelectedOrderId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  >
-                    {eligibleOrders.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.orderNumber} — {o.buyerOrganization?.name || "Buyer"} (
-                        {formatMoney(o.totalMinor, o.currency)})
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <select
+                      required
+                      value={selectedOrderId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setSelectedOrderId(nextId);
+                        const nextOrder = eligibleOrders.find((o) => o.id === nextId);
+                        if (nextOrder) {
+                          const rem =
+                            nextOrder.remainingInvoicableMinor ?? nextOrder.totalMinor;
+                          setInvoiceAmountInput(
+                            formatMinorInput(rem, nextOrder.currency),
+                          );
+                        }
+                        setAmountReceivedInput("0");
+                        setConfirmDirectPayment(false);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    >
+                      {eligibleOrders.map((o) => {
+                        const rem = o.remainingInvoicableMinor ?? o.totalMinor;
+                        return (
+                          <option key={o.id} value={o.id}>
+                            {o.orderNumber} — {o.buyerOrganization?.name || "Buyer"} (Order{" "}
+                            {formatMoney(o.totalMinor, o.currency)} · Remaining{" "}
+                            {formatMoney(rem, o.currency)})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {selectedOrder && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Order Total:{" "}
+                        <span className="font-semibold text-slate-700">
+                          {formatMoney(selectedOrder.totalMinor, selectedOrderCurrency)}
+                        </span>{" "}
+                        · Already Invoiced:{" "}
+                        <span className="font-semibold text-slate-700">
+                          {formatMoney(
+                            selectedOrder.invoicedMinor ?? 0,
+                            selectedOrderCurrency,
+                          )}
+                        </span>{" "}
+                        · Remaining Uninvoiced:{" "}
+                        <span className="font-semibold text-indigo-700">
+                          {formatMoney(remainingInvoicableMinor, selectedOrderCurrency)}
+                        </span>
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {!editingInvoice && selectedOrder && (
+              <div>
+                <label
+                  htmlFor="invoice-amount-input"
+                  className="block text-xs font-semibold uppercase text-slate-600"
+                >
+                  Invoice Amount ({selectedOrderCurrency}) *
+                </label>
+                <input
+                  id="invoice-amount-input"
+                  data-testid="invoice-amount-input"
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  value={invoiceAmountInput}
+                  onChange={(e) => setInvoiceAmountInput(e.target.value)}
+                  className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${
+                    parsedInvoiceAmount.error
+                      ? "border-red-400"
+                      : "border-slate-300"
+                  }`}
+                />
+                {parsedInvoiceAmount.error ? (
+                  <p className="mt-1 text-xs font-medium text-red-600">
+                    {parsedInvoiceAmount.error}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-slate-500">
+                    You can invoice a partial amount up to{" "}
+                    {formatMoney(remainingInvoicableMinor, selectedOrderCurrency)} and
+                    create additional invoices later.
+                  </p>
                 )}
               </div>
             )}
@@ -698,9 +830,32 @@ export default function VendorInvoicesPage() {
                       </p>
                     ) : (
                       <p className="mt-1 text-xs text-slate-500">
-                        Max: {formatMoney(selectedOrderTotalMinor, selectedOrderCurrency)}
+                        Max: {formatMoney(effectiveInvoiceTotalMinor, selectedOrderCurrency)}
                       </p>
                     )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="invoice-payment-method"
+                      className="block text-xs font-semibold uppercase text-slate-600"
+                    >
+                      Payment Method
+                    </label>
+                    <select
+                      id="invoice-payment-method"
+                      data-testid="invoice-payment-method-select"
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="BANK_TRANSFER">Bank Transfer</option>
+                      <option value="CASH">Cash</option>
+                      <option value="CARD_TERMINAL_OFFLINE">Card Terminal (Offline)</option>
+                      <option value="CHEQUE">Cheque</option>
+                      <option value="UPI">UPI</option>
+                      <option value="OTHER">Other</option>
+                    </select>
                   </div>
 
                   <div>
@@ -721,8 +876,10 @@ export default function VendorInvoicesPage() {
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     />
                   </div>
+                </div>
 
-                  {parsedPayment.valid && parsedPayment.amountMinor > 0 && (
+                {needsDirectConfirmation && (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div>
                       <label
                         htmlFor="invoice-payment-date"
@@ -740,31 +897,55 @@ export default function VendorInvoicesPage() {
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                       />
                     </div>
-                  )}
-                </div>
+                    <div className="flex items-end">
+                      <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-xs text-emerald-900">
+                        <input
+                          type="checkbox"
+                          data-testid="invoice-confirm-direct-payment-checkbox"
+                          checked={confirmDirectPayment}
+                          onChange={(e) => setConfirmDirectPayment(e.target.checked)}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          I confirm this payment was already received directly from the
+                          buyer. It will be marked <strong>CONFIRMED</strong> and the
+                          buyer will be notified.
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
 
                 {/* Live Payment Summary */}
                 <div
                   data-testid="invoice-live-payment-summary"
-                  className="grid grid-cols-2 gap-3 rounded-lg border border-indigo-100 bg-white p-3 sm:grid-cols-5"
+                  className="grid grid-cols-2 gap-3 rounded-lg border border-indigo-100 bg-white p-3 sm:grid-cols-6"
                 >
                   <div>
                     <p className="text-[11px] font-medium uppercase text-slate-500">
                       Invoice Total
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-slate-900">
-                      {formatMoney(selectedOrderTotalMinor, selectedOrderCurrency)}
+                      {formatMoney(effectiveInvoiceTotalMinor, selectedOrderCurrency)}
                     </p>
                   </div>
                   <div>
                     <p className="text-[11px] font-medium uppercase text-slate-500">
-                      Amount Received
+                      Confirmed Received
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-emerald-700">
                       {formatMoney(
                         parsedPayment.valid ? parsedPayment.amountMinor : 0,
                         selectedOrderCurrency,
                       )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium uppercase text-slate-500">
+                      Pending Confirmation
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-slate-600">
+                      {formatMoney(0, selectedOrderCurrency)}
                     </p>
                   </div>
                   <div>
@@ -805,7 +986,10 @@ export default function VendorInvoicesPage() {
                 disabled={
                   busy ||
                   (!editingInvoice &&
-                    (eligibleOrders.length === 0 || !parsedPayment.valid))
+                    (eligibleOrders.length === 0 ||
+                      !parsedInvoiceAmount.valid ||
+                      !parsedPayment.valid ||
+                      !directConfirmationValid))
                 }
                 className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
@@ -873,7 +1057,12 @@ export default function VendorInvoicesPage() {
                       {formatMoney(inv.totalMinor, inv.currency)}
                     </td>
                     <td className="px-4 py-3 text-emerald-700">
-                      {formatMoney(inv.amountPaidMinor, inv.currency)}
+                      <div>{formatMoney(inv.amountPaidMinor, inv.currency)}</div>
+                      {(inv.pendingVerificationMinor ?? 0) > 0 && (
+                        <div className="text-[11px] font-medium text-amber-700">
+                          +{formatMoney(inv.pendingVerificationMinor ?? 0, inv.currency)} pending
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-semibold text-slate-900">
                       {formatMoney(inv.balanceDueMinor, inv.currency)}

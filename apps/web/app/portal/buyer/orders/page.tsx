@@ -69,6 +69,17 @@ export default function BuyerOrdersPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [selectedOrder, setSelectedOrder] = useState<BuyerOrderRecord | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [orderInvoices, setOrderInvoices] = useState<any[]>([]);
+  const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
+  const [payAmountInput, setPayAmountInput] = useState("");
+  const [payMethod, setPayMethod] = useState("BANK_TRANSFER");
+  const [payReference, setPayReference] = useState("");
+  const [payDate, setPayDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+  const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
+  const [paySuccess, setPaySuccess] = useState<string | null>(null);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -101,23 +112,131 @@ export default function BuyerOrdersPage() {
     loadOrders();
   }, [loadOrders]);
 
+  const loadOrderInvoices = useCallback(async (orderId: string) => {
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/procurement/invoices`, {
+        headers: buildAuthHeaders(),
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        setOrderInvoices([]);
+        return;
+      }
+      const json = await res.json();
+      const all = Array.isArray(json?.items) ? json.items : [];
+      setOrderInvoices(all.filter((inv: any) => inv.orderId === orderId));
+    } catch {
+      setOrderInvoices([]);
+    }
+  }, []);
+
   const openOrderDetail = async (order: BuyerOrderRecord) => {
     setSelectedOrder(order);
+    setPayingInvoiceId(null);
+    setPayError(null);
+    setPaySuccess(null);
     setLoadingDetail(true);
     try {
+      const [ordRes] = await Promise.all([
+        fetch(`${getApiUrl()}/api/v1/buyer/vendor/orders/${order.id}`, {
+          headers: buildAuthHeaders(),
+          credentials: "include",
+        }),
+        loadOrderInvoices(order.id),
+      ]);
+      if (ordRes.ok) {
+        const detail = await ordRes.json();
+        setSelectedOrder(detail);
+      }
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  const handleSubmitBuyerPayment = async (
+    e: React.FormEvent,
+    order: BuyerOrderRecord,
+    invoice: any,
+  ) => {
+    e.preventDefault();
+    setPayError(null);
+    setPaySuccess(null);
+
+    const parsed = Number(payAmountInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setPayError("Enter a valid payment amount greater than zero.");
+      return;
+    }
+    const amountMinor = Math.round(parsed * 100);
+    if (amountMinor > invoice.balanceDueMinor) {
+      setPayError(
+        `Amount cannot exceed outstanding balance (${formatMoney(invoice.balanceDueMinor, invoice.currency)}).`,
+      );
+      return;
+    }
+
+    setPayBusy(true);
+    try {
+      const formData = new FormData();
+      formData.append("invoiceId", invoice.id);
+      formData.append("amountMinor", String(amountMinor));
+      formData.append("currency", invoice.currency || order.currency);
+      formData.append("paymentMethod", payMethod);
+      formData.append("paidAt", new Date(`${payDate}T12:00:00.000Z`).toISOString());
+      if (payReference.trim()) {
+        formData.append("externalReference", payReference.trim());
+      }
+
       const res = await fetch(
-        `${getApiUrl()}/api/v1/buyer/vendor/orders/${order.id}`,
+        `${getApiUrl()}/api/v1/buyer/vendor/orders/${order.id}/payments`,
+        {
+          method: "POST",
+          headers: buildAuthHeaders(),
+          credentials: "include",
+          body: formData,
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.message || "Failed to submit payment.");
+      }
+
+      setPayingInvoiceId(null);
+      setPayAmountInput("");
+      setPayReference("");
+      setPaySuccess(
+        `Payment submitted for ${invoice.invoiceNumber}. Awaiting vendor confirmation.`,
+      );
+      await loadOrderInvoices(order.id);
+    } catch (err: any) {
+      setPayError(err?.message || "Unable to submit payment.");
+    } finally {
+      setPayBusy(false);
+    }
+  };
+
+  const handleDownloadBuyerInvoicePdf = async (invoice: any) => {
+    try {
+      const res = await fetch(
+        `${getApiUrl()}/api/v1/procurement/invoices/${invoice.id}/pdf`,
         {
           headers: buildAuthHeaders(),
           credentials: "include",
         },
       );
-      if (res.ok) {
-        const detail = await res.json();
-        setSelectedOrder(detail);
-      }
-    } finally {
-      setLoadingDetail(false);
+      if (!res.ok) throw new Error("Failed to download PDF");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${invoice.invoiceNumber}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setPayError(err?.message || "Unable to download invoice PDF.");
     }
   };
 
@@ -350,6 +469,225 @@ export default function BuyerOrdersPage() {
                 <span className="text-text-primary">{selectedOrder.vendorNotes}</span>
               </div>
             )}
+
+            {/* Invoices & Payments */}
+            <div className="mt-5 space-y-3 border-t border-border-subtle pt-4">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-text-secondary">
+                Invoices &amp; Payments
+              </h3>
+
+              {payError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {payError}
+                </div>
+              )}
+              {paySuccess && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                  {paySuccess}
+                </div>
+              )}
+
+              {orderInvoices.length === 0 ? (
+                <p className="text-xs text-text-secondary">
+                  No submitted invoices for this order yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {orderInvoices.map((inv) => {
+                    const invPayments = (inv.order?.payments || []).filter(
+                      (p: any) =>
+                        p.invoiceId
+                          ? p.invoiceId === inv.id
+                          : (inv.order?.invoices || []).length <= 1,
+                    );
+                    const isPaying = payingInvoiceId === inv.id;
+
+                    return (
+                      <div
+                        key={inv.id}
+                        data-testid={`buyer-invoice-card-${inv.id}`}
+                        className="space-y-2.5 rounded-xl border border-border-subtle p-3.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-mono font-bold text-text-primary">
+                              {inv.invoiceNumber}
+                            </span>
+                            <span className="ml-2 rounded-full border border-border-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-semibold">
+                              {String(inv.effectiveStatus || inv.status).replace(/_/g, " ")}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadBuyerInvoicePdf(inv)}
+                              className="rounded-lg border border-border-subtle px-2.5 py-1 font-semibold text-text-primary hover:bg-surface-muted"
+                            >
+                              PDF
+                            </button>
+                            {inv.balanceDueMinor > 0 && inv.status !== "CANCELLED" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPayingInvoiceId(isPaying ? null : inv.id);
+                                  setPayAmountInput(
+                                    (inv.balanceDueMinor / 100).toFixed(2),
+                                  );
+                                  setPayError(null);
+                                }}
+                                className="rounded-lg bg-primary px-2.5 py-1 font-semibold text-white hover:opacity-90"
+                              >
+                                {isPaying ? "Cancel" : "Submit Payment"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 rounded-lg bg-surface-muted p-2.5 sm:grid-cols-4">
+                          <div>
+                            <p className="text-[10px] uppercase text-text-secondary">
+                              Invoice Total
+                            </p>
+                            <p className="font-bold text-text-primary">
+                              {formatMoney(inv.totalMinor, inv.currency)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] uppercase text-text-secondary">
+                              Confirmed
+                            </p>
+                            <p className="font-bold text-emerald-700">
+                              {formatMoney(inv.amountPaidMinor, inv.currency)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] uppercase text-text-secondary">
+                              Pending
+                            </p>
+                            <p className="font-bold text-amber-700">
+                              {formatMoney(
+                                inv.pendingVerificationMinor || 0,
+                                inv.currency,
+                              )}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] uppercase text-text-secondary">
+                              Outstanding
+                            </p>
+                            <p className="font-bold text-text-primary">
+                              {formatMoney(inv.balanceDueMinor, inv.currency)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {invPayments.length > 0 && (
+                          <div className="space-y-1.5">
+                            {invPayments.map((p: any) => (
+                              <div
+                                key={p.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle px-2.5 py-1.5"
+                              >
+                                <div>
+                                  <span className="font-semibold text-text-primary">
+                                    {formatMoney(p.amountMinor, p.currency || inv.currency)}
+                                  </span>
+                                  <span className="ml-1.5 text-[11px] text-text-secondary">
+                                    {p.paymentSource === "VENDOR_DIRECT"
+                                      ? "Vendor Direct (Confirmed)"
+                                      : "Buyer Submitted"}
+                                    {p.externalReference
+                                      ? ` • Ref: ${p.externalReference}`
+                                      : ""}
+                                  </span>
+                                </div>
+                                <span className="rounded-full bg-surface-muted px-2 py-0.5 text-[10px] font-semibold">
+                                  {p.status}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {isPaying && (
+                          <form
+                            onSubmit={(e) =>
+                              void handleSubmitBuyerPayment(e, selectedOrder, inv)
+                            }
+                            className="grid grid-cols-1 gap-2 rounded-lg border border-border-subtle bg-surface-muted/50 p-3 sm:grid-cols-2"
+                          >
+                            <div>
+                              <label className="block text-[10px] font-semibold uppercase text-text-secondary">
+                                Amount ({inv.currency})
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                max={(inv.balanceDueMinor / 100).toFixed(2)}
+                                required
+                                value={payAmountInput}
+                                onChange={(e) => setPayAmountInput(e.target.value)}
+                                className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold uppercase text-text-secondary">
+                                Method
+                              </label>
+                              <select
+                                value={payMethod}
+                                onChange={(e) => setPayMethod(e.target.value)}
+                                className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-xs"
+                              >
+                                <option value="BANK_TRANSFER">Bank Transfer</option>
+                                <option value="CASH">Cash</option>
+                                <option value="CHEQUE">Cheque</option>
+                                <option value="UPI">UPI</option>
+                                <option value="OTHER">Other</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold uppercase text-text-secondary">
+                                Reference
+                              </label>
+                              <input
+                                type="text"
+                                value={payReference}
+                                onChange={(e) => setPayReference(e.target.value)}
+                                placeholder="e.g. EFT-1234"
+                                className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold uppercase text-text-secondary">
+                                Payment Date
+                              </label>
+                              <input
+                                type="date"
+                                required
+                                value={payDate}
+                                onChange={(e) => setPayDate(e.target.value)}
+                                className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                            <div className="sm:col-span-2 flex justify-end">
+                              <button
+                                type="submit"
+                                disabled={payBusy}
+                                className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                              >
+                                {payBusy ? "Submitting..." : "Submit Payment for Confirmation"}
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

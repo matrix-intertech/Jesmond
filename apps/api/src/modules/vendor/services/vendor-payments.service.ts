@@ -15,6 +15,7 @@ import {
   VendorOrderPaymentStatus,
   VendorOrderRefundStatus,
   VendorOrderStatus,
+  VendorPaymentSource,
   VendorProcurementPaymentStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -325,7 +326,7 @@ export class VendorPaymentsService {
               ],
             },
           },
-          select: { amountMinor: true },
+          select: { amountMinor: true, invoiceId: true },
         });
         const allocatedMinor = existingPayments.reduce(
           (sum, p) => sum + p.amountMinor,
@@ -337,16 +338,52 @@ export class VendorPaymentsService {
           );
         }
 
+        if (dto.invoiceId && typeof (tx as any).vendorInvoice?.findUnique === 'function') {
+          const targetInvoice = await tx.vendorInvoice.findUnique({
+            where: { id: dto.invoiceId },
+            select: {
+              id: true,
+              orderId: true,
+              status: true,
+              totalMinor: true,
+              invoiceNumber: true,
+            },
+          });
+          if (!targetInvoice || targetInvoice.orderId !== order.id) {
+            throw new NotFoundException(
+              'Invoice not found for this procurement order.',
+            );
+          }
+          if (
+            targetInvoice.status === VendorInvoiceStatus.DRAFT ||
+            targetInvoice.status === VendorInvoiceStatus.CANCELLED
+          ) {
+            throw new BadRequestException(
+              `Payments cannot be recorded against a ${targetInvoice.status} invoice.`,
+            );
+          }
+          const invoiceAllocatedMinor = existingPayments
+            .filter((p) => p.invoiceId === targetInvoice.id)
+            .reduce((sum, p) => sum + p.amountMinor, 0);
+          if (invoiceAllocatedMinor + dto.amountMinor > targetInvoice.totalMinor) {
+            throw new ConflictException(
+              `Payment of ${dto.amountMinor} exceeds remaining allocatable balance (${Math.max(0, targetInvoice.totalMinor - invoiceAllocatedMinor)}) on invoice ${targetInvoice.invoiceNumber}.`,
+            );
+          }
+        }
+
         const extRef = dto.externalReference?.trim() || null;
 
         const saved = await tx.vendorOrderPayment.create({
           data: {
             orderId: order.id,
+            invoiceId: dto.invoiceId ?? null,
             buyerOrganizationId: buyerOrgId,
             vendorAccountId: order.vendorAccountId,
             amountMinor: dto.amountMinor,
             currency,
             paymentMethod: dto.paymentMethod,
+            paymentSource: VendorPaymentSource.BUYER_SUBMITTED,
             status: VendorOrderPaymentStatus.PENDING_VERIFICATION,
             externalReference: extRef,
             paidAt,
@@ -860,7 +897,31 @@ export class VendorPaymentsService {
         `Payment ${saved.id} confirmed`,
       );
 
-      return { saved, orderNumber: payment.order.orderNumber };
+      let settledInvoice: { id: string; invoiceNumber: string; totalMinor: number } | null = null;
+      if (
+        saved.invoiceId &&
+        typeof (tx as any).vendorInvoice?.findUnique === 'function'
+      ) {
+        const inv = await tx.vendorInvoice.findUnique({
+          where: { id: saved.invoiceId },
+          select: { id: true, invoiceNumber: true, totalMinor: true, status: true },
+        });
+        if (inv && inv.status !== VendorInvoiceStatus.CANCELLED) {
+          const confirmedForInv = await tx.vendorOrderPayment.findMany({
+            where: {
+              invoiceId: inv.id,
+              status: VendorOrderPaymentStatus.CONFIRMED,
+            },
+            select: { amountMinor: true },
+          });
+          const invPaid = confirmedForInv.reduce((s, p) => s + p.amountMinor, 0);
+          if (invPaid >= inv.totalMinor && inv.totalMinor > 0) {
+            settledInvoice = inv;
+          }
+        }
+      }
+
+      return { saved, orderNumber: payment.order.orderNumber, settledInvoice };
     });
 
     await this.vendorNotifications.notifyOrganizationAdmins({
@@ -869,9 +930,28 @@ export class VendorPaymentsService {
       title: `Payment Confirmed for Order ${updated.orderNumber}`,
       body: `Vendor confirmed your payment of ${updated.saved.amountMinor} ${updated.saved.currency}.`,
       actionUrl: `/buyer/vendor/payments/${updated.saved.id}`,
-      metadata: { paymentId: updated.saved.id, orderId: updated.saved.orderId },
+      metadata: {
+        paymentId: updated.saved.id,
+        orderId: updated.saved.orderId,
+        invoiceId: updated.saved.invoiceId ?? null,
+      },
       idempotencyPrefix: `vendor-pay-conf:${updated.saved.id}`,
     });
+
+    if (updated.settledInvoice) {
+      await this.vendorNotifications.notifyOrganizationAdmins({
+        organizationId: updated.saved.buyerOrganizationId,
+        type: 'VENDOR_INVOICE_PAID',
+        title: `Invoice ${updated.settledInvoice.invoiceNumber} Fully Paid`,
+        body: `Invoice ${updated.settledInvoice.invoiceNumber} for order ${updated.orderNumber} is now fully paid.`,
+        actionUrl: `/portal/buyer/orders`,
+        metadata: {
+          invoiceId: updated.settledInvoice.id,
+          orderId: updated.saved.orderId,
+        },
+        idempotencyPrefix: `vendor-inv-paid:${updated.settledInvoice.id}`,
+      });
+    }
 
     return this.sanitizePayment(updated.saved);
   }

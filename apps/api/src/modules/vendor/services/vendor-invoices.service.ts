@@ -15,11 +15,13 @@ import {
   VendorOrderPaymentStatus,
   VendorOrderRefundStatus,
   VendorOrderStatus,
+  VendorPaymentSource,
   VendorProcurementPaymentStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
+import { VendorNotificationsService } from './vendor-notifications.service';
 import {
   VendorAccessContext,
   hasVendorPermission,
@@ -43,6 +45,7 @@ export class VendorInvoicesService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly accessService?: VendorAccessService,
+    @Optional() private readonly vendorNotifications?: VendorNotificationsService,
   ) {}
 
   private assertOrgContext(user: AuthenticatedOrgUser): string {
@@ -149,9 +152,14 @@ export class VendorInvoicesService {
     }
 
     const isCancelled = invoice.status === VendorInvoiceStatus.CANCELLED;
+    const effectiveRefundedMinor = allowUnlinkedPayments ? refundedMinor : 0;
+    const effectivePaidMinor = Math.max(
+      0,
+      confirmedPaidMinor - effectiveRefundedMinor,
+    );
     const balanceDueMinor = isCancelled
       ? 0
-      : Math.max(0, invoice.totalMinor - confirmedPaidMinor);
+      : Math.max(0, invoice.totalMinor - effectivePaidMinor);
 
     const due =
       invoice.dueDate instanceof Date
@@ -165,9 +173,9 @@ export class VendorInvoicesService {
       invoice.status !== VendorInvoiceStatus.DRAFT &&
       invoice.status !== VendorInvoiceStatus.CANCELLED
     ) {
-      if (confirmedPaidMinor >= invoice.totalMinor && invoice.totalMinor > 0) {
+      if (effectivePaidMinor >= invoice.totalMinor && invoice.totalMinor > 0) {
         effectiveStatus = VendorInvoiceStatus.PAID;
-      } else if (confirmedPaidMinor > 0) {
+      } else if (effectivePaidMinor > 0) {
         effectiveStatus = VendorInvoiceStatus.PARTIALLY_PAID;
         isOverdue = pastDue;
       } else if (pastDue) {
@@ -180,11 +188,11 @@ export class VendorInvoicesService {
 
     let paymentStatus: VendorProcurementPaymentStatus =
       VendorProcurementPaymentStatus.UNPAID;
-    if (confirmedPaidMinor >= invoice.totalMinor && invoice.totalMinor > 0) {
+    if (effectivePaidMinor >= invoice.totalMinor && invoice.totalMinor > 0) {
       paymentStatus = VendorProcurementPaymentStatus.PAID;
     } else if (isOverdue) {
       paymentStatus = VendorProcurementPaymentStatus.OVERDUE;
-    } else if (confirmedPaidMinor > 0) {
+    } else if (effectivePaidMinor > 0) {
       paymentStatus = VendorProcurementPaymentStatus.PARTIALLY_PAID;
     }
 
@@ -400,6 +408,11 @@ export class VendorInvoicesService {
           'Vendor account must be APPROVED to record confirmed payments.',
         );
       }
+      if (dto.confirmDirectPayment === false) {
+        throw new BadRequestException(
+          'Explicit confirmation is required to record a direct vendor-received payment.',
+        );
+      }
       if (
         vendorAccessContext &&
         !vendorAccessContext.isOwner &&
@@ -459,31 +472,53 @@ export class VendorInvoicesService {
         );
       }
 
-      if (amountReceivedMinor > order.totalMinor) {
-        throw new BadRequestException(
-          `Amount received (${amountReceivedMinor}) cannot exceed invoice total (${order.totalMinor}).`,
-        );
-      }
-
-      const existingActive = await tx.vendorInvoice.findFirst({
+      const activeOrderInvoices = await tx.vendorInvoice.findMany({
         where: {
           orderId: order.id,
           status: { not: VendorInvoiceStatus.CANCELLED },
         },
-        select: { id: true, invoiceNumber: true },
+        select: { id: true, invoiceNumber: true, totalMinor: true },
       });
-      if (existingActive) {
+      const invoicedMinor = activeOrderInvoices.reduce(
+        (sum, inv) => sum + inv.totalMinor,
+        0,
+      );
+      const remainingInvoicableMinor = Math.max(
+        0,
+        order.totalMinor - invoicedMinor,
+      );
+
+      if (remainingInvoicableMinor <= 0) {
+        const latestInv = activeOrderInvoices[0];
         throw new ConflictException({
-          message: `An active invoice (${existingActive.invoiceNumber}) already exists for this procurement order.`,
-          existingInvoiceId: existingActive.id,
-          existingInvoiceNumber: existingActive.invoiceNumber,
+          message: latestInv
+            ? `An active invoice (${latestInv.invoiceNumber}) already covers the full procurement order amount.`
+            : 'Procurement order is already fully invoiced.',
+          existingInvoiceId: latestInv?.id,
+          existingInvoiceNumber: latestInv?.invoiceNumber,
         });
       }
 
-      if (
-        amountReceivedMinor > 0 &&
-        typeof (tx as any).vendorOrderPayment?.findMany === 'function'
-      ) {
+      const invoiceTotalMinor =
+        dto.invoiceAmountMinor ?? remainingInvoicableMinor;
+      if (!Number.isInteger(invoiceTotalMinor) || invoiceTotalMinor < 1) {
+        throw new BadRequestException(
+          'invoiceAmountMinor must be a positive integer.',
+        );
+      }
+      if (invoiceTotalMinor > remainingInvoicableMinor) {
+        throw new BadRequestException(
+          `Invoice amount (${invoiceTotalMinor}) exceeds remaining uninvoiced order balance (${remainingInvoicableMinor}).`,
+        );
+      }
+
+      if (amountReceivedMinor > invoiceTotalMinor) {
+        throw new BadRequestException(
+          `Amount received (${amountReceivedMinor}) cannot exceed invoice total (${invoiceTotalMinor}).`,
+        );
+      }
+
+      if (typeof (tx as any).vendorOrderPayment?.findMany === 'function') {
         const existingPayments = await tx.vendorOrderPayment.findMany({
           where: {
             orderId: order.id,
@@ -495,16 +530,26 @@ export class VendorInvoicesService {
               ],
             },
           },
-          select: { amountMinor: true },
+          select: { amountMinor: true, status: true },
         });
-        const allocatedMinor = existingPayments.reduce(
-          (sum, p) => sum + p.amountMinor,
-          0,
-        );
-        if (allocatedMinor + amountReceivedMinor > order.totalMinor) {
+        const confirmedOrderMinor = existingPayments
+          .filter((p) => p.status === VendorOrderPaymentStatus.CONFIRMED)
+          .reduce((sum, p) => sum + p.amountMinor, 0);
+        if (confirmedOrderMinor >= order.totalMinor && order.totalMinor > 0) {
           throw new ConflictException(
-            `Payment of ${amountReceivedMinor} exceeds remaining allocatable order balance (${Math.max(0, order.totalMinor - allocatedMinor)}).`,
+            'Procurement order is already fully paid.',
           );
+        }
+        if (amountReceivedMinor > 0) {
+          const allocatedMinor = existingPayments.reduce(
+            (sum, p) => sum + p.amountMinor,
+            0,
+          );
+          if (allocatedMinor + amountReceivedMinor > order.totalMinor) {
+            throw new ConflictException(
+              `Payment of ${amountReceivedMinor} exceeds remaining allocatable order balance (${Math.max(0, order.totalMinor - allocatedMinor)}).`,
+            );
+          }
         }
       }
 
@@ -522,8 +567,8 @@ export class VendorInvoicesService {
           profileId: order.profileId,
           status: initialStatus,
           currency: order.currency,
-          subtotalMinor: order.subtotalMinor,
-          totalMinor: order.totalMinor,
+          subtotalMinor: invoiceTotalMinor,
+          totalMinor: invoiceTotalMinor,
           dueDate,
           notes: dto.notes?.trim() || null,
           createdByUserId: user.id,
@@ -553,6 +598,7 @@ export class VendorInvoicesService {
                   currency: true,
                   status: true,
                   paymentMethod: true,
+                  paymentSource: true,
                   externalReference: true,
                   paidAt: true,
                 },
@@ -575,10 +621,11 @@ export class VendorInvoicesService {
             currency: order.currency,
             paymentMethod:
               dto.paymentMethod ?? VendorOfflinePaymentMethod.BANK_TRANSFER,
+            paymentSource: VendorPaymentSource.VENDOR_DIRECT,
             status: VendorOrderPaymentStatus.CONFIRMED,
             externalReference: dto.paymentReference?.trim() || null,
             paidAt,
-            notes: `Recorded during invoice ${createdInvoice.invoiceNumber} creation`,
+            notes: `Direct payment confirmed during invoice ${createdInvoice.invoiceNumber} creation`,
             recordedByUserId: user.id,
             verifiedByUserId: user.id,
             verifiedAt: new Date(),
@@ -639,6 +686,35 @@ export class VendorInvoicesService {
 
       return createdInvoice;
     });
+
+    if (
+      this.vendorNotifications &&
+      (amountReceivedMinor > 0 || dto.submitImmediately)
+    ) {
+      const formattedSummary = this.formatInvoiceSummary(created);
+      const isDirectPaid = amountReceivedMinor > 0;
+      const isFullySettled = formattedSummary.balanceDueMinor === 0;
+      await this.vendorNotifications.notifyOrganizationAdmins({
+        organizationId: created.buyerOrganizationId,
+        type: isDirectPaid
+          ? 'VENDOR_DIRECT_PAYMENT_RECORDED'
+          : 'VENDOR_INVOICE_SUBMITTED',
+        title: isDirectPaid
+          ? `Invoice ${created.invoiceNumber} Created with Confirmed Payment`
+          : `New Invoice ${created.invoiceNumber} Submitted`,
+        body: isDirectPaid
+          ? `Vendor created invoice ${created.invoiceNumber} (${created.currency} ${(created.totalMinor / 100).toFixed(2)}) and confirmed direct receipt of ${created.currency} ${(amountReceivedMinor / 100).toFixed(2)}${isFullySettled ? ' (Fully Paid).' : '.'}`
+          : `Vendor submitted invoice ${created.invoiceNumber} for ${created.currency} ${(created.totalMinor / 100).toFixed(2)}.`,
+        actionUrl: `/portal/buyer/orders`,
+        metadata: {
+          invoiceId: created.id,
+          orderId: created.orderId,
+          amountReceivedMinor,
+          balanceDueMinor: formattedSummary.balanceDueMinor,
+        },
+        idempotencyPrefix: `vendor-inv-create:${created.id}`,
+      });
+    }
 
     return this.formatInvoiceSummary(created);
   }
@@ -704,6 +780,7 @@ export class VendorInvoicesService {
                 currency: true,
                 status: true,
                 paymentMethod: true,
+                paymentSource: true,
                 externalReference: true,
                 paidAt: true,
               },
@@ -810,6 +887,7 @@ export class VendorInvoicesService {
                 currency: true,
                 status: true,
                 paymentMethod: true,
+                paymentSource: true,
                 externalReference: true,
                 paidAt: true,
               },
@@ -872,11 +950,6 @@ export class VendorInvoicesService {
     const where: Prisma.VendorOrderWhereInput = {
       vendorAccountId,
       status: { in: INVOICE_ELIGIBLE_ORDER_STATUSES },
-      invoices: {
-        none: {
-          status: { not: VendorInvoiceStatus.CANCELLED },
-        },
-      },
       ...(allowedLocationIds
         ? {
             OR: [
@@ -899,10 +972,65 @@ export class VendorInvoicesService {
         totalMinor: true,
         createdAt: true,
         buyerOrganization: { select: { id: true, name: true } },
+        invoices: {
+          where: { status: { not: VendorInvoiceStatus.CANCELLED } },
+          select: { id: true, totalMinor: true },
+        },
+        payments: {
+          where: { status: VendorOrderPaymentStatus.CONFIRMED },
+          select: { amountMinor: true, currency: true },
+        },
+        refunds: {
+          where: { status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER },
+          select: { amountMinor: true, currency: true },
+        },
       },
     });
 
-    return { items: orders, total: orders.length };
+    const eligible = orders
+      .map((order) => {
+        const invoicedMinor = (order.invoices ?? []).reduce(
+          (sum, inv) => sum + inv.totalMinor,
+          0,
+        );
+        const remainingInvoicableMinor = Math.max(
+          0,
+          order.totalMinor - invoicedMinor,
+        );
+        const confirmedMinor = (order.payments ?? []).reduce(
+          (sum, p) => sum + p.amountMinor,
+          0,
+        );
+        const refundedMinor = (order.refunds ?? []).reduce(
+          (sum, r) => sum + r.amountMinor,
+          0,
+        );
+        const netConfirmedMinor = Math.max(0, confirmedMinor - refundedMinor);
+        const remainingPayableMinor = Math.max(
+          0,
+          order.totalMinor - netConfirmedMinor,
+        );
+
+        return {
+          id: order.id,
+          orderNumber: order.orderNumber,
+          status: order.status,
+          currency: order.currency,
+          subtotalMinor: order.subtotalMinor,
+          totalMinor: order.totalMinor,
+          invoicedMinor,
+          remainingInvoicableMinor,
+          confirmedPaidMinor: netConfirmedMinor,
+          remainingPayableMinor,
+          createdAt: order.createdAt,
+          buyerOrganization: order.buyerOrganization,
+        };
+      })
+      .filter(
+        (o) => o.remainingInvoicableMinor > 0 && o.remainingPayableMinor > 0,
+      );
+
+    return { items: eligible, total: eligible.length };
   }
 
   async getVendorInvoice(user: AuthenticatedOrgUser, invoiceId: string) {
@@ -944,6 +1072,7 @@ export class VendorInvoicesService {
                 amountMinor: true,
                 currency: true,
                 paymentMethod: true,
+                paymentSource: true,
                 status: true,
                 externalReference: true,
                 paidAt: true,
@@ -1368,6 +1497,7 @@ export class VendorInvoicesService {
                 amountMinor: true,
                 currency: true,
                 paymentMethod: true,
+                paymentSource: true,
                 status: true,
                 externalReference: true,
                 paidAt: true,

@@ -12,6 +12,7 @@ import {
   VendorOrderPaymentStatus,
   VendorOrderRefundStatus,
   VendorOrderStatus,
+  VendorPaymentSource,
   VendorProcurementPaymentStatus,
   VendorReviewModerationStatus,
 } from '@prisma/client';
@@ -510,6 +511,164 @@ describe('Vendor Phase 5 — Offline Payments, Refunds, Reviews & Moderation', (
       ).rejects.toThrow(BadRequestException);
       expect(prisma.vendorOrder.update).not.toHaveBeenCalled();
       expect(prisma.vendorOrderPaymentAudit.create).not.toHaveBeenCalled();
+    });
+
+    it('recordPayment links buyer-submitted payment to invoiceId with BUYER_SUBMITTED source and blocks invoice overpayment', async () => {
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        orderNumber: 'VO-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        status: VendorOrderStatus.IN_FULFILMENT,
+        currency: 'AUD',
+        totalMinor: 10000,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+      });
+      prisma.vendorOrderPayment.findMany.mockResolvedValue([
+        { amountMinor: 3000, invoiceId: 'inv-target-1' },
+      ]);
+      prisma.vendorInvoice = {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'inv-target-1',
+          orderId,
+          status: VendorInvoiceStatus.SUBMITTED,
+          totalMinor: 5000,
+          invoiceNumber: 'INV-TARGET-1',
+        }),
+      };
+
+      await expect(
+        service.recordPayment(buyerUser, orderId, {
+          invoiceId: 'inv-target-1',
+          amountMinor: 2500,
+          paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+          paidAt: '2026-12-12T00:00:00Z',
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      prisma.vendorOrderPayment.create.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        invoiceId: 'inv-target-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 2000,
+        currency: 'AUD',
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        paymentSource: VendorPaymentSource.BUYER_SUBMITTED,
+        status: VendorOrderPaymentStatus.PENDING_VERIFICATION,
+      });
+
+      const recorded = await service.recordPayment(buyerUser, orderId, {
+        invoiceId: 'inv-target-1',
+        amountMinor: 2000,
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        paidAt: '2026-12-12T00:00:00Z',
+      });
+
+      expect(recorded.invoiceId).toBe('inv-target-1');
+      expect(recorded.paymentSource).toBe(VendorPaymentSource.BUYER_SUBMITTED);
+      expect(notifications.notifyOrganizationAdmins).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: vendorOrgId,
+          idempotencyPrefix: `vendor-pay-rec:${paymentId}`,
+        }),
+      );
+    });
+
+    it('confirmPayment emits VENDOR_INVOICE_PAID notification when invoice reaches full settlement', async () => {
+      prisma.vendorOrderPayment.findUnique.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        invoiceId: 'inv-settle-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 5000,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.PENDING_VERIFICATION,
+        order: {
+          id: orderId,
+          orderNumber: 'VO-1',
+          profileId,
+          locationId: null,
+          totalMinor: 10000,
+        },
+        vendorAccount: { status: VendorAccountStatus.APPROVED },
+      });
+      prisma.vendorOrderPayment.update.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        invoiceId: 'inv-settle-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 5000,
+        currency: 'AUD',
+        status: VendorOrderPaymentStatus.CONFIRMED,
+      });
+      prisma.vendorInvoice = {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'inv-settle-1',
+          invoiceNumber: 'INV-SETTLE-1',
+          totalMinor: 5000,
+          status: VendorInvoiceStatus.SUBMITTED,
+        }),
+      };
+      prisma.vendorOrderPayment.findMany.mockResolvedValue([
+        { amountMinor: 5000 },
+      ]);
+
+      await service.confirmPayment(vendorUser, vendorAccountId, paymentId, {});
+
+      expect(notifications.notifyOrganizationAdmins).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: buyerOrgId,
+          type: 'VENDOR_PAYMENT_CONFIRMED',
+          idempotencyPrefix: `vendor-pay-conf:${paymentId}`,
+        }),
+      );
+      expect(notifications.notifyOrganizationAdmins).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: buyerOrgId,
+          type: 'VENDOR_INVOICE_PAID',
+          idempotencyPrefix: 'vendor-inv-paid:inv-settle-1',
+        }),
+      );
+    });
+
+    it('prevents multiple pending buyer-submitted payments from collectively exceeding invoice total', async () => {
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        orderNumber: 'VO-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        status: VendorOrderStatus.IN_FULFILMENT,
+        currency: 'AUD',
+        totalMinor: 20000,
+        vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+      });
+      prisma.vendorInvoice = {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'inv-pend-1',
+          orderId,
+          status: VendorInvoiceStatus.SUBMITTED,
+          totalMinor: 10000,
+          invoiceNumber: 'INV-PEND-1',
+        }),
+      };
+      // Two existing PENDING_VERIFICATION payments totaling 8000 on invoice of 10000
+      prisma.vendorOrderPayment.findMany.mockResolvedValue([
+        { amountMinor: 4000, invoiceId: 'inv-pend-1' },
+        { amountMinor: 4000, invoiceId: 'inv-pend-1' },
+      ]);
+
+      await expect(
+        service.recordPayment(buyerUser, orderId, {
+          invoiceId: 'inv-pend-1',
+          amountMinor: 2500,
+          paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+          paidAt: '2026-12-12T00:00:00Z',
+        }),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
