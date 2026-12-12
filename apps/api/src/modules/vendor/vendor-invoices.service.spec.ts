@@ -1319,6 +1319,7 @@ describe('VendorInvoicesService', () => {
         refunds: [
           {
             id: 'r-1',
+            invoiceId: 'inv-refunded-1',
             amountMinor: 10000,
             status: 'CONFIRMED_BY_BUYER',
             refundMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
@@ -1332,5 +1333,98 @@ describe('VendorInvoicesService', () => {
     expect(detail.balanceDueMinor).toBe(10000);
     expect(detail.paymentStatus).toBe(VendorProcurementPaymentStatus.UNPAID);
     expect(detail.effectiveStatus).toBe(VendorInvoiceStatus.SUBMITTED);
+  });
+
+  it('isolates invoice-linked refunds per invoice and does not allocate legacy unlinked refunds across invoices', async () => {
+    const prisma = makePrisma();
+    const sharedOrder = {
+      id: 'ord-multi-ref',
+      orderNumber: 'VO-MULTI-REF',
+      status: VendorOrderStatus.COMPLETED,
+      invoices: [
+        { id: 'inv-a', status: VendorInvoiceStatus.SUBMITTED },
+        { id: 'inv-b', status: VendorInvoiceStatus.SUBMITTED },
+      ],
+      payments: [
+        {
+          id: 'p-a',
+          invoiceId: 'inv-a',
+          amountMinor: 10000,
+          currency: 'AUD',
+          status: VendorOrderPaymentStatus.CONFIRMED,
+          paidAt: new Date('2026-12-01T00:00:00Z'),
+        },
+        {
+          id: 'p-b',
+          invoiceId: 'inv-b',
+          amountMinor: 10000,
+          currency: 'AUD',
+          status: VendorOrderPaymentStatus.CONFIRMED,
+          paidAt: new Date('2026-12-01T00:00:00Z'),
+        },
+      ],
+      refunds: [
+        {
+          id: 'r-a',
+          invoiceId: 'inv-a',
+          amountMinor: 4000,
+          currency: 'AUD',
+          status: 'CONFIRMED_BY_BUYER',
+        },
+        {
+          id: 'r-legacy',
+          invoiceId: null,
+          amountMinor: 1000,
+          currency: 'AUD',
+          status: 'CONFIRMED_BY_BUYER',
+        },
+      ],
+    };
+
+    prisma.vendorInvoice.findMany.mockResolvedValue([
+      {
+        id: 'inv-a',
+        invoiceNumber: 'INV-A',
+        orderId: 'ord-multi-ref',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        subtotalMinor: 10000,
+        totalMinor: 10000,
+        invoiceDate: new Date('2026-12-01T00:00:00Z'),
+        dueDate: new Date('2099-01-01T00:00:00Z'),
+        buyerOrganization: { id: 'org-buyer-1', name: 'Buyer', abn: null },
+        profile: { id: 'prof-1', name: 'Profile' },
+        order: sharedOrder,
+      },
+      {
+        id: 'inv-b',
+        invoiceNumber: 'INV-B',
+        orderId: 'ord-multi-ref',
+        status: VendorInvoiceStatus.SUBMITTED,
+        currency: 'AUD',
+        subtotalMinor: 10000,
+        totalMinor: 10000,
+        invoiceDate: new Date('2026-12-01T00:00:00Z'),
+        dueDate: new Date('2099-01-01T00:00:00Z'),
+        buyerOrganization: { id: 'org-buyer-1', name: 'Buyer', abn: null },
+        profile: { id: 'prof-1', name: 'Profile' },
+        order: sharedOrder,
+      },
+    ]);
+
+    const service = new VendorInvoicesService(prisma);
+    const list = await service.listVendorInvoices(vendorUser, {});
+    const invA = list.items.find((i: any) => i.id === 'inv-a');
+    const invB = list.items.find((i: any) => i.id === 'inv-b');
+
+    expect(invA?.refundedMinor).toBe(4000);
+    expect(invA?.netConfirmedPaidMinor).toBe(6000);
+    expect(invA?.balanceDueMinor).toBe(4000);
+    expect(invA?.paymentStatus).toBe(VendorProcurementPaymentStatus.PARTIALLY_PAID);
+
+    expect(invB?.refundedMinor).toBe(0);
+    expect(invB?.netConfirmedPaidMinor).toBe(10000);
+    expect(invB?.balanceDueMinor).toBe(0);
+    expect(invB?.paymentStatus).toBe(VendorProcurementPaymentStatus.PAID);
   });
 });

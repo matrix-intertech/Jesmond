@@ -670,6 +670,129 @@ describe('Vendor Phase 5 — Offline Payments, Refunds, Reviews & Moderation', (
         }),
       ).rejects.toThrow(ConflictException);
     });
+
+    it('recordRefund derives invoiceId from paymentId and enforces invoice-level refund cap', async () => {
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        orderNumber: 'VO-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        profileId,
+        locationId: null,
+        status: VendorOrderStatus.COMPLETED,
+        currency: 'AUD',
+        totalMinor: 20000,
+        vendorAccount: { status: VendorAccountStatus.APPROVED },
+      });
+      prisma.vendorOrderPayment.findFirst.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        invoiceId: 'inv-ref-a',
+        amountMinor: 10000,
+        status: VendorOrderPaymentStatus.CONFIRMED,
+      });
+      prisma.vendorOrderRefundRecord.findMany
+        .mockResolvedValueOnce([]) // paymentRefunds
+        .mockResolvedValueOnce([]) // invRefunds
+        .mockResolvedValueOnce([]); // existingRefunds on order
+      prisma.vendorInvoice = {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'inv-ref-a',
+          orderId,
+          status: VendorInvoiceStatus.SUBMITTED,
+          invoiceNumber: 'INV-REF-A',
+        }),
+      };
+      prisma.vendorOrderPayment.findMany
+        .mockResolvedValueOnce([{ amountMinor: 10000 }]) // invPayments for inv-ref-a
+        .mockResolvedValueOnce([{ amountMinor: 10000 }, { amountMinor: 10000 }]); // confirmedPayments on order
+      prisma.vendorOrderRefundRecord.create.mockResolvedValue({
+        id: refundId,
+        orderId,
+        paymentId,
+        invoiceId: 'inv-ref-a',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 4000,
+        currency: 'AUD',
+        status: VendorOrderRefundStatus.RECORDED,
+      });
+
+      const saved = await service.recordRefund(vendorUser, vendorAccountId, orderId, {
+        paymentId,
+        amountMinor: 4000,
+        refundMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        refundedAt: '2026-12-12T00:00:00Z',
+      });
+
+      expect(saved.invoiceId).toBe('inv-ref-a');
+      expect(prisma.vendorOrderRefundRecord.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            paymentId,
+            invoiceId: 'inv-ref-a',
+            amountMinor: 4000,
+          }),
+        }),
+      );
+    });
+
+    it('confirmRefundByBuyer sums both linked and legacy unlinked confirmed refunds at order level without double-counting', async () => {
+      prisma.vendorOrder.update = jest.fn().mockResolvedValue({});
+      prisma.vendorOrderPaymentAudit = {
+        create: jest.fn().mockResolvedValue({ id: 'pa-ref-mix' }),
+      };
+      prisma.vendorOrderRefundRecord.findUnique.mockResolvedValue({
+        id: refundId,
+        orderId,
+        invoiceId: 'inv-ref-a',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 3000,
+        currency: 'AUD',
+        status: VendorOrderRefundStatus.RECORDED,
+        vendorAccount: { organizationId: vendorOrgId },
+      });
+      prisma.vendorOrderRefundRecord.update.mockResolvedValue({
+        id: refundId,
+        orderId,
+        invoiceId: 'inv-ref-a',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 3000,
+        currency: 'AUD',
+        status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER,
+      });
+      prisma.vendorOrder.findUnique.mockResolvedValue({
+        id: orderId,
+        status: VendorOrderStatus.COMPLETED,
+        currency: 'AUD',
+        totalMinor: 10000,
+        paymentStatus: VendorProcurementPaymentStatus.PAID,
+        isCreditOrder: false,
+        payments: [{ amountMinor: 10000, currency: 'AUD' }],
+        refunds: [
+          { amountMinor: 3000, currency: 'AUD' }, // linked to inv-ref-a
+          { amountMinor: 2000, currency: 'AUD' }, // legacy unlinked (invoiceId = null)
+        ],
+        invoices: [
+          { totalMinor: 5000, status: VendorInvoiceStatus.SUBMITTED, dueDate: new Date('2099-01-01T00:00:00Z') },
+          { totalMinor: 5000, status: VendorInvoiceStatus.SUBMITTED, dueDate: new Date('2099-01-01T00:00:00Z') },
+        ],
+      });
+
+      await service.confirmRefundByBuyer(buyerUser, orderId, refundId, {});
+
+      // Net confirmed = 10000 - (3000 + 2000) = 5000 -> PARTIALLY_PAID, isCreditOrder = true
+      expect(prisma.vendorOrder.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            paymentStatus: VendorProcurementPaymentStatus.PARTIALLY_PAID,
+            isCreditOrder: true,
+          }),
+        }),
+      );
+    });
   });
 
   describe('VendorReviewsService', () => {

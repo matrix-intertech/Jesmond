@@ -91,6 +91,7 @@ export class VendorInvoicesService {
         paidAt?: Date | string;
       }>;
       refunds?: Array<{
+        invoiceId?: string | null;
         amountMinor: number;
         currency?: string;
         status: VendorOrderRefundStatus;
@@ -143,6 +144,9 @@ export class VendorInvoicesService {
 
     let refundedMinor = 0;
     for (const r of refunds) {
+      if (!r.invoiceId || !invoice.id || r.invoiceId !== invoice.id) {
+        continue;
+      }
       if (invoiceCurrency && r.currency && r.currency.toUpperCase() !== invoiceCurrency) {
         continue;
       }
@@ -152,11 +156,7 @@ export class VendorInvoicesService {
     }
 
     const isCancelled = invoice.status === VendorInvoiceStatus.CANCELLED;
-    const effectiveRefundedMinor = allowUnlinkedPayments ? refundedMinor : 0;
-    const effectivePaidMinor = Math.max(
-      0,
-      confirmedPaidMinor - effectiveRefundedMinor,
-    );
+    const effectivePaidMinor = Math.max(0, confirmedPaidMinor - refundedMinor);
     const balanceDueMinor = isCancelled
       ? 0
       : Math.max(0, invoice.totalMinor - effectivePaidMinor);
@@ -603,7 +603,7 @@ export class VendorInvoicesService {
                   paidAt: true,
                 },
               },
-              refunds: { select: { amountMinor: true, status: true } },
+              refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
             },
           },
         },
@@ -785,7 +785,7 @@ export class VendorInvoicesService {
                 paidAt: true,
               },
             },
-            refunds: { select: { amountMinor: true, status: true } },
+            refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
           },
         },
       },
@@ -892,7 +892,7 @@ export class VendorInvoicesService {
                 paidAt: true,
               },
             },
-            refunds: { select: { amountMinor: true, currency: true, status: true } },
+            refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
           },
         },
       },
@@ -1088,7 +1088,9 @@ export class VendorInvoicesService {
               orderBy: { refundedAt: 'desc' },
               select: {
                 id: true,
+                invoiceId: true,
                 amountMinor: true,
+                currency: true,
                 status: true,
                 refundMethod: true,
                 refundedAt: true,
@@ -1161,7 +1163,7 @@ export class VendorInvoicesService {
                 externalReference: true,
               },
             },
-            refunds: { select: { amountMinor: true, status: true } },
+            refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
           },
         },
       },
@@ -1215,7 +1217,7 @@ export class VendorInvoicesService {
                   externalReference: true,
                 },
               },
-              refunds: { select: { amountMinor: true, status: true } },
+              refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
             },
           },
         },
@@ -1278,7 +1280,7 @@ export class VendorInvoicesService {
                   externalReference: true,
                 },
               },
-              refunds: { select: { amountMinor: true, status: true } },
+              refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
             },
           },
         },
@@ -1327,7 +1329,7 @@ export class VendorInvoicesService {
                   externalReference: true,
                 },
               },
-              refunds: { select: { amountMinor: true, status: true } },
+              refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
             },
           },
         },
@@ -1444,7 +1446,7 @@ export class VendorInvoicesService {
                 externalReference: true,
               },
             },
-            refunds: { select: { amountMinor: true, status: true } },
+            refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
           },
         },
       },

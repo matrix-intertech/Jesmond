@@ -125,6 +125,11 @@ export class RecordVendorRefundDto {
   @IsUUID()
   paymentId?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  invoiceId?: string;
+
   @ApiProperty({ minimum: 1 })
   @IsInt()
   @Min(1)

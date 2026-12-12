@@ -31,6 +31,19 @@ export default function VendorOrdersPage() {
   const [notice, setNotice] = useState("");
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [orderInvoices, setOrderInvoices] = useState<any[]>([]);
+  const [orderRefunds, setOrderRefunds] = useState<any[]>([]);
+  const [showRefundForm, setShowRefundForm] = useState(false);
+  const [refundPaymentId, setRefundPaymentId] = useState("");
+  const [refundInvoiceId, setRefundInvoiceId] = useState("");
+  const [refundAmountInput, setRefundAmountInput] = useState("");
+  const [refundMethod, setRefundMethod] = useState("BANK_TRANSFER");
+  const [refundDate, setRefundDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+  const [refundReference, setRefundReference] = useState("");
+  const [refundNotes, setRefundNotes] = useState("");
+  const [refundError, setRefundError] = useState("");
   const [paymentDrafts, setPaymentDrafts] = useState<Record<string, PaymentStatus>>({});
   const currentUser = typeof window !== "undefined" ? getCurrentUser() : null;
   const canVendorPerm = (perm: string) => {
@@ -70,15 +83,42 @@ export default function VendorOrdersPage() {
 
   const openOrderDetail = async (order: any) => {
     setSelectedOrder(order);
+    setShowRefundForm(false);
+    setRefundError("");
+    setRefundPaymentId("");
+    setRefundInvoiceId("");
+    setRefundAmountInput("");
     setLoadingDetail(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/vendor/orders/${order.id}`, {
-        headers: buildAuthHeaders(),
-        credentials: "include",
-      });
-      if (res.ok) {
-        const detail = await res.json();
+      const [ordRes, invRes, refRes] = await Promise.all([
+        fetch(`${apiBase}/api/v1/vendor/orders/${order.id}`, {
+          headers: buildAuthHeaders(),
+          credentials: "include",
+        }),
+        fetch(`${apiBase}/api/v1/vendor/invoices?orderId=${order.id}`, {
+          headers: buildAuthHeaders(),
+          credentials: "include",
+        }),
+        fetch(`${apiBase}/api/v1/vendor/orders/${order.id}/refunds`, {
+          headers: buildAuthHeaders(),
+          credentials: "include",
+        }),
+      ]);
+      if (ordRes.ok) {
+        const detail = await ordRes.json();
         setSelectedOrder(detail);
+      }
+      if (invRes.ok) {
+        const invJson = await invRes.json();
+        setOrderInvoices(Array.isArray(invJson?.items) ? invJson.items : []);
+      } else {
+        setOrderInvoices([]);
+      }
+      if (refRes.ok) {
+        const refJson = await refRes.json();
+        setOrderRefunds(Array.isArray(refJson) ? refJson : Array.isArray(refJson?.items) ? refJson.items : []);
+      } else {
+        setOrderRefunds([]);
       }
     } finally {
       setLoadingDetail(false);
@@ -179,6 +219,168 @@ export default function VendorOrdersPage() {
       }
     } catch (err: any) {
       setError(err?.message || "Failed to update credit designation");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const eligibleRefundInvoices = orderInvoices
+    .filter((inv) => inv.status !== "CANCELLED" && (inv.amountPaidMinor || 0) > 0)
+    .map((inv) => {
+      const confirmedPaidMinor = inv.amountPaidMinor || 0;
+      const recordedOrConfirmedRefunded = orderRefunds
+        .filter(
+          (r) =>
+            r.invoiceId === inv.id &&
+            (r.status === "RECORDED" || r.status === "CONFIRMED_BY_BUYER"),
+        )
+        .reduce((sum, r) => sum + (r.amountMinor || 0), 0);
+      const alreadyRefundedMinor = Math.max(
+        inv.refundedMinor || 0,
+        recordedOrConfirmedRefunded,
+      );
+      const remainingRefundableMinor = Math.max(
+        0,
+        confirmedPaidMinor - alreadyRefundedMinor,
+      );
+      return {
+        ...inv,
+        confirmedPaidMinor,
+        alreadyRefundedMinor,
+        remainingRefundableMinor,
+      };
+    })
+    .filter((inv) => inv.remainingRefundableMinor > 0);
+
+  const selectedRefundInvoice =
+    eligibleRefundInvoices.find((inv) => inv.id === refundInvoiceId) ||
+    (eligibleRefundInvoices.length === 1 && !refundPaymentId
+      ? eligibleRefundInvoices[0]
+      : null);
+
+  const selectedRefundPayment = selectedOrder?.payments?.find(
+    (p: any) => p.id === refundPaymentId,
+  );
+
+  const selectedPaymentRemainingMinor = selectedRefundPayment
+    ? Math.max(
+        0,
+        (selectedRefundPayment.amountMinor || 0) -
+          orderRefunds
+            .filter(
+              (r) =>
+                r.paymentId === selectedRefundPayment.id &&
+                (r.status === "RECORDED" || r.status === "CONFIRMED_BY_BUYER"),
+            )
+            .reduce((s, r) => s + (r.amountMinor || 0), 0),
+      )
+    : 0;
+
+  const orderMaxRefundableMinor = selectedOrder
+    ? Math.max(
+        0,
+        (typeof selectedOrder.confirmedPaidMinor === "number"
+          ? selectedOrder.confirmedPaidMinor
+          : (selectedOrder.payments || []).reduce(
+              (s: number, p: any) => s + (p.amountMinor || 0),
+              0,
+            )) -
+          orderRefunds
+            .filter(
+              (r) =>
+                r.status === "RECORDED" || r.status === "CONFIRMED_BY_BUYER",
+            )
+            .reduce((s, r) => s + (r.amountMinor || 0), 0),
+      )
+    : 0;
+
+  const maxRefundableMinor = refundPaymentId
+    ? selectedPaymentRemainingMinor
+    : selectedRefundInvoice
+      ? selectedRefundInvoice.remainingRefundableMinor
+      : orderMaxRefundableMinor;
+
+  const openRefundModal = () => {
+    setRefundError("");
+    setRefundPaymentId("");
+    if (eligibleRefundInvoices.length === 1) {
+      setRefundInvoiceId(eligibleRefundInvoices[0].id);
+    } else {
+      setRefundInvoiceId("");
+    }
+    setRefundAmountInput("");
+    setRefundMethod("BANK_TRANSFER");
+    setRefundDate(new Date().toISOString().slice(0, 10));
+    setRefundReference("");
+    setRefundNotes("");
+    setShowRefundForm(true);
+  };
+
+  const handleRecordRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    setRefundError("");
+
+    if (!refundPaymentId && eligibleRefundInvoices.length > 1 && !refundInvoiceId) {
+      setRefundError("Please select the invoice to refund.");
+      return;
+    }
+
+    const parsed = Number(refundAmountInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setRefundError("Enter a valid refund amount greater than zero.");
+      return;
+    }
+    const amountMinor = Math.round(parsed * 100);
+    if (amountMinor > maxRefundableMinor) {
+      setRefundError(
+        `Refund amount cannot exceed remaining refundable amount (${selectedOrder.currency} ${(maxRefundableMinor / 100).toFixed(2)}).`,
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const payload: Record<string, unknown> = {
+        amountMinor,
+        refundMethod,
+        refundedAt: new Date(`${refundDate}T12:00:00.000Z`).toISOString(),
+      };
+      if (refundPaymentId) {
+        payload.paymentId = refundPaymentId;
+      } else if (selectedRefundInvoice?.id) {
+        payload.invoiceId = selectedRefundInvoice.id;
+      }
+      if (refundReference.trim()) {
+        payload.externalReference = refundReference.trim();
+      }
+      if (refundNotes.trim()) {
+        payload.notes = refundNotes.trim();
+      }
+
+      const res = await fetch(
+        `${apiBase}/api/v1/vendor/orders/${selectedOrder.id}/refunds`,
+        {
+          method: "POST",
+          headers: {
+            ...buildAuthHeaders(),
+            "Content-Type": "application/json",
+          },
+          credentials: "include",
+          body: JSON.stringify(payload),
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.message || "Failed to record refund.");
+      }
+
+      setShowRefundForm(false);
+      setNotice("Offline refund recorded. Awaiting buyer confirmation.");
+      await loadOrders();
+      await openOrderDetail(selectedOrder);
+    } catch (err: any) {
+      setRefundError(err?.message || "Unable to record refund.");
     } finally {
       setBusy(false);
     }
@@ -485,6 +687,244 @@ export default function VendorOrdersPage() {
                   </div>
                 )}
               </div>
+
+              {canVendorPerm("vendor.payments.confirm") &&
+                selectedOrder.status !== "REJECTED" &&
+                selectedOrder.status !== "CANCELLED" &&
+                orderMaxRefundableMinor > 0 && (
+                  <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                          Refunds
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Record an offline refund linked to a confirmed payment or invoice.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="open-record-refund-btn"
+                        onClick={() =>
+                          showRefundForm ? setShowRefundForm(false) : openRefundModal()
+                        }
+                        className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        {showRefundForm ? "Cancel Refund" : "+ Record Refund"}
+                      </button>
+                    </div>
+
+                    {showRefundForm && (
+                      <form
+                        onSubmit={handleRecordRefund}
+                        data-testid="record-refund-form"
+                        className="space-y-3 border-t border-slate-100 pt-3 text-xs"
+                      >
+                        {refundError && (
+                          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">
+                            {refundError}
+                          </div>
+                        )}
+
+                        {Array.isArray(selectedOrder.payments) &&
+                          selectedOrder.payments.length > 0 && (
+                            <div>
+                              <label className="block text-[11px] font-semibold uppercase text-slate-600">
+                                Confirmed Payment (Optional)
+                              </label>
+                              <select
+                                data-testid="refund-payment-select"
+                                value={refundPaymentId}
+                                onChange={(e) => {
+                                  setRefundPaymentId(e.target.value);
+                                  setRefundError("");
+                                }}
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                              >
+                                <option value="">
+                                  Select by invoice instead (no specific payment)
+                                </option>
+                                {selectedOrder.payments.map((p: any) => (
+                                  <option key={p.id} value={p.id}>
+                                    {selectedOrder.currency}{" "}
+                                    {((p.amountMinor || 0) / 100).toFixed(2)} — Payment{" "}
+                                    {p.id.slice(0, 8)}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+
+                        {!refundPaymentId && eligibleRefundInvoices.length > 0 && (
+                          <div>
+                            <label className="block text-[11px] font-semibold uppercase text-slate-600">
+                              Invoice{" "}
+                              {eligibleRefundInvoices.length > 1 ? "*" : "(Auto-selected)"}
+                            </label>
+                            {eligibleRefundInvoices.length > 1 ? (
+                              <select
+                                required
+                                data-testid="refund-invoice-select"
+                                value={refundInvoiceId}
+                                onChange={(e) => {
+                                  setRefundInvoiceId(e.target.value);
+                                  setRefundError("");
+                                }}
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                              >
+                                <option value="">Select an invoice to refund...</option>
+                                {eligibleRefundInvoices.map((inv) => (
+                                  <option key={inv.id} value={inv.id}>
+                                    {inv.invoiceNumber} — Total {inv.currency}{" "}
+                                    {(inv.totalMinor / 100).toFixed(2)} · Paid{" "}
+                                    {(inv.confirmedPaidMinor / 100).toFixed(2)} · Refunded{" "}
+                                    {(inv.alreadyRefundedMinor / 100).toFixed(2)} · Remaining{" "}
+                                    {(inv.remainingRefundableMinor / 100).toFixed(2)}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+
+                            {selectedRefundInvoice && (
+                              <div
+                                data-testid="refund-invoice-summary"
+                                className="mt-2 grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 sm:grid-cols-5"
+                              >
+                                <div>
+                                  <p className="text-[10px] uppercase text-slate-500">Invoice</p>
+                                  <p className="font-semibold text-slate-900">
+                                    {selectedRefundInvoice.invoiceNumber}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[10px] uppercase text-slate-500">Total</p>
+                                  <p className="font-semibold text-slate-900">
+                                    {selectedRefundInvoice.currency}{" "}
+                                    {(selectedRefundInvoice.totalMinor / 100).toFixed(2)}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[10px] uppercase text-slate-500">
+                                    Confirmed Paid
+                                  </p>
+                                  <p className="font-semibold text-emerald-700">
+                                    {selectedRefundInvoice.currency}{" "}
+                                    {(selectedRefundInvoice.confirmedPaidMinor / 100).toFixed(2)}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[10px] uppercase text-slate-500">
+                                    Already Refunded
+                                  </p>
+                                  <p className="font-semibold text-slate-700">
+                                    {selectedRefundInvoice.currency}{" "}
+                                    {(selectedRefundInvoice.alreadyRefundedMinor / 100).toFixed(2)}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[10px] uppercase text-slate-500">
+                                    Remaining Refundable
+                                  </p>
+                                  <p className="font-bold text-indigo-700">
+                                    {selectedRefundInvoice.currency}{" "}
+                                    {(selectedRefundInvoice.remainingRefundableMinor / 100).toFixed(2)}
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold uppercase text-slate-600">
+                              Refund Amount ({selectedOrder.currency}) *
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              max={(maxRefundableMinor / 100).toFixed(2)}
+                              required
+                              data-testid="refund-amount-input"
+                              value={refundAmountInput}
+                              onChange={(e) => setRefundAmountInput(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                            <p className="mt-0.5 text-[10px] text-slate-500">
+                              Max: {selectedOrder.currency}{" "}
+                              {(maxRefundableMinor / 100).toFixed(2)}
+                            </p>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold uppercase text-slate-600">
+                              Refund Method *
+                            </label>
+                            <select
+                              value={refundMethod}
+                              onChange={(e) => setRefundMethod(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                            >
+                              <option value="BANK_TRANSFER">Bank Transfer</option>
+                              <option value="CASH">Cash</option>
+                              <option value="CARD_TERMINAL_OFFLINE">Card Terminal</option>
+                              <option value="CHEQUE">Cheque</option>
+                              <option value="UPI">UPI</option>
+                              <option value="OTHER">Other</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold uppercase text-slate-600">
+                              Refund Date *
+                            </label>
+                            <input
+                              type="date"
+                              required
+                              value={refundDate}
+                              onChange={(e) => setRefundDate(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <input
+                            type="text"
+                            maxLength={128}
+                            value={refundReference}
+                            onChange={(e) => setRefundReference(e.target.value)}
+                            placeholder="External reference (optional)"
+                            className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          />
+                          <input
+                            type="text"
+                            maxLength={1000}
+                            value={refundNotes}
+                            onChange={(e) => setRefundNotes(e.target.value)}
+                            placeholder="Refund notes (optional)"
+                            className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={
+                              busy ||
+                              (!refundPaymentId &&
+                                eligibleRefundInvoices.length > 1 &&
+                                !refundInvoiceId)
+                            }
+                            data-testid="submit-refund-btn"
+                            className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            {busy ? "Recording..." : "Submit Refund"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
 
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">

@@ -1072,6 +1072,7 @@ export class VendorPaymentsService {
         { locationId: order.locationId ?? undefined },
       );
 
+      let resolvedInvoiceId: string | null = dto.invoiceId ?? null;
       if (dto.paymentId) {
         const payment = await tx.vendorOrderPayment.findFirst({
           where: {
@@ -1085,6 +1086,13 @@ export class VendorPaymentsService {
             'Referenced paymentId must be a CONFIRMED payment on this order.',
           );
         }
+        if (dto.invoiceId && payment.invoiceId && payment.invoiceId !== dto.invoiceId) {
+          throw new BadRequestException(
+            'Referenced paymentId belongs to a different invoice.',
+          );
+        }
+        resolvedInvoiceId = dto.invoiceId ?? payment.invoiceId ?? null;
+
         const paymentRefunds = await tx.vendorOrderRefundRecord.findMany({
           where: {
             paymentId: payment.id,
@@ -1104,6 +1112,53 @@ export class VendorPaymentsService {
         if (paymentRefunded + dto.amountMinor > payment.amountMinor) {
           throw new ConflictException(
             `Refund exceeds remaining confirmed amount on payment (${payment.amountMinor - paymentRefunded}).`,
+          );
+        }
+      }
+
+      if (resolvedInvoiceId && typeof (tx as any).vendorInvoice?.findUnique === 'function') {
+        const targetInvoice = await tx.vendorInvoice.findUnique({
+          where: { id: resolvedInvoiceId },
+          select: { id: true, orderId: true, status: true, invoiceNumber: true },
+        });
+        if (!targetInvoice || targetInvoice.orderId !== order.id) {
+          throw new NotFoundException(
+            'Invoice not found for this procurement order.',
+          );
+        }
+        if (targetInvoice.status === VendorInvoiceStatus.CANCELLED) {
+          throw new BadRequestException(
+            'Refunds cannot be linked to a CANCELLED invoice.',
+          );
+        }
+        const [invPayments, invRefunds] = await Promise.all([
+          tx.vendorOrderPayment.findMany({
+            where: {
+              orderId: order.id,
+              invoiceId: resolvedInvoiceId,
+              status: VendorOrderPaymentStatus.CONFIRMED,
+            },
+            select: { amountMinor: true },
+          }),
+          tx.vendorOrderRefundRecord.findMany({
+            where: {
+              orderId: order.id,
+              invoiceId: resolvedInvoiceId,
+              status: {
+                in: [
+                  VendorOrderRefundStatus.RECORDED,
+                  VendorOrderRefundStatus.CONFIRMED_BY_BUYER,
+                ],
+              },
+            },
+            select: { amountMinor: true },
+          }),
+        ]);
+        const invConfirmed = invPayments.reduce((s, p) => s + p.amountMinor, 0);
+        const invRefunded = invRefunds.reduce((s, r) => s + r.amountMinor, 0);
+        if (invRefunded + dto.amountMinor > invConfirmed) {
+          throw new ConflictException(
+            `Refund of ${dto.amountMinor} exceeds eligible confirmed payments on invoice ${targetInvoice.invoiceNumber} (${Math.max(0, invConfirmed - invRefunded)}).`,
           );
         }
       }
@@ -1148,6 +1203,7 @@ export class VendorPaymentsService {
         data: {
           orderId: order.id,
           paymentId: dto.paymentId ?? null,
+          invoiceId: resolvedInvoiceId,
           buyerOrganizationId: order.buyerOrganizationId,
           vendorAccountId: order.vendorAccountId,
           amountMinor: dto.amountMinor,
@@ -1171,6 +1227,7 @@ export class VendorPaymentsService {
           changes: {
             orderId: order.id,
             paymentId: dto.paymentId ?? null,
+            invoiceId: resolvedInvoiceId,
             amountMinor: refund.amountMinor,
             status: refund.status,
           },

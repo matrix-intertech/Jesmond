@@ -4048,6 +4048,8 @@ model VendorOrderRefundRecord {
   order               VendorOrder                @relation(fields: [orderId, buyerOrganizationId, vendorAccountId], references: [id, buyerOrganizationId, vendorAccountId], onDelete: Restrict)
   paymentId           String?
   payment             VendorOrderPayment?        @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  invoiceId           String?
+  invoice             VendorInvoice?             @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   buyerOrganization   Organization               @relation("BuyerVendorOrderRefunds", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
   vendorAccount       VendorAccount              @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
   amountMinor         Int
@@ -4068,6 +4070,7 @@ model VendorOrderRefundRecord {
   updatedAt           DateTime                   @updatedAt
 
   @@index([orderId, status])
+  @@index([invoiceId])
   @@index([paymentId])
   @@index([buyerOrganizationId, status])
   @@index([vendorAccountId, status])
@@ -4310,6 +4313,7 @@ model VendorInvoice {
   submittedByUserId   String?
   submittedByUser     User?                 @relation("VendorInvoiceSubmitter", fields: [submittedByUserId], references: [id], onDelete: SetNull)
   payments            VendorOrderPayment[]
+  refunds             VendorOrderRefundRecord[]
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
 
