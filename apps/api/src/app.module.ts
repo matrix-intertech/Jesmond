@@ -37,6 +37,33 @@ import { VendorModule } from './modules/vendor/vendor.module';
 import { BuyerModule } from './modules/buyer/buyer.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 
+export const PINO_HTTP_REDACT_PATHS = [
+  'req.headers.authorization',
+  'req.headers.cookie',
+  'req.headers["set-cookie"]',
+  'req.headers["proxy-authorization"]',
+  'req.headers["x-api-key"]',
+  'res.headers["set-cookie"]',
+];
+
+export function createPinoHttpConfig(nodeEnv = process.env.NODE_ENV) {
+  return {
+    redact: {
+      paths: PINO_HTTP_REDACT_PATHS,
+      censor: '[REDACTED]',
+    },
+    transport:
+      nodeEnv !== 'production'
+        ? {
+            target: 'pino-pretty',
+            options: {
+              singleLine: true,
+            },
+          }
+        : undefined,
+  };
+}
+
 @Module({
   imports: [
     PrismaModule,
@@ -51,17 +78,7 @@ import { SubscriptionsModule } from './modules/subscriptions/subscriptions.modul
 
     // 2. Logging Module (Pino)
     LoggerModule.forRoot({
-      pinoHttp: {
-        transport:
-          process.env.NODE_ENV !== 'production'
-            ? {
-                target: 'pino-pretty',
-                options: {
-                  singleLine: true,
-                },
-              }
-            : undefined,
-      },
+      pinoHttp: createPinoHttpConfig(),
     }),
 
     ScheduleModule.forRoot(),
