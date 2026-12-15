@@ -6,7 +6,7 @@ The general API and web sequence below requires the appointment-specific gates f
 
 1. Record immutable image IDs for the API image, web image, general worker, appointment worker, and a compatible rollback artifact. The three backend services share `jesmond-api:production`; web uses `jesmond-web:production`. Confirm every API instance uses the same `APPOINTMENT_SLOT_SECRET` (or the documented `JWT_SECRET` fallback if the slot secret is unset). Keep the exact historical baseline stopped and disconnected from shared appointment infrastructure. Review the complete migration set, confirm a recent database backup and a verified restore procedure, and review the queue/outbox reconciliation inventory.
 2. Close appointment writes with `APPOINTMENTS_ENABLED=false` and `APPOINTMENT_QUEUE_COMPATIBLE=false`. Verify the write routes return the feature-gate unavailable response and drain in-flight appointment calls. Stop legacy consumers, then run migration `preflight` and require a clear result for both legacy queues. Keep legacy consumers stopped through inventory and migration; the preflight is point-in-time and is not a deployment lock. Preserve Redis jobs and all PostgreSQL reminder, outbox, delivery, and provider records.
-3. Apply the reviewed migrations in timestamp order: `20261130000000_appointment_schedule_version`, `20261130130000_appointment_notification_queue_isolation`, `20261201140000_appointment_notification_log_claim_fencing`, then `20261202100000_offline_appointment_schedule_override`. The final migration creates restrictive audit evidence for offline schedule overrides. The override-capable application requires this table. Generate Prisma Client from the migrated schema before starting the candidate. Review and reconcile legacy deliveries; only migrate individually approved, safely linked, idle, queued jobs with a current schedule version. Quarantine active, uncertain, missing-linkage, unversioned, and unsupported work. Do not infer provider acceptance.
+3. Apply the reviewed migrations in timestamp order: `20261130000000_appointment_schedule_version`, `20261130130000_appointment_notification_queue_isolation`, `20261201140000_appointment_notification_log_claim_fencing`, `20261202100000_offline_appointment_schedule_override`, then `20261203120000_business_profile_completion_array_default`. `20261202100000_offline_appointment_schedule_override` creates restrictive audit evidence for offline schedule overrides (required by the override-capable application), and `20261203120000_business_profile_completion_array_default` normalizes `NULL` `BusinessProfileCompletion.missingRequirementIds` values to `ARRAY[]::TEXT[]` and sets `DEFAULT ARRAY[]::TEXT[] NOT NULL`. Generate Prisma Client from the migrated schema before starting the candidate. Review and reconcile legacy deliveries; only migrate individually approved, safely linked, idle, queued jobs with a current schedule version. Quarantine active, uncertain, missing-linkage, unversioned, and unsupported work. Do not infer provider acceptance.
 3a. Confirm the existing `jesmond-redis` service is already healthy before starting application processes. Do not restart it as part of the application rollout. Verify the database separately using the approved operator procedure; Compose worker health checks require a successful Prisma `SELECT 1` and a registered BullMQ worker for every queue owned by that role.
 3b. Configure `BULLMQ_PREFIX` to the same value on the API, general worker, appointment worker, and any migration/readiness process that opens BullMQ queues. It defaults to `bull` for existing environments. For an isolated rehearsal on shared Redis, use a unique prefix; the four queues retain their approved names under that namespace. Prefixes must use 1-64 ASCII letters, digits, hyphens, or underscores and begin with a letter or digit. A process with a different prefix writes to and inspects a separate queue keyspace, so mismatched values are not compatible. Keep the prefix stable during normal operation: changing it does not move existing jobs, and old-prefix jobs remain until explicitly reconciled.
 4. Build the API image once and the web image once:
@@ -21,7 +21,7 @@ The general API and web sequence below requires the appointment-specific gates f
    docker compose --env-file .env.production -f docker-compose.production.yml ps jesmond-api jesmond-web
    docker inspect --format '{{.Name}} state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} image={{.Image}}' jesmond-api
    ```
-   API health requires PostgreSQL and Redis connectivity plus a successful HTTP root response. It does not depend on either worker. API-only mode is explicit and does not register consumers or run appointment reminder/outbox timers.
+   API health requires PostgreSQL and Redis connectivity plus a successful HTTP `GET /api/v1` response (`200 OK`). It does not depend on either worker. API-only mode is explicit and does not register consumers or run appointment reminder/outbox timers. Worker containers (`jesmond-general-worker`, `jesmond-appointment-worker`) must not expose any public host ports.
 6. Start/update general notification consumers independently:
    ```bash
    docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps jesmond-general-worker
@@ -156,9 +156,12 @@ fi
 
 ---
 
-## 3. Read-Only Orphan Data Audit (`NOT EXISTS`) & Export
+## 3. Read-Only Historical `StaffTimeOff` Audit (Separate from Queue Cutover)
 
-Before applying the Phase 5 migration, inspect existing `StaffTimeOff` records against the exact migration backfill condition:
+This read-only audit inspects historical `StaffTimeOff` records for two distinct data conditions and is strictly separate from the appointment queue cutover. Do **not** perform automatic deletion or cleanup:
+
+- `StaffTimeOff.organizationId IS NULL` (historical rows missing an organization reference).
+- `StaffTimeOff.staffId` having no matching `OrgStaff` record (`NOT EXISTS (SELECT 1 FROM "OrgStaff" os WHERE os.id = sto."staffId")`).
 
 ```bash
 # 1. Summary Count Audit Query
@@ -169,40 +172,44 @@ docker run --rm --network jesmond-network \
     SELECT
       count(*) AS total_time_off,
       count(*) FILTER (
+        WHERE sto.\"organizationId\" IS NULL
+      ) AS null_organization_id_records,
+      count(*) FILTER (
         WHERE EXISTS (
           SELECT 1 FROM \"OrgStaff\" os WHERE os.id = sto.\"staffId\"
         )
-      ) AS valid_associated_records,
+      ) AS valid_org_staff_records,
       count(*) FILTER (
         WHERE NOT EXISTS (
           SELECT 1 FROM \"OrgStaff\" os WHERE os.id = sto.\"staffId\"
         )
-      ) AS orphan_records_to_be_deleted
+      ) AS missing_org_staff_records
     FROM \"StaffTimeOff\" sto;
   "
 ```
 
 ```bash
-# 2. Detailed Diagnostic Query (If orphan_records_to_be_deleted > 0)
+# 2. Detailed Diagnostic Query (If null_organization_id_records > 0 OR missing_org_staff_records > 0)
 docker run --rm --network jesmond-network \
   --env-file "$CRED_TMP" \
   postgres:16-alpine \
   psql "$DATABASE_URL" -c "
-    SELECT sto.id, sto.\"staffId\", sto.\"startTime\", sto.\"endTime\", sto.reason, sto.\"createdAt\"
+    SELECT sto.id, sto.\"organizationId\", sto.\"staffId\", sto.\"startTime\", sto.\"endTime\", sto.reason, sto.\"createdAt\"
     FROM \"StaffTimeOff\" sto
-    WHERE NOT EXISTS (
-      SELECT 1 FROM \"OrgStaff\" os WHERE os.id = sto.\"staffId\"
-    );
+    WHERE sto.\"organizationId\" IS NULL
+       OR NOT EXISTS (
+         SELECT 1 FROM \"OrgStaff\" os WHERE os.id = sto.\"staffId\"
+       );
   "
 ```
 
 ### Business Impact & Hard Stop Condition:
-- **HARD STOP CONDITION**: If `orphan_records_to_be_deleted > 0`, **DO NOT PROCEED TO MIGRATION**.
-- **Explanation**: These records belong to former staff members whose `OrgStaff` records were deleted in past operations. They may contain audit history, historical leave records, or dispute documentation.
-- **Required Action Before Migration**:
-  1. Export orphan records securely via an atomic, failure-safe CSV process:
+- **HARD STOP CONDITION**: If `null_organization_id_records > 0` or `missing_org_staff_records > 0`, **DO NOT PROCEED TO ANY HISTORICAL CLEANUP WITHOUT EXPLICIT DATA APPROVAL**.
+- **Explanation**: Records with `organizationId IS NULL` or a `staffId` lacking a matching `OrgStaff` row belong to legacy operations or former staff members and may contain audit history, historical leave records, or dispute documentation.
+- **Required Action Before Any Approved Historical Remediation**:
+  1. Export flagged records securely via an atomic, failure-safe CSV process:
      ```bash
-     ARCHIVE_FILE="/var/backups/jesmond/orphaned_staff_time_off_$(date +%Y%m%d_%H%M%S).csv"
+     ARCHIVE_FILE="/var/backups/jesmond/historical_staff_time_off_audit_$(date +%Y%m%d_%H%M%S).csv"
      TMP_CSV="$(mktemp -p /var/backups/jesmond .orphan_export_XXXXXX.csv)"
      chmod 600 "$TMP_CSV"
 
@@ -210,24 +217,24 @@ docker run --rm --network jesmond-network \
      if ! docker run --rm --network jesmond-network \
        --env-file "$CRED_TMP" \
        postgres:16-alpine \
-       psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "\copy (SELECT sto.* FROM \"StaffTimeOff\" sto WHERE NOT EXISTS (SELECT 1 FROM \"OrgStaff\" os WHERE os.id = sto.\"staffId\")) TO STDOUT WITH CSV HEADER" > "$TMP_CSV"; then
+       psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "\copy (SELECT sto.* FROM \"StaffTimeOff\" sto WHERE sto.\"organizationId\" IS NULL OR NOT EXISTS (SELECT 1 FROM \"OrgStaff\" os WHERE os.id = sto.\"staffId\")) TO STDOUT WITH CSV HEADER" > "$TMP_CSV"; then
        rm -f "$TMP_CSV"
-       echo "STOP: Orphan CSV export query failed. Aborting." >&2
+       echo "STOP: Historical StaffTimeOff CSV export query failed. Aborting." >&2
        exit 1
      fi
 
      # Validate exported CSV contains header and data
      if [ ! -s "$TMP_CSV" ] || [ "$(wc -l < "$TMP_CSV")" -lt 2 ]; then
        rm -f "$TMP_CSV"
-       echo "STOP: Orphan CSV export produced empty or invalid data. Aborting." >&2
+       echo "STOP: Historical StaffTimeOff CSV export produced empty or invalid data. Aborting." >&2
        exit 1
      fi
 
      mv "$TMP_CSV" "$ARCHIVE_FILE"
      chmod 600 "$ARCHIVE_FILE"
-     echo "Orphan records securely archived to: $ARCHIVE_FILE"
+     echo "Flagged historical records securely archived to: $ARCHIVE_FILE"
      ```
-  2. This is a historical staff-time-off cleanup migration, separate from the appointment release. Do not treat it as an appointment migration or repeat its data cleanup as part of the queue cutover. Any historical orphan cleanup remains subject to its own explicit data approval.
+  2. Keep this historical `StaffTimeOff` audit strictly separate from the appointment queue cutover. Do not introduce automatic deletion or repeat historical cleanup as part of the queue cutover; any remediation requires separate explicit stakeholder approval.
 
 ---
 
@@ -350,7 +357,7 @@ Apply the migration and rebuild application services only after the backup passe
 cd /var/www/jesmond
 
 # 1. Apply database migration using repository script with isolated DATABASE_URL
-echo "Applying the reviewed Prisma migration history, including appointment additions through 20261202100000_offline_appointment_schedule_override..."
+echo "Applying the reviewed Prisma migration history, including all 5 pending migrations through 20261203120000_business_profile_completion_array_default..."
 if ! (set -a && . "$CRED_TMP" && set +a && pnpm --filter @jesmond/db run db:migrate:deploy); then
   echo "STOP: Migration failed. Do not start application services. Assess state." >&2
   exit 1
@@ -363,97 +370,122 @@ if ! pnpm --filter @jesmond/db run db:generate; then
   exit 1
 fi
 
-# 3. Build only jesmond-api and jesmond-web
-# (Preserves .env.production, does not restart Redis or MatrixCRM)
-echo "Building jesmond-api and jesmond-web containers..."
+# 3. Build only jesmond-api (shared by jesmond-api, jesmond-general-worker, jesmond-appointment-worker) and jesmond-web
+# (Preserves .env.production, does not restart jesmond-redis or MatrixCRM, and never recreates PostgreSQL)
+echo "Building jesmond-api and jesmond-web images..."
 if ! docker compose --env-file .env.production -f docker-compose.production.yml build jesmond-api jesmond-web; then
   echo "STOP: Container build failed. Existing running containers remain untouched." >&2
   exit 1
 fi
 
-# 4. Recreate containers with zero downtime
+# 4. Recreate API and Web containers (brief service interruption expected)
+# Note: Single-instance `docker compose up -d --no-deps` stops the existing container before starting
+# the replacement, causing a brief interruption (typically a few seconds) rather than zero downtime.
 echo "Recreating jesmond-api and jesmond-web containers..."
 if ! docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps jesmond-api jesmond-web; then
-  echo "STOP: Container startup failed. Inspect container logs immediately." >&2
+  echo "STOP: API/Web container startup failed. Inspect container logs immediately." >&2
   exit 1
 fi
 
-# 5. Verify container running status
-docker compose --env-file .env.production -f docker-compose.production.yml ps jesmond-api jesmond-web
+# 5. Start/recreate worker containers independently (no public ports; shares jesmond-api:production image)
+echo "Starting jesmond-general-worker and jesmond-appointment-worker..."
+if ! docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps jesmond-general-worker jesmond-appointment-worker; then
+  echo "STOP: Worker container startup failed. Keep appointment writes closed and inspect worker logs." >&2
+  exit 1
+fi
+
+# 6. Verify running and health status across all four application services
+docker compose --env-file .env.production -f docker-compose.production.yml ps jesmond-api jesmond-web jesmond-general-worker jesmond-appointment-worker
 ```
 
 ---
 
 ## 6. Post-Deployment Verification Probes & Smoke Tests
 
-The NestJS backend mounts feature routes under the global prefix `api/v1` (set in `apps/api/src/main.ts`), with root service info handled by `AppController`.
+The NestJS backend mounts all routes (including `AppController` `@Get()`) under the global prefix `api/v1` (set in `apps/api/src/main.ts`).
 
-Execute immediate verification probes:
+Execute immediate verification probes (every probe fails immediately with non-zero exit on unexpected status):
 
 ```bash
-# 1. Container Running State Check
-RUNNING_API="$(docker compose -f docker-compose.production.yml ps -q jesmond-api)"
-RUNNING_WEB="$(docker compose -f docker-compose.production.yml ps -q jesmond-web)"
-if [ -z "$RUNNING_API" ] || [ -z "$RUNNING_WEB" ]; then
-  echo "STOP: One or more application containers are not running." >&2
+# 1. Container Running & Health State Check (All 4 services)
+for svc in jesmond-api jesmond-web jesmond-general-worker jesmond-appointment-worker; do
+  CID="$(docker compose -f docker-compose.production.yml ps -q "$svc")"
+  if [ -z "$CID" ]; then
+    echo "STOP: Service $svc is not running." >&2
+    exit 1
+  fi
+done
+
+for svc in jesmond-api jesmond-general-worker jesmond-appointment-worker; do
+  HEALTH="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$svc")"
+  if [ "$HEALTH" != "healthy" ]; then
+    echo "STOP: Service $svc health is '$HEALTH' (expected 'healthy')." >&2
+    exit 1
+  fi
+done
+
+# 2. Worker Queue-Consumer Readiness & Port Isolation Check
+docker exec jesmond-general-worker node apps/api/dist/modules/notifications/worker-readiness.js
+docker exec jesmond-appointment-worker node apps/api/dist/modules/notifications/worker-readiness.js
+if [ -n "$(docker port jesmond-general-worker 2>/dev/null || true)" ] || [ -n "$(docker port jesmond-appointment-worker 2>/dev/null || true)" ]; then
+  echo "STOP: Worker container unexpectedly exposes public host ports." >&2
   exit 1
 fi
 
-# 2. API Root & Global Prefix Health Checks
-# Root hello probe (AppController @Get() without prefix)
-curl -f http://127.0.0.1:3301/ && echo " -> API Root Response: OK"
+# 3. API Root & Global Prefix Health Checks (fail on non-2xx/3xx)
+curl -fsS http://127.0.0.1:3301/api/v1 > /dev/null && echo " -> API Global Root (/api/v1): OK"
+curl -fsS http://127.0.0.1:3301/api/v1/properties > /dev/null && echo " -> API Global Prefix Route (/api/v1/properties): OK"
 
-# Global Prefix / Public Properties Probe (NestJS api/v1 route)
-curl -f http://127.0.0.1:3301/api/v1/properties && echo " -> API Global Prefix Route (/api/v1/properties): OK"
+# 4. Web Availability Route Probe
+HTTP_WEB_AVAIL="$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3300/portal/business/availability || true)"
+if ! echo "$HTTP_WEB_AVAIL" | grep -Eq '^(200|302|307)$'; then
+  echo "STOP: Unexpected HTTP status ($HTTP_WEB_AVAIL) on /portal/business/availability." >&2
+  exit 1
+fi
+echo " -> Web Availability Route: OK (HTTP $HTTP_WEB_AVAIL)"
 
-# 3. Web Availability Route Probe
-curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3300/portal/business/availability | grep -E "200|307" && echo " -> Web Availability Route: OK"
-
-# 4. Prisma Migration History Record
+# 5. Prisma Migration History Record
 docker run --rm --network jesmond-network \
   --env-file "$CRED_TMP" \
   postgres:16-alpine \
   psql "$DATABASE_URL" -c "
     SELECT migration_name, finished_at, rolled_back_at
     FROM _prisma_migrations
-    ORDER BY finished_at DESC LIMIT 3;
+    ORDER BY finished_at DESC LIMIT 6;
   "
 
-# 5. Redacted Container Logs Inspection (Check for unhandled exceptions or boot crashes)
-echo "Recent API logs (secrets redacted):"
-docker compose -f docker-compose.production.yml logs --tail=50 jesmond-api | sed -E 's/(DATABASE_URL|JWT_SECRET|PASSWORD|SECRET)[^ ]+/[REDACTED]/g'
+# 6. Redacted Container Logs Inspection (Check for unhandled exceptions or boot crashes)
+for svc in jesmond-api jesmond-web jesmond-general-worker jesmond-appointment-worker; do
+  echo "Recent $svc logs (secrets redacted):"
+  docker compose -f docker-compose.production.yml logs --tail=50 "$svc" | sed -E 's/(DATABASE_URL|JWT_SECRET|APPOINTMENT_SLOT_SECRET|PASSWORD|SECRET)[^ ]+/[REDACTED]/g'
+done
 
-echo "Recent Web logs (secrets redacted):"
-docker compose -f docker-compose.production.yml logs --tail=50 jesmond-web | sed -E 's/(DATABASE_URL|JWT_SECRET|PASSWORD|SECRET)[^ ]+/[REDACTED]/g'
-
-# 6. Functional Smoke Probes (Phase 5 Availability & Appointments)
-# A. Public Availability Route: AppointmentsController @Controller('appointments') -> @Get('availability')
-# Full Path: /api/v1/appointments/availability
-# Probing without required query params should return 400 Bad Request, confirming route is live and validator is active
+# 7. Functional Smoke Probes (Phase 5 Availability & Appointments)
+# A. Public Availability Route: /api/v1/appointments/availability
+# Probing without required query params must return 400 Bad Request (or 503 while appointment gate is intentionally closed)
 HTTP_AVAIL_PROBE="$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3301/api/v1/appointments/availability || true)"
-if [ "$HTTP_AVAIL_PROBE" = "400" ]; then
-  echo " -> API Public Availability Route: OK (HTTP 400 Bad Request as expected for missing query params)"
-else
-  echo "WARNING: Unexpected HTTP status ($HTTP_AVAIL_PROBE) on /api/v1/appointments/availability" >&2
+if [ "$HTTP_AVAIL_PROBE" != "400" ] && [ "$HTTP_AVAIL_PROBE" != "503" ]; then
+  echo "STOP: Unexpected HTTP status ($HTTP_AVAIL_PROBE) on /api/v1/appointments/availability" >&2
+  exit 1
 fi
+echo " -> API Public Availability Route: OK (HTTP $HTTP_AVAIL_PROBE)"
 
-# B. Authenticated Business Time-Off Route: BusinessAppointmentsController @Controller('business-appointments') -> @Get('time-off')
-# Full Path: /api/v1/business-appointments/time-off
-# Probing without JWT should return 401 Unauthorized, confirming route and guard are live
+# B. Authenticated Business Time-Off Route: /api/v1/business-appointments/time-off
+# Probing without JWT must return 401 Unauthorized (or 503 while appointment gate is intentionally closed)
 HTTP_TIMEOFF_PROBE="$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3301/api/v1/business-appointments/time-off || true)"
-if [ "$HTTP_TIMEOFF_PROBE" = "401" ]; then
-  echo " -> API Authenticated Business Time-Off Route: OK (HTTP 401 Unauthorized as expected without JWT)"
-else
-  echo "WARNING: Unexpected HTTP status ($HTTP_TIMEOFF_PROBE) on /api/v1/business-appointments/time-off" >&2
+if [ "$HTTP_TIMEOFF_PROBE" != "401" ] && [ "$HTTP_TIMEOFF_PROBE" != "503" ]; then
+  echo "STOP: Unexpected HTTP status ($HTTP_TIMEOFF_PROBE) on /api/v1/business-appointments/time-off" >&2
+  exit 1
 fi
+echo " -> API Authenticated Business Time-Off Route: OK (HTTP $HTTP_TIMEOFF_PROBE)"
 
 # C. Web Business Appointments Portal Route
 HTTP_PORTAL_APPT="$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3300/portal/business/appointments || true)"
-if [ "$HTTP_PORTAL_APPT" = "404" ] || [ "$HTTP_PORTAL_APPT" = "500" ]; then
-  echo "WARNING: Unexpected HTTP status ($HTTP_PORTAL_APPT) on business appointments portal route." >&2
-else
-  echo " -> Web Business Appointments Portal Route: OK (HTTP $HTTP_PORTAL_APPT)"
+if ! echo "$HTTP_PORTAL_APPT" | grep -Eq '^(200|302|307)$'; then
+  echo "STOP: Unexpected HTTP status ($HTTP_PORTAL_APPT) on /portal/business/appointments." >&2
+  exit 1
 fi
+echo " -> Web Business Appointments Portal Route: OK (HTTP $HTTP_PORTAL_APPT)"
 ```
 
 ---
@@ -461,34 +493,37 @@ fi
 ## 7. Rollback Protocols & Schema Compatibility
 
 ### A. Non-Destructive Application Rollback (Primary Procedure)
-If application or frontend issues occur:
+> [!IMPORTANT]
+> **Historical Baseline Incompatibility:** The previous commit in Git history before `04da32f9ad52860542cbed6ad09136485d5683b0` is `c037684b979508120c144ac8616df4981cadac81` (`perf(web): optimize homepage JavaScript, loading, and font delivery`). That commit predates the Phase 5 appointment queue-isolation and schedule-version schema and **must NOT be started against the migrated appointment database or active Redis**.
+>
+> Rollback requires a **previously recorded, rehearsed compatible rollback image/commit** with `APPOINTMENT_QUEUE_COMPATIBLE=false` (retaining queue-isolation compatibility). If no compatible rollback artifact has been pre-recorded, leave appointment writes closed (`APPOINTMENTS_ENABLED=false`, `APPOINTMENT_QUEUE_COMPATIBLE=false`), stop `jesmond-appointment-worker`, and recover forward.
+
 ```bash
 cd /var/www/jesmond
 
-# 1. Target the verified previous release commit SHA (Phase 4 release commit)
-PREVIOUS_COMMIT="<PREVIOUS_REVIEWED_COMMIT_SHA>"
+# 1. Close appointment writes and stop appointment worker first
+docker compose --env-file .env.production -f docker-compose.production.yml stop --timeout 60 jesmond-appointment-worker
 
-# Validate format
-if ! echo "$PREVIOUS_COMMIT" | grep -Eq '^[0-9a-fA-F]{40}$'; then
-  echo "STOP: PREVIOUS_COMMIT must be an exact 40-character hexadecimal SHA. Aborting." >&2
+# 2. Target a verified, schema-compatible rollback commit or recorded image ID (NEVER c037684b against active Phase 5 DB/Redis)
+COMPATIBLE_ROLLBACK_COMMIT="<RECORDED_COMPATIBLE_ROLLBACK_COMMIT_SHA>"
+
+if ! echo "$COMPATIBLE_ROLLBACK_COMMIT" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+  echo "STOP: COMPATIBLE_ROLLBACK_COMMIT must be an exact 40-character hexadecimal SHA of a rehearsed compatible build. Aborting." >&2
   exit 1
 fi
 
-# Verify commit exists on origin
-if ! git rev-parse --verify "${PREVIOUS_COMMIT}^{commit}" >/dev/null 2>&1; then
-  echo "STOP: Target commit ${PREVIOUS_COMMIT} is not available in local git repository. Aborting." >&2
+if ! git rev-parse --verify "${COMPATIBLE_ROLLBACK_COMMIT}^{commit}" >/dev/null 2>&1; then
+  echo "STOP: Target commit ${COMPATIBLE_ROLLBACK_COMMIT} is not available in local git repository. Aborting." >&2
   exit 1
 fi
 
-# 2. Checkout previous commit in detached HEAD without destructive reset
-git checkout "$PREVIOUS_COMMIT"
+# 3. Checkout compatible rollback commit in detached HEAD without destructive reset
+git checkout "$COMPATIBLE_ROLLBACK_COMMIT"
 
-# 3. Regenerate Prisma Client
+# 4. Regenerate Prisma Client and rebuild/recreate all 4 aligned services with APPOINTMENT_QUEUE_COMPATIBLE=false
 pnpm --filter @jesmond/db run db:generate
-
-# 4. Rebuild and restart application containers
 docker compose --env-file .env.production -f docker-compose.production.yml build jesmond-api jesmond-web
-docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps jesmond-api jesmond-web
+docker compose --env-file .env.production -f docker-compose.production.yml up -d --no-deps --force-recreate jesmond-api jesmond-web jesmond-general-worker jesmond-appointment-worker
 ```
 
 ### B. Schema Compatibility & Schema Relaxation Warning
@@ -528,11 +563,11 @@ docker run --rm --network jesmond-network \
 **ABORT IMMEDIATELY** and stop execution if any of the following occur:
 1. `git status` shows uncommitted files or working-tree drift on `/var/www/jesmond` (excluding permitted `.env.production`).
 2. The target `<FULL_40_CHAR_RELEASE_COMMIT_SHA>` is invalid in format, missing, or not reachable from `origin/main`.
-3. The read-only orphan audit query identifies rows with `organizationId IS NULL` (`orphan_records_to_be_deleted > 0`) that lack explicit written stakeholder authorization to delete.
+3. The read-only historical `StaffTimeOff` audit query identifies rows with `organizationId IS NULL` (`null_organization_id_records > 0`) or missing `OrgStaff` references (`missing_org_staff_records > 0`) when explicit stakeholder approval has not been obtained for any historical remediation.
 4. The backup generation fails, produces a 0-byte file, or fails `pg_restore -l` TOC verification.
 5. Checksum verification fails in staging or on final publication.
 6. `pnpm --filter @jesmond/db run db:migrate:deploy` fails or exits non-zero.
 7. `pnpm --filter @jesmond/db run db:generate` fails.
-8. `docker compose build` or `docker compose up` fails for `jesmond-api` or `jesmond-web`.
-9. Post-deployment probes (`/`, `/api/v1/properties`, `/portal/business/availability`, `/portal/business/appointments`) return non-success or unexpected error codes (500, 404).
-10. Unhandled exceptions or database connection errors appear during boot in the container logs.
+8. `docker compose build` or `docker compose up` fails, or health checks fail for `jesmond-api`, `jesmond-web`, `jesmond-general-worker`, or `jesmond-appointment-worker`.
+9. Post-deployment probes (`/api/v1`, `/api/v1/properties`, `/portal/business/availability`, `/portal/business/appointments`, `/api/v1/appointments/availability`, `/api/v1/business-appointments/time-off`) return unexpected HTTP status codes.
+10. Unhandled exceptions, worker-readiness failures, or database/Redis connection errors appear during boot in the container logs.
