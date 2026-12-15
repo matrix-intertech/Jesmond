@@ -268,7 +268,8 @@ integration('RFQ transaction concurrency (disposable PostgreSQL)', () => {
   });
   it('enforces current buyer membership for payments, invoice downloads and order messages while retaining vendor access', async () => {
     const quote = await quotes.createOrReviseQuotation(vendor, accountId, recipientId, payload());
-    const { order } = await quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {});
+    const buyerCtx = { userId: buyer.id, organizationId: buyer.organizationId, orgRole: 'ADMIN', permissions: ['*'], branchIds: [] } as any;
+    const { order } = await quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {}, buyerCtx);
     const payment = await prisma.vendorOrderPayment.create({ data: { orderId: order.id, buyerOrganizationId: buyer.organizationId, vendorAccountId: accountId, amountMinor: 100, currency: 'AUD', paymentMethod: 'CASH', paidAt: new Date(), recordedByUserId: buyer.id } });
     const invoice = await prisma.vendorInvoice.create({ data: { invoiceNumber: `INV-${randomUUID()}`, orderId: order.id, buyerOrganizationId: buyer.organizationId, vendorAccountId: accountId, profileId: order.profileId, status: 'SUBMITTED', currency: 'AUD', subtotalMinor: 375, totalMinor: 375, dueDate: new Date(Date.now() + 86400000), createdByUserId: vendor.id } });
     const conversation = await prisma.vendorConversation.create({ data: { contextType: 'ORDER', buyerOrganizationId: buyer.organizationId, vendorAccountId: accountId, profileId: order.profileId, locationId: vendorLocationId, orderId: order.id } });
@@ -306,7 +307,8 @@ integration('RFQ transaction concurrency (disposable PostgreSQL)', () => {
   });
   it('filters procurement notifications before HTTP pagination and rechecks push handoff after membership changes', async () => {
     const quote = await quotes.createOrReviseQuotation(vendor, accountId, recipientId, payload());
-    const { order } = await quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {});
+    const buyerCtx = { userId: buyer.id, organizationId: buyer.organizationId, orgRole: 'ADMIN', permissions: ['*'], branchIds: [] } as any;
+    const { order } = await quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {}, buyerCtx);
     const makeOrder = (branchId: string | null) => prisma.vendorOrder.create({ data: { orderNumber: `O-${randomUUID()}`, buyerOrganizationId: buyer.organizationId, buyerBranchId: branchId, vendorAccountId: accountId, profileId: order.profileId, subtotalMinor: 100, totalMinor: 100, createdByUserId: buyer.id } });
     const [otherOrder, legacyOrder] = await Promise.all([makeOrder(otherBranchId), makeOrder(null)]);
     const makeNotice = (orderId: string, title: string) => prisma.notification.create({ data: { recipientId: buyer.id, organizationId: buyer.organizationId, type: 'VENDOR_ORDER_ACCEPTED', title, body: title, metadata: { orderId } } });
@@ -353,7 +355,8 @@ integration('RFQ transaction concurrency (disposable PostgreSQL)', () => {
   });
   it('serializes approved review listings without exposing the internal order ID', async () => {
     const quote = await quotes.createOrReviseQuotation(vendor, accountId, recipientId, payload());
-    const { order } = await quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {});
+    const buyerCtx = { userId: buyer.id, organizationId: buyer.organizationId, orgRole: 'ADMIN', permissions: ['*'], branchIds: [] } as any;
+    const { order } = await quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {}, buyerCtx);
     const second = await prisma.vendorOrder.create({ data: { orderNumber: `O-${randomUUID()}`, buyerOrganizationId: buyer.organizationId, buyerBranchId, vendorAccountId: accountId, profileId: order.profileId, subtotalMinor: 100, totalMinor: 100, createdByUserId: buyer.id } });
     const reviewData = { buyerOrganizationId: buyer.organizationId, vendorAccountId: accountId, vendorProfileId: order.profileId, qualityRating: 5, punctualityRating: 4, communicationRating: 5, overallRating: 5, comment: 'Great supplier', submittedByUserId: buyer.id };
     const approved = await prisma.vendorReview.create({ data: { ...reviewData, orderId: order.id, moderationStatus: 'APPROVED' } });
@@ -373,7 +376,8 @@ integration('RFQ transaction concurrency (disposable PostgreSQL)', () => {
   });
   it('resolves payment, invoice, review, quotation, RFQ and message notification linkage against current membership', async () => {
     const quote = await quotes.createOrReviseQuotation(vendor, accountId, recipientId, payload());
-    const { order } = await quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {});
+    const buyerCtx = { userId: buyer.id, organizationId: buyer.organizationId, orgRole: 'ADMIN', permissions: ['*'], branchIds: [] } as any;
+    const { order } = await quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {}, buyerCtx);
     const payment = await prisma.vendorOrderPayment.create({ data: { orderId: order.id, buyerOrganizationId: buyer.organizationId, vendorAccountId: accountId, amountMinor: 100, currency: 'AUD', paymentMethod: 'CASH', paidAt: new Date(), recordedByUserId: buyer.id } });
     const invoice = await prisma.vendorInvoice.create({ data: { invoiceNumber: `INV-${randomUUID()}`, orderId: order.id, buyerOrganizationId: buyer.organizationId, vendorAccountId: accountId, profileId: order.profileId, status: 'SUBMITTED', currency: 'AUD', subtotalMinor: 375, totalMinor: 375, dueDate: new Date(Date.now() + 86400000), createdByUserId: vendor.id } });
     const review = await prisma.vendorReview.create({ data: { orderId: order.id, buyerOrganizationId: buyer.organizationId, vendorAccountId: accountId, vendorProfileId: order.profileId, qualityRating: 5, punctualityRating: 5, communicationRating: 5, overallRating: 5, submittedByUserId: buyer.id } });
@@ -474,7 +478,7 @@ integration('RFQ transaction concurrency (disposable PostgreSQL)', () => {
     );
     const outcomes = await race(
       () => quotes.reviseQuotation(vendor, accountId, original.id, payload()),
-      () => quotes.acceptAndCreateOrder(buyer, rfqId, original.id, {}),
+      () => quotes.acceptAndCreateOrder(buyer, rfqId, original.id, {}, { userId: buyer.id, organizationId: buyer.organizationId, orgRole: 'ADMIN', permissions: ['*'], branchIds: [] } as any),
     );
     const orders = await prisma.vendorOrder.findMany({
       where: { buyerOrganizationId: buyer.organizationId },
@@ -537,9 +541,10 @@ integration('RFQ transaction concurrency (disposable PostgreSQL)', () => {
       recipientId,
       payload(),
     );
+    const buyerCtx = { userId: buyer.id, organizationId: buyer.organizationId, orgRole: 'ADMIN', permissions: ['*'], branchIds: [] } as any;
     const outcomes = await race(
-      () => quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {}),
-      () => quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {}),
+      () => quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {}, buyerCtx),
+      () => quotes.acceptAndCreateOrder(buyer, rfqId, quote.id, {}, buyerCtx),
     );
     expect(outcomes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(

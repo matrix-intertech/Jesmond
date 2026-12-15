@@ -52,6 +52,13 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
     orgRole: 'ADMIN',
     permissions: ['*'],
   };
+  const buyerCtx: any = {
+    userId: buyerUser.id,
+    organizationId: buyerOrgId,
+    orgRole: 'ADMIN',
+    permissions: ['*'],
+    branchIds: [],
+  };
 
   const otherBuyerUser = {
     id: 'buyer-u2',
@@ -60,6 +67,13 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
     organizationId: otherOrgId,
     orgRole: 'ADMIN',
     permissions: ['*'],
+  };
+  const otherBuyerCtx: any = {
+    userId: otherBuyerUser.id,
+    organizationId: otherOrgId,
+    orgRole: 'ADMIN',
+    permissions: ['*'],
+    branchIds: [],
   };
 
   const vendorUser1 = {
@@ -94,12 +108,14 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
     beforeEach(() => {
       prisma = {
         $transaction: jest.fn((fn: (tx: any) => Promise<unknown>) => fn(prisma)),
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         organization: { findUnique: jest.fn() },
         vendorAccount: { findUnique: jest.fn() },
         vendorBusinessProfile: { findFirst: jest.fn(), findUnique: jest.fn() },
         vendorLocation: { findFirst: jest.fn() },
         vendorRfq: {
           create: jest.fn(),
+          findFirst: jest.fn().mockResolvedValue(null),
           findUnique: jest.fn(),
           findMany: jest.fn(),
           count: jest.fn(),
@@ -227,8 +243,8 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         statusHistory: [],
       });
       await expect(
-        rfqService.getBuyerRfq(otherBuyerUser, rfqId),
-      ).rejects.toThrow(ForbiddenException);
+        rfqService.getBuyerRfq(otherBuyerUser, rfqId, otherBuyerCtx),
+      ).rejects.toThrow(NotFoundException);
 
       // Vendor cannot access another vendor's invitation
       prisma.vendorRfqRecipient.findUnique.mockResolvedValue({
@@ -329,7 +345,8 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
     beforeEach(() => {
       prisma = {
         $transaction: jest.fn((fn: (tx: any) => Promise<unknown>) => fn(prisma)),
-        vendorRfq: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
+        vendorRfq: { findFirst: jest.fn().mockResolvedValue({ buyerBranchId: null }), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
         vendorRfqItem: { findMany: jest.fn() },
         vendorRfqRecipient: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
         vendorBusinessProfile: {
@@ -497,11 +514,11 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
       jest.spyOn(rfqService, 'syncLazyExpiry').mockResolvedValue(undefined as any);
       const quote = { id: quotationId1, rfqId, buyerOrganizationId: buyerOrgId, status: VendorQuotationStatus.VIEWED, quoteNumber: 'QT-1', vendorAccount: { organizationId: vendorOrgId1 }, items: [] };
       prisma.vendorQuotation.findUnique.mockResolvedValue(quote);
-      await expect(quotationsService.getBuyerQuotationAndMarkViewed(otherBuyerUser, rfqId, quotationId1)).rejects.toThrow(ForbiddenException);
-      await expect(quotationsService.getBuyerQuotationAndMarkViewed(buyerUser, rfqId, quotationId1)).resolves.toEqual(quote);
-      await expect(quotationsService.rejectQuotation(otherBuyerUser, rfqId, quotationId1, { reason: 'No' })).rejects.toThrow(ForbiddenException);
+      await expect(quotationsService.getBuyerQuotationAndMarkViewed(otherBuyerUser, rfqId, quotationId1, otherBuyerCtx)).rejects.toThrow(ForbiddenException);
+      await expect(quotationsService.getBuyerQuotationAndMarkViewed(buyerUser, rfqId, quotationId1, buyerCtx)).resolves.toEqual(quote);
+      await expect(quotationsService.rejectQuotation(otherBuyerUser, rfqId, quotationId1, { reason: 'No' }, otherBuyerCtx)).rejects.toThrow(ForbiddenException);
       prisma.vendorQuotation.update.mockResolvedValue({ ...quote, status: VendorQuotationStatus.REJECTED });
-      await expect(quotationsService.rejectQuotation(buyerUser, rfqId, quotationId1, { reason: 'Not suitable' })).resolves.toMatchObject({ status: VendorQuotationStatus.REJECTED });
+      await expect(quotationsService.rejectQuotation(buyerUser, rfqId, quotationId1, { reason: 'Not suitable' }, buyerCtx)).resolves.toMatchObject({ status: VendorQuotationStatus.REJECTED });
       expect(prisma.auditLog.create).toHaveBeenCalled();
       expect(prisma.vendorOrder.create).not.toHaveBeenCalled();
       jest.restoreAllMocks();
@@ -537,7 +554,7 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
       });
 
       await expect(
-        quotationsService.acceptAndCreateOrder(buyerUser, rfqId, quotationId1, {}),
+        quotationsService.acceptAndCreateOrder(buyerUser, rfqId, quotationId1, {}, buyerCtx),
       ).rejects.toThrow(BadRequestException);
 
       // Now valid future validUntil
@@ -606,6 +623,7 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         rfqId,
         quotationId1,
         { buyerNotes: 'Proceeding with quote' },
+        buyerCtx,
       );
 
       expect(award.rfq.status).toBe(VendorRfqStatus.AWARDED);

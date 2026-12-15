@@ -20,6 +20,7 @@ import {
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
+import { assertBuyerRfqBranchAccess } from '../guards/buyer-rfq-branch.guard';
 import {
   AcceptAndCreateOrderDto,
   CreateOrSubmitQuotationDto,
@@ -798,11 +799,15 @@ export class VendorQuotationsService {
   async listBuyerQuotationsForRfq(
     user: AuthenticatedOrgUser,
     rfqId: string,
+    buyerContext: BuyerAccessContext,
   ) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
     }
-    await this.rfqService.getBuyerRfq(user, rfqId);
+    if (!buyerContext) {
+      throw new ForbiddenException('Buyer context is required.');
+    }
+    await this.rfqService.getBuyerRfq(user, rfqId, buyerContext);
 
     return this.prisma.vendorQuotation.findMany({
       where: {
@@ -828,10 +833,24 @@ export class VendorQuotationsService {
     user: AuthenticatedOrgUser,
     rfqId: string,
     quotationId: string,
+    buyerContext: BuyerAccessContext,
   ) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
     }
+    if (!buyerContext) {
+      throw new ForbiddenException('Buyer context is required.');
+    }
+    await assertBuyerRfqBranchAccess(
+      this.prisma,
+      {
+        userId: user.id,
+        organizationId: user.organizationId,
+        orgRole: buyerContext.orgRole,
+        permissions: buyerContext.permissions,
+      },
+      rfqId,
+    );
     await this.rfqService.syncLazyExpiry(rfqId);
 
     const quote = await this.prisma.vendorQuotation.findUnique({
@@ -902,9 +921,13 @@ export class VendorQuotationsService {
     rfqId: string,
     quotationId: string,
     dto: RejectQuotationDto,
+    buyerContext: BuyerAccessContext,
   ) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
+    }
+    if (!buyerContext) {
+      throw new ForbiddenException('Buyer context is required.');
     }
     const buyerOrgId = user.organizationId;
 
@@ -914,6 +937,16 @@ export class VendorQuotationsService {
         await tx.$queryRaw`SELECT id FROM "VendorRfqRecipient" WHERE id = (SELECT "recipientId" FROM "VendorQuotation" WHERE id = ${quotationId} AND "rfqId" = ${rfqId}) FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM "VendorQuotation" WHERE id = ${quotationId} FOR UPDATE`;
       }
+      await assertBuyerRfqBranchAccess(
+        tx as any,
+        {
+          userId: user.id,
+          organizationId: buyerOrgId,
+          orgRole: buyerContext.orgRole,
+          permissions: buyerContext.permissions,
+        },
+        rfqId,
+      );
       const quote = await tx.vendorQuotation.findUnique({
         where: { id: quotationId },
         include: { vendorAccount: { select: { organizationId: true } } },
@@ -1000,10 +1033,13 @@ export class VendorQuotationsService {
     rfqId: string,
     quotationId: string,
     dto: AcceptAndCreateOrderDto,
-    buyerContext?: BuyerAccessContext,
+    buyerContext: BuyerAccessContext,
   ) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
+    }
+    if (!buyerContext) {
+      throw new ForbiddenException('Buyer context is required.');
     }
     const buyerOrgId = user.organizationId;
 
@@ -1023,11 +1059,16 @@ export class VendorQuotationsService {
       if (rfq.buyerOrganizationId !== buyerOrgId) {
         throw new ForbiddenException('You do not have access to this RFQ.');
       }
-      if (buyerContext && buyerContext.orgRole !== 'ADMIN' && !buyerContext.permissions.includes('*')) {
-        const membership = await tx.orgStaff.findFirst({ where: { userId: user.id, organizationId: buyerOrgId, deletedAt: null }, select: { retailBranchId: true, branches: { select: { branchId: true } } } });
-        const branches = [membership?.retailBranchId, ...(membership?.branches.map(b => b.branchId) ?? [])];
-        if (!membership || !rfq.buyerBranchId || !branches.includes(rfq.buyerBranchId)) throw new ForbiddenException('Access to this RFQ branch is denied.');
-      }
+      await assertBuyerRfqBranchAccess(
+        tx as any,
+        {
+          userId: user.id,
+          organizationId: buyerOrgId,
+          orgRole: buyerContext.orgRole,
+          permissions: buyerContext.permissions,
+        },
+        rfqId,
+      );
       if (
         rfq.status !== VendorRfqStatus.OPEN &&
         rfq.status !== VendorRfqStatus.QUOTED

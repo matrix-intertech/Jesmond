@@ -18,6 +18,7 @@ import {
 } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
+import { assertBuyerRfqBranchAccess } from '../guards/buyer-rfq-branch.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../properties/core/storage.service';
 import {
@@ -813,18 +814,23 @@ export class VendorRfqService {
   async listBuyerRfqs(
     user: AuthenticatedOrgUser,
     query: ListVendorRfqsQueryDto,
-    context?: BuyerAccessContext,
+    context: BuyerAccessContext,
   ) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
+    }
+    if (!context) {
+      throw new ForbiddenException('Buyer context is required.');
     }
     const { safePage, safeLimit } = this.parsePagination(
       query.page,
       query.limit,
     );
+    const isAdmin =
+      context.orgRole === 'ADMIN' || context.permissions.includes('*');
     const where: Prisma.VendorRfqWhereInput = {
       buyerOrganizationId: user.organizationId,
-      ...(context && context.orgRole !== 'ADMIN' && !context.permissions.includes('*') ? { buyerBranchId: { in: context.branchIds } } : {}),
+      ...(!isAdmin ? { buyerBranchId: { in: context.branchIds } } : {}),
       ...(query.status ? { status: query.status } : {}),
     };
 
@@ -853,10 +859,27 @@ export class VendorRfqService {
     };
   }
 
-  async getBuyerRfq(user: AuthenticatedOrgUser, rfqId: string) {
+  async getBuyerRfq(
+    user: AuthenticatedOrgUser,
+    rfqId: string,
+    context: BuyerAccessContext,
+  ) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
     }
+    if (!context) {
+      throw new ForbiddenException('Buyer context is required.');
+    }
+    await assertBuyerRfqBranchAccess(
+      this.prisma,
+      {
+        userId: user.id,
+        organizationId: user.organizationId,
+        orgRole: context.orgRole,
+        permissions: context.permissions,
+      },
+      rfqId,
+    );
     return this.assertBuyerOwnsRfq(user.organizationId, rfqId);
   }
 

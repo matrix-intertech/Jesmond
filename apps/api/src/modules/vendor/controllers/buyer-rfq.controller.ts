@@ -82,10 +82,10 @@ export class BuyerRfqController {
   @Get(':rfqId')
   @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async getRfq(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Param('rfqId') rfqId: string,
   ) {
-    return this.rfqService.getBuyerRfq(req.user, rfqId);
+    return this.rfqService.getBuyerRfq(req.user, rfqId, req.buyerContext);
   }
 
   @Patch(':rfqId')
@@ -219,16 +219,20 @@ export class BuyerRfqController {
   @Get(':rfqId/quotations')
   @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async listQuotations(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Param('rfqId') rfqId: string,
   ) {
-    return this.quotationsService.listBuyerQuotationsForRfq(req.user, rfqId);
+    return this.quotationsService.listBuyerQuotationsForRfq(
+      req.user,
+      rfqId,
+      req.buyerContext,
+    );
   }
 
   @Get(':rfqId/quotations/:quotationId')
   @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async getQuotation(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Param('rfqId') rfqId: string,
     @Param('quotationId') quotationId: string,
   ) {
@@ -236,13 +240,14 @@ export class BuyerRfqController {
       req.user,
       rfqId,
       quotationId,
+      req.buyerContext,
     );
   }
 
   @Post(':rfqId/quotations/:quotationId/view')
   @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async markQuotationViewed(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Param('rfqId') rfqId: string,
     @Param('quotationId') quotationId: string,
   ) {
@@ -250,6 +255,7 @@ export class BuyerRfqController {
       req.user,
       rfqId,
       quotationId,
+      req.buyerContext,
     );
   }
 
@@ -257,7 +263,7 @@ export class BuyerRfqController {
   @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   @RequireVerifiedBuyerOrder()
   async rejectQuotation(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Param('rfqId') rfqId: string,
     @Param('quotationId') quotationId: string,
     @Body() dto: RejectQuotationDto,
@@ -267,6 +273,7 @@ export class BuyerRfqController {
       rfqId,
       quotationId,
       dto,
+      req.buyerContext,
     );
   }
 

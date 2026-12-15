@@ -52,14 +52,19 @@ export default function BuyerRfqPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
+  const [assignBranchId, setAssignBranchId] = useState("");
   const base = `${getApiUrl()}/api/v1/buyer/vendor/rfqs/${rfqId}`;
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [a, b] = await Promise.all([
-        fetch(base, { headers: buildAuthHeaders() }),
-        fetch(`${base}/quotations`, { headers: buildAuthHeaders() }),
+      const [a, b, meRes, branchesRes] = await Promise.all([
+        fetch(base, { headers: buildAuthHeaders(), credentials: "include" }),
+        fetch(`${base}/quotations`, { headers: buildAuthHeaders(), credentials: "include" }),
+        fetch(`${getApiUrl()}/api/v1/buyer/me`, { headers: buildAuthHeaders(), credentials: "include" }).catch((): Response | null => null),
+        fetch(`${getApiUrl()}/api/v1/buyer/vendor/rfqs/buyer-branches`, { headers: buildAuthHeaders(), credentials: "include" }).catch((): Response | null => null),
       ]);
       const [r, q] = await Promise.all([a.json(), b.json()]);
       if (!a.ok || !b.ok)
@@ -68,6 +73,18 @@ export default function BuyerRfqPage() {
         );
       setRfq(r);
       setQuotes(q);
+      if (meRes?.ok) {
+        const me = await meRes.json().catch((): null => null);
+        const perms: string[] = Array.isArray(me?.user?.permissions) ? me.user.permissions : [];
+        setIsAdmin(me?.user?.orgRole === "ADMIN" || perms.includes("*"));
+      }
+      if (branchesRes?.ok) {
+        const br = await branchesRes.json().catch((): { id: string; name: string }[] => []);
+        if (Array.isArray(br)) {
+          setBranches(br);
+          setAssignBranchId((prev) => prev || br[0]?.id || "");
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to load RFQ.");
     } finally {
@@ -160,6 +177,53 @@ export default function BuyerRfqPage() {
           </p>
           <p>{rfq.description}</p>
           <p>Buyer branch: {rfq.buyerBranch?.name || 'Organization-wide (legacy)'}</p>
+          {isAdmin &&
+            !rfq.buyerBranch &&
+            ["DRAFT", "OPEN", "QUOTED"].includes(rfq.status) &&
+            branches.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Assign buyer branch"
+                  value={assignBranchId}
+                  onChange={(e) => setAssignBranchId(e.target.value)}
+                  className="rounded border px-2 py-1 text-sm"
+                >
+                  {branches.map((br) => (
+                    <option key={br.id} value={br.id}>
+                      {br.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={busy || !assignBranchId}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError("");
+                    setNotice("");
+                    try {
+                      const res = await fetch(`${base}/buyer-branch`, {
+                        method: "PATCH",
+                        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+                        credentials: "include",
+                        body: JSON.stringify({ buyerBranchId: assignBranchId }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data.message || "Failed to assign buyer branch.");
+                      setNotice("Buyer branch assigned.");
+                      await load();
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "Failed to assign buyer branch.");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="rounded bg-indigo-600 px-3 py-1 text-sm text-white disabled:opacity-50"
+                >
+                  Assign Buyer Branch
+                </button>
+              </div>
+            )}
         </header>
       )}
       <section className="space-y-3">

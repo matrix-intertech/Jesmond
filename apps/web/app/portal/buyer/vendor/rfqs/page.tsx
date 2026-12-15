@@ -21,6 +21,7 @@ export default function BuyerRfqsPage() {
     setLoading(true);
     fetch(`${getApiUrl()}/api/v1/buyer/vendor/rfqs?page=${page}`, {
       headers: buildAuthHeaders(),
+      credentials: "include",
     })
       .then(async (res) => {
         const data = await res.json();
@@ -58,7 +59,12 @@ export default function BuyerRfqsPage() {
           </div>
         ))
       ) : (
-        <p>No RFQs found.</p>
+        <div className="space-y-1">
+          <p>No RFQs found.</p>
+          <p className="text-sm text-slate-600">
+            Branch-scoped staff only see RFQs assigned to their authorized branches. Organization administrators can assign a branch to legacy RFQs.
+          </p>
+        </div>
       )}
       <div className="flex gap-4">
         <button
