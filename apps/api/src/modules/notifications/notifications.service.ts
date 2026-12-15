@@ -12,12 +12,20 @@ import {
   Prisma,
 } from '@prisma/client';
 import * as webpush from 'web-push';
+import { ProcurementNotificationAccess } from './procurement-notification-access';
+import { notificationBaseSql, notificationVisibilitySql } from './notification-visibility-sql';
+import { ProcurementNotificationDiagnostics } from './procurement-notification-diagnostics';
 
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
 
-  constructor(private prisma: PrismaService) {}
+  private readonly procurementAccess: ProcurementNotificationAccess;
+  private readonly procurementDiagnostics: ProcurementNotificationDiagnostics;
+  constructor(private prisma: PrismaService) {
+    this.procurementAccess = new ProcurementNotificationAccess(prisma);
+    this.procurementDiagnostics = new ProcurementNotificationDiagnostics(prisma);
+  }
 
   async getUserNotifications(
     userId: string,
@@ -29,32 +37,20 @@ export class NotificationsService {
     const pageNum = Math.max(1, page);
     const limitNum = Math.min(50, Math.max(1, limit));
     const skip = (pageNum - 1) * limitNum;
-
-    const where: Prisma.NotificationWhereInput = {
-      recipientId: userId,
-      deletedAt: null,
-      ...(unreadOnly ? { isRead: false } : {}),
-      ...(organizationId ? { organizationId } : {}),
-    };
-
-    const [data, total] = await Promise.all([
-      this.prisma.notification.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: limitNum,
-        include: {
-          deliveries: {
-            select: {
-              channel: true,
-              status: true,
-              deliveredAt: true,
-            },
-          },
-        },
-      }),
-      this.prisma.notification.count({ where }),
+    const where = Prisma.sql`${notificationBaseSql(userId, organizationId, unreadOnly)} AND ${notificationVisibilitySql()}`;
+    const [pageIds, counts] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ id: string }>>`SELECT n.id FROM "Notification" n WHERE ${where} ORDER BY n."createdAt" DESC, n.id DESC OFFSET ${skip} LIMIT ${limitNum}`,
+      this.prisma.$queryRaw<Array<{ total: bigint }>>`SELECT count(*) AS total FROM "Notification" n WHERE ${where}`,
     ]);
+    const ids = pageIds.map((row) => row.id);
+    const rows = ids.length ? await this.prisma.notification.findMany({
+      where: { id: { in: ids }, recipientId: userId, deletedAt: null },
+      include: { deliveries: { select: { channel: true, status: true, deliveredAt: true } } },
+    }) : [];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const data = ids.map((id) => byId.get(id)).filter((row): row is (typeof rows)[number] => Boolean(row));
+    const total = Number(counts[0]?.total ?? 0);
+    this.procurementDiagnostics.schedule(userId, organizationId);
 
     return {
       data,
@@ -68,15 +64,10 @@ export class NotificationsService {
   }
 
   async getUnreadCount(userId: string, organizationId?: string) {
-    const where: Prisma.NotificationWhereInput = {
-      recipientId: userId,
-      isRead: false,
-      deletedAt: null,
-      ...(organizationId ? { organizationId } : {}),
-    };
-
-    const count = await this.prisma.notification.count({ where });
-    return { count };
+    const where = Prisma.sql`${notificationBaseSql(userId, organizationId, true)} AND ${notificationVisibilitySql()}`;
+    const rows = await this.prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) AS count FROM "Notification" n WHERE ${where}`;
+    this.procurementDiagnostics.schedule(userId, organizationId);
+    return { count: Number(rows[0]?.count ?? 0) };
   }
 
   async markAsRead(userId: string, notificationId: string) {
@@ -87,6 +78,9 @@ export class NotificationsService {
     if (!notification) {
       throw new NotFoundException('Notification not found');
     }
+    if (!(await this.procurementAccess.canRead(notification))) {
+      throw new NotFoundException('Notification not found');
+    }
 
     return this.prisma.notification.update({
       where: { id: notificationId },
@@ -95,19 +89,10 @@ export class NotificationsService {
   }
 
   async markAllAsRead(userId: string, organizationId?: string) {
-    const where: Prisma.NotificationWhereInput = {
-      recipientId: userId,
-      isRead: false,
-      deletedAt: null,
-      ...(organizationId ? { organizationId } : {}),
-    };
-
-    const result = await this.prisma.notification.updateMany({
-      where,
-      data: { isRead: true, readAt: new Date() },
-    });
-
-    return { success: true, markedCount: result.count };
+    const where = Prisma.sql`${notificationBaseSql(userId, organizationId, true)} AND ${notificationVisibilitySql()}`;
+    const markedCount = await this.prisma.$executeRaw`UPDATE "Notification" n SET "isRead" = true, "readAt" = now(), "updatedAt" = now() WHERE ${where}`;
+    this.procurementDiagnostics.schedule(userId, organizationId);
+    return { success: true, markedCount };
   }
 
   /**
@@ -304,16 +289,18 @@ export class NotificationsService {
 
       webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate);
 
-      const payload = JSON.stringify({
-        title: notification.title,
-        body: notification.body,
-        actionUrl: notification.actionUrl,
-        notificationId: notification.id,
-        type: notification.type,
-      });
-
-      const sendPromises = subscriptions.map((sub) =>
-        webpush
+      const sendPromises = subscriptions.map(async (sub) => {
+        // Re-read persisted linkage and membership at provider handoff, including each retry/subscription.
+        let current = notification;
+        if (this.procurementAccess.isProcurement(notification.type)) {
+          current = await this.prisma.notification.findFirst({ where: { id: notification.id, recipientId: userId, deletedAt: null } });
+          if (!current || !(await this.procurementAccess.canRead(current))) {
+            this.logger.log(`Push withheld for inaccessible notification ${notification.id}`);
+            return;
+          }
+        }
+        const payload = JSON.stringify({ title: current.title, body: current.body, actionUrl: current.actionUrl, notificationId: current.id, type: current.type });
+        return webpush
           .sendNotification(
             {
               endpoint: sub.endpoint,
@@ -330,14 +317,17 @@ export class NotificationsService {
                 where: { id: sub.id },
               });
             } else {
-              this.logger.warn(`Push notification failed: ${error.message}`);
+              this.logger.warn(this.procurementAccess.isProcurement(current.type) ? `Push delivery failed for procurement notification ${current.id}.` : `Push notification failed: ${error.message}`);
             }
-          }),
-      );
+          });
+      });
 
-      await Promise.allSettled(sendPromises);
+      const results = await Promise.allSettled(sendPromises);
+      for (const result of results) {
+        if (result.status === 'rejected') this.logger.warn(`Push handoff failed for notification ${notification.id}; authorization or delivery requires retry.`);
+      }
     } catch (e: any) {
-      this.logger.warn(`Unexpected error in sendPushNotification: ${e.message}`);
+      this.logger.warn(this.procurementAccess.isProcurement(notification.type) ? `Push processing failed for procurement notification ${notification.id}.` : `Unexpected error in sendPushNotification: ${e.message}`);
     }
   }
 }

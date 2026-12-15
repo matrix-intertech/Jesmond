@@ -10,8 +10,10 @@ describe('NotificationsService', () => {
 
   beforeEach(async () => {
     prisma = {
+      $queryRaw: jest.fn(),
+      $executeRaw: jest.fn(),
       notification: {
-        findMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn(),
         findFirst: jest.fn(),
         update: jest.fn(),
@@ -42,7 +44,7 @@ describe('NotificationsService', () => {
         { id: 'notif-2', recipientId: 'user-1', isRead: true },
       ];
       prisma.notification.findMany.mockResolvedValue(mockNotifications);
-      prisma.notification.count.mockResolvedValue(10);
+      prisma.$queryRaw.mockResolvedValueOnce([{ id: 'notif-1' }, { id: 'notif-2' }]).mockResolvedValueOnce([{ total: 10n }]);
 
       const result = await service.getUserNotifications('user-1', 'org-123', 1, 5, false);
 
@@ -52,11 +54,8 @@ describe('NotificationsService', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             recipientId: 'user-1',
-            organizationId: 'org-123',
             deletedAt: null,
           }),
-          take: 5,
-          skip: 0,
         }),
       );
     });
@@ -64,19 +63,12 @@ describe('NotificationsService', () => {
 
   describe('getUnreadCount', () => {
     it('should return unread count scoped to user and optional org', async () => {
-      prisma.notification.count.mockResolvedValue(3);
+      prisma.$queryRaw.mockResolvedValue([{ count: 3n }]);
 
       const res = await service.getUnreadCount('user-1', 'org-123');
 
       expect(res.count).toBe(3);
-      expect(prisma.notification.count).toHaveBeenCalledWith({
-        where: {
-          recipientId: 'user-1',
-          isRead: false,
-          deletedAt: null,
-          organizationId: 'org-123',
-        },
-      });
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -100,7 +92,7 @@ describe('NotificationsService', () => {
     });
 
     it('should mark all unread notifications as read', async () => {
-      prisma.notification.updateMany.mockResolvedValue({ count: 4 });
+      prisma.$executeRaw.mockResolvedValue(4);
 
       const result = await service.markAllAsRead('user-1');
       expect(result.success).toBe(true);
