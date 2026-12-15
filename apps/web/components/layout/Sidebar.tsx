@@ -1309,6 +1309,15 @@ const navConfig: NavItem[] = [
     roles: ["ORG_STAFF"],
   },
   {
+    href: "/buyer/vendor/rfqs",
+    label: "RFQs & Quotations",
+    section: "operations",
+    isBuyerWorkspaceItem: true,
+    requiredBuyerPermission: "buyer.marketplace.view",
+    icon: <ShoppingCart className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
     href: "/buyer/orders",
     label: "Vendor Orders",
     section: "operations",

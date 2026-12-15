@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import PageHeader from "@/components/ui/PageHeader";
 import VendorPortalGuard from "@/components/vendor/VendorPortalGuard";
 import { getApiUrl } from "@/utils/api";
@@ -19,17 +20,26 @@ export default function VendorRfqsPage() {
     setLoading(true);
     try {
       const headers = buildAuthHeaders();
-      const [rfqRes, quotRes] = await Promise.all([
-        fetch(`${apiBase}/api/v1/vendor/rfqs`, { headers }),
-        fetch(`${apiBase}/api/v1/vendor/quotations`, { headers }),
+      const fetchAll = async (path: string, label: string) => {
+        let page = 1;
+        let pages = 1;
+        const all: any[] = [];
+        do {
+          const response = await fetch(`${apiBase}/api/v1/vendor/${path}?limit=100&page=${page}`, { headers });
+          if (!response.ok) throw new Error(`Failed to load ${label}`);
+          const data = await response.json();
+          all.push(...(Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : []));
+          pages = data.pagination?.totalPages || 1;
+          page++;
+        } while (page <= pages);
+        return all;
+      };
+      const [invitations, quotes] = await Promise.all([
+        fetchAll("rfqs", "RFQ invitations"),
+        fetchAll("quotations", "quotations"),
       ]);
-      if (!rfqRes.ok) throw new Error("Failed to load RFQ invitations");
-      const rfqData = await rfqRes.json();
-      setRfqs(Array.isArray(rfqData.items) ? rfqData.items : Array.isArray(rfqData) ? rfqData : []);
-      if (quotRes.ok) {
-        const quotData = await quotRes.json();
-        setQuotations(Array.isArray(quotData.items) ? quotData.items : Array.isArray(quotData) ? quotData : []);
-      }
+      setRfqs(invitations);
+      setQuotations(quotes);
       setError("");
     } catch (err: any) {
       setError(err?.message || "Unable to load RFQs & quotations");
@@ -79,8 +89,10 @@ export default function VendorRfqsPage() {
     quotationId: string,
     action: "submit" | "withdraw",
   ) => {
+    if (action === "withdraw" && !window.confirm("Withdraw this quotation? The buyer will no longer be able to accept it.")) return;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const res = await fetch(
         `${apiBase}/api/v1/vendor/quotations/${quotationId}/${action}`,
@@ -95,7 +107,7 @@ export default function VendorRfqsPage() {
       );
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.message || `Quotation ${action} failed`);
-      setNotice(`Quotation ${action}ted.`);
+      setNotice(action === "withdraw" ? "Quotation withdrawn." : "Quotation submitted.");
       await loadData();
     } catch (err: any) {
       setError(err?.message || "Quotation action failed");
@@ -113,7 +125,7 @@ export default function VendorRfqsPage() {
         />
 
         {error ? (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         ) : null}
@@ -156,7 +168,8 @@ export default function VendorRfqsPage() {
                           ? new Date(inv.rfq.expiresAt).toLocaleDateString()
                           : "None"}
                       </p>
-                      {inv.status === "INVITED" ? (
+                      <Link className="inline-block text-indigo-700 underline" href={`/vendor/rfqs/${inv.rfqId}?recipientId=${encodeURIComponent(inv.id)}`}>View RFQ{inv.status === "ACCEPTED_TO_QUOTE" ? " and prepare quotation" : ""}</Link>
+                      {["INVITED", "VIEWED"].includes(inv.status) ? (
                         <div className="flex gap-2 pt-1">
                           <button
                             type="button"
@@ -199,7 +212,7 @@ export default function VendorRfqsPage() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-slate-900">
-                          Quote #{q.quotationNumber || q.id.slice(0, 8)}
+                          Quote #{q.quoteNumber || q.id.slice(0, 8)}
                         </span>
                         <span className="rounded bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
                           {q.status}
@@ -207,7 +220,7 @@ export default function VendorRfqsPage() {
                       </div>
                       <p className="text-xs text-slate-500">
                         Total: {q.currency}{" "}
-                        {((q.totalMinor || 0) / 100).toFixed(2)}
+                        {q.currency === "AUD" ? ((q.totalMinor || 0) / 100).toFixed(2) : `${q.totalMinor || 0} minor units (unsupported currency)`}
                       </p>
                       <div className="flex gap-2">
                         {q.status === "DRAFT" ? (
@@ -220,7 +233,7 @@ export default function VendorRfqsPage() {
                             Submit Quote
                           </button>
                         ) : null}
-                        {q.status === "SUBMITTED" ? (
+                        {["DRAFT", "SUBMITTED", "VIEWED"].includes(q.status) ? (
                           <button
                             type="button"
                             disabled={busy}
