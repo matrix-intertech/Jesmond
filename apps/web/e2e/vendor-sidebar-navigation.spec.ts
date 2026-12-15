@@ -1,6 +1,17 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Vendor Dashboard Top 3 Sidebar Navigation', () => {
+  const businessUrl = (path: string) => {
+    const url = new URL(process.env.PLAYWRIGHT_TEST_BASE_URL || 'http://localhost:3005');
+    url.hostname = 'business.localhost';
+    return `${url.origin}${path}`;
+  };
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/auth/session', async route => {
+      const user = await page.evaluate(() => JSON.parse(localStorage.getItem('user') || 'null'));
+      await route.fulfill({ json: { authenticated: Boolean(user), user } });
+    });
+  });
   const vendorUser = {
     id: '90000000-0000-4000-8000-000000000002',
     email: 'demo-vendor@jesmond.demo',
@@ -130,21 +141,27 @@ test.describe('Vendor Dashboard Top 3 Sidebar Navigation', () => {
   }) => {
     await setupVendorMocks(page);
 
-    await page.goto('/portal/vendor');
-    await expect(page.getByRole('heading', { name: 'Vendor Dashboard' })).toBeVisible();
+    await page.goto(businessUrl('/vendor'));
+    await expect(page.getByRole('heading', { name: 'Vendor Dashboard', level: 1 })).toBeVisible();
 
+    const closeReminder = page.getByRole('button', { name: 'Close profile completion popup' });
+    if (await closeReminder.isVisible()) await closeReminder.click();
+    const toggleNavigation = page.getByRole('button', { name: 'Toggle navigation' });
+    if (await toggleNavigation.isVisible()) await toggleNavigation.click();
     await page.getByRole('link', { name: 'Business Profile' }).click();
     await expect(page).toHaveURL(/\/vendor\/profile|\/portal\/vendor\/profile/);
     await expect(page.getByTestId('vendor-profile-page')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Vendor Business Profile' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Vendor Business Profile', level: 1, exact: true })).toBeVisible();
 
     await page.reload();
     await expect(page.getByTestId('vendor-profile-page')).toBeVisible();
 
+    if (await closeReminder.isVisible()) await closeReminder.click();
+    if (await toggleNavigation.isVisible()) await toggleNavigation.click();
     await page.getByRole('link', { name: 'Business Branches' }).click();
     await expect(page).toHaveURL(/\/vendor\/branches|\/portal\/vendor\/branches/);
     await expect(page.getByTestId('vendor-branches-page')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Vendor Business Branches' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Vendor Business Branches', level: 1, exact: true })).toBeVisible();
     await expect(page.getByText('Sydney HQ')).toBeVisible();
 
     await page.reload();
@@ -183,7 +200,7 @@ test.describe('Vendor Dashboard Top 3 Sidebar Navigation', () => {
       });
     });
 
-    await page.goto('/portal/vendor/profile');
-    await expect(page).not.toHaveURL(/\/portal\/vendor\/profile/);
+    await page.goto(businessUrl('/vendor/profile'));
+    await expect(page).not.toHaveURL(/\/(?:portal\/)?vendor\/profile/);
   });
 });

@@ -27,16 +27,22 @@ export default function StudentMobileBottomNavGate() {
  const pathname = usePathname();
  const [user, setUser] = useState<User | null>(null);
  const [isBusinessDomain, setIsBusinessDomain] = useState(false);
+ const [mounted, setMounted] = useState(false);
 
  useEffect(() => {
  const sync = () => {
  setUser(getCurrentUser());
  setIsBusinessDomain(isBusinessHost());
+ setMounted(true);
  };
  sync();
  window.addEventListener("storage", sync);
  return () => window.removeEventListener("storage", sync);
  }, [pathname]);
+
+ // Rewrites can expose a different pathname to the server and browser.
+ // Wait for the browser context before deciding whether to render navigation.
+ if (!mounted) return null;
 
  if (hiddenPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
  return null;

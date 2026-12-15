@@ -44,12 +44,12 @@ async function getStores(params: SearchParams): Promise<{
 }> {
   try {
     const url = new URL(`${getApiUrl()}/api/v1/retail/marketplace/stores`);
-    if (params.q)           url.searchParams.set("q", params.q);
+    if (params.q) url.searchParams.set("q", params.q);
     if (params.category && params.category !== "ALL")
-                            url.searchParams.set("category", params.category);
+      url.searchParams.set("category", params.category);
     if (params.suburb && params.suburb !== "ALL")
-                            url.searchParams.set("suburb", params.suburb);
-    if (params.page)        url.searchParams.set("page", params.page);
+      url.searchParams.set("suburb", params.suburb);
+    if (params.page) url.searchParams.set("page", params.page);
 
     // Default state: Verified only is OFF
     if (params.verifiedOnly === "true") {
@@ -90,8 +90,8 @@ export default async function BusinessesDiscoveryPage({
   const result = await getStores(resolvedParams);
 
   const currentCategory = resolvedParams.category || "ALL";
-  const currentSuburb   = resolvedParams.suburb || "ALL";
-  const currentPage     = parseInt(resolvedParams.page || "1", 10);
+  const currentSuburb = resolvedParams.suburb || "ALL";
+  const currentPage = parseInt(resolvedParams.page || "1", 10);
 
   return (
     <div className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-8 lg:px-16 py-8 sm:py-12">

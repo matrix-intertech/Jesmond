@@ -220,6 +220,7 @@ test.describe('Floating Mobile Bottom Navigation Regression', () => {
   }) => {
     await mockCommonApi(page, null);
     await page.goto(`${MAIN_HOST}/support`);
+    await expect(page.locator('nav[aria-label="Primary mobile navigation"]')).toHaveCount(1);
 
     const viewports = [
       { width: 320, height: 800 },

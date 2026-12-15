@@ -100,6 +100,8 @@ export default function BuyerSupplierProfilePage() {
   const [canManageSavedSuppliers, setCanManageSavedSuppliers] = useState<boolean>(true);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [buyerBranchIds, setBuyerBranchIds] = useState<string[]>([]);
+  const [buyerBranchNames, setBuyerBranchNames] = useState<Record<string, string>>({});
+  const [buyerOrgAdmin, setBuyerOrgAdmin] = useState(false);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("");
   const [orderQty, setOrderQty] = useState<number>(1);
   const [selectedLocationId, setSelectedLocationId] = useState<string>("");
@@ -160,6 +162,7 @@ export default function BuyerSupplierProfilePage() {
         const perms: string[] = Array.isArray(meData?.user?.permissions)
           ? meData.user.permissions
           : [];
+        setBuyerOrgAdmin(meData?.user?.orgRole === 'ADMIN' || perms.includes('*'));
         setCanManageSavedSuppliers(
           meData?.user?.orgRole === "ADMIN" ||
             perms.includes("*") ||
@@ -174,6 +177,14 @@ export default function BuyerSupplierProfilePage() {
           meData?.branchContext?.retailBranchId || bIds[0] || "";
         if (defaultBranch) {
           setSelectedBranchId((prev) => prev || defaultBranch);
+        }
+        const branchesResponse = await fetch(`${getApiUrl()}/api/v1/buyer/vendor/rfqs/buyer-branches`, { headers: buildAuthHeaders(), credentials: 'include' });
+        if (branchesResponse.ok) {
+          const branches = await branchesResponse.json();
+          if (Array.isArray(branches)) {
+            setBuyerBranchIds(branches.map((b: { id: string }) => b.id));
+            setBuyerBranchNames(Object.fromEntries(branches.map((b: { id: string; name: string }) => [b.id, b.name])));
+          }
         }
       }
 
@@ -314,6 +325,7 @@ export default function BuyerSupplierProfilePage() {
           credentials: "include",
           body: JSON.stringify({
             title: `Quote Request: ${selectedOffering.name}`,
+            ...(selectedBranchId ? { buyerBranchId: selectedBranchId } : {}),
             deliveryNotes: buyerNotes.trim() || undefined,
             publishImmediately: true,
             items: [
@@ -348,6 +360,7 @@ export default function BuyerSupplierProfilePage() {
           credentials: "include",
           body: JSON.stringify({
             vendorAccountId: profile.vendorAccountId,
+            ...(selectedBranchId ? { buyerBranchId: selectedBranchId } : {}),
             profileId: profile.profileId,
             ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
             ...(buyerNotes.trim() ? { buyerNotes: buyerNotes.trim() } : {}),
@@ -849,7 +862,7 @@ export default function BuyerSupplierProfilePage() {
                     </div>
                   )}
 
-                  {buyerBranchIds.length > 1 && (
+                  {buyerBranchIds.length > 0 && (
                     <div>
                       <label
                         htmlFor="procurement-buyer-branch"
@@ -863,9 +876,10 @@ export default function BuyerSupplierProfilePage() {
                         onChange={(e) => setSelectedBranchId(e.target.value)}
                         className="mt-1 w-full rounded-lg border border-border-subtle bg-white px-3 py-2 text-sm text-text-primary focus:border-primary focus:outline-none"
                       >
+                        {buyerOrgAdmin && <option value="">Organization-wide</option>}
                         {buyerBranchIds.map((bId) => (
                           <option key={bId} value={bId}>
-                            Branch {bId.slice(0, 8)}
+                            {buyerBranchNames[bId] || `Branch ${bId.slice(0, 8)}`}
                           </option>
                         ))}
                       </select>

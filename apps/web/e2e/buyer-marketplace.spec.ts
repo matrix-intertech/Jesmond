@@ -1486,6 +1486,7 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
 
     let ordersMode: 'LIST' | 'EMPTY' | 'ERROR' = 'LIST';
     let failOrderSubmit = false;
+    let submittedRfqBranch: string | undefined;
 
     await page.route('**/api/auth/session', async (route) => {
       await route.fulfill({
@@ -1647,6 +1648,7 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
         return;
       }
       if (url.includes('/buyer/vendor/rfqs') && req.method() === 'POST') {
+        submittedRfqBranch = req.postDataJSON().buyerBranchId;
         await route.fulfill({
           status: 201,
           contentType: 'application/json',
@@ -1773,6 +1775,7 @@ test.describe('Buyer Marketplace Phase 1 & Phase 2 E2E', () => {
     await expect(page.getByRole('button', { name: 'Request Quote (RFQ)' })).toBeVisible();
     await page.getByRole('button', { name: 'Request Quote (RFQ)' }).click();
     await expect(page.getByTestId('procurement-submission-success')).toContainText('RFQ-20261210-BBB222');
+    expect(submittedRfqBranch).toBe(buyerUser.retailBranchId);
 
     // 3. Order History: populated, empty, error states
     await page.goto(`${BUYER_HOST}/portal/buyer/orders`);

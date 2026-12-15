@@ -1,6 +1,12 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Vendor Payments UI & Demo Scenarios', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/auth/session', async route => {
+      const user = await page.evaluate(() => JSON.parse(localStorage.getItem('user') || 'null'));
+      await route.fulfill({ json: { authenticated: Boolean(user), user } });
+    });
+  });
   const vendorUser = {
     id: '90000000-0000-4000-8000-000000000002',
     email: 'demo-vendor@jesmond.demo',

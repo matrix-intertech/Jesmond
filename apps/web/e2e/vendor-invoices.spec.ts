@@ -1,6 +1,12 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Vendor Invoices Module & Sidebar Navigation', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/auth/session', async route => {
+      const user = await page.evaluate(() => JSON.parse(localStorage.getItem('user') || 'null'));
+      await route.fulfill({ json: { authenticated: Boolean(user), user } });
+    });
+  });
   const vendorUser = {
     id: '90000000-0000-4000-8000-000000000002',
     email: 'demo-vendor@jesmond.demo',
@@ -14,6 +20,8 @@ test.describe('Vendor Invoices Module & Sidebar Navigation', () => {
     vendorAccountStatus: 'APPROVED',
     hasRetailBranches: false,
     vendorSubscriptionsEnabled: false,
+    orgStatus: 'VERIFIED',
+    verificationStatus: 'VERIFIED',
   };
 
   test('renders Invoices sidebar link between Procurement Orders and RFQs and loads invoices dashboard', async ({
@@ -138,8 +146,8 @@ test.describe('Vendor Invoices Module & Sidebar Navigation', () => {
           contentType: 'application/json',
           body: JSON.stringify({
             organizationId: vendorUser.organizationId,
-            overallStatus: 'NOT_SUBMITTED',
-            isCompleted: false,
+            overallStatus: 'VERIFIED',
+            isCompleted: true,
             requirements: [],
           }),
         });
@@ -244,7 +252,7 @@ test.describe('Vendor Invoices Module & Sidebar Navigation', () => {
 
     // Open Create Invoice modal and verify only eligible order appears
     await page.getByRole('button', { name: '+ Create Invoice' }).click();
-    const orderSelect = page.locator('select').last();
+    const orderSelect = page.getByRole('combobox').filter({ hasText: 'VO-DEMO-2026-0006' });
     await expect(orderSelect).toContainText('VO-DEMO-2026-0006');
     await expect(orderSelect).not.toContainText('VO-DEMO-2026-0002');
 
