@@ -16,6 +16,12 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
+import { BuyerMessagingBranchGuard, BuyerBranchScope } from '../guards/buyer-adjacent-branch.guard';
+import {
+  BuyerAccessGuard,
+  RequireBuyerPermission,
+} from '../../buyer/guards/buyer-access.guard';
+import { BUYER_PERMISSIONS } from '../../buyer/services/buyer-access.service';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import {
   AddConversationParticipantDto,
@@ -31,8 +37,9 @@ import { AuthenticatedOrgUser } from '../services/vendor-onboarding.service';
 @ApiTags('Buyer Vendor Messaging')
 @ApiBearerAuth()
 @Controller('buyer/vendor/conversations')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, BuyerAccessGuard, BuyerMessagingBranchGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+@RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
 export class BuyerMessagingController {
   constructor(private readonly messagingService: VendorMessagingService) {}
 
@@ -50,10 +57,10 @@ export class BuyerMessagingController {
 
   @Get()
   async list(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerBranchScope: BuyerBranchScope },
     @Query() query: ListVendorConversationsQueryDto,
   ) {
-    return this.messagingService.listConversations(req.user, 'BUYER', query);
+    return this.messagingService.listConversations(req.user, 'BUYER', query, req.buyerBranchScope);
   }
 
   @Get(':id')

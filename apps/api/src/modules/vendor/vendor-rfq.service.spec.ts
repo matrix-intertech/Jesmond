@@ -22,6 +22,9 @@ import { VendorOrdersService } from './services/vendor-orders.service';
 import { VendorQuotationsService } from './services/vendor-quotations.service';
 import { VendorRfqService } from './services/vendor-rfq.service';
 import { VendorStockReservationService } from './services/vendor-stock-reservation.service';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CreateOrSubmitQuotationDto } from './dto/vendor-rfq.dto';
 
 describe('Vendor Phase 4 — RFQs & Quotations', () => {
   const buyerOrgId = '11111111-1111-4111-8111-111111111111';
@@ -133,6 +136,35 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         accessService,
         notifications,
       );
+    });
+
+    it('requires an explicit recipient when multiple profiles can view an RFQ and marks only the selected invitation viewed', async () => {
+      jest.spyOn(rfqService, 'syncLazyExpiry').mockResolvedValue(undefined as any);
+      jest.spyOn(VendorAccessService.prototype, 'assertStaffHasProfileAccess').mockResolvedValue(undefined as any);
+      const first = { id: recipientId1, profileId: profileId1, locationId: null, status: VendorRfqRecipientStatus.INVITED };
+      const second = { id: 'second', profileId: profileId2, locationId: null, status: VendorRfqRecipientStatus.INVITED };
+      prisma.vendorRfqRecipient.updateMany.mockResolvedValue({ count: 1 });
+      prisma.vendorRfqRecipient.findMany.mockResolvedValueOnce([first, second]).mockResolvedValueOnce([second]);
+      await expect(rfqService.getVendorRfqDetail(vendorUser1, vendorAccountId1, rfqId)).rejects.toThrow('Select a specific');
+      expect(prisma.vendorRfqRecipient.updateMany).not.toHaveBeenCalled();
+      const result = await rfqService.getVendorRfqDetail(vendorUser1, vendorAccountId1, rfqId, 'second');
+      expect(result.status).toBe(VendorRfqRecipientStatus.VIEWED);
+      expect(prisma.vendorRfqRecipient.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'second', vendorAccountId: vendorAccountId1 }) }));
+      expect(prisma.vendorRfqRecipient.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'second', status: VendorRfqRecipientStatus.INVITED } }));
+      jest.restoreAllMocks();
+    });
+
+    it('accepts a viewed invitation and rejects access to an unauthorized profile', async () => {
+      jest.spyOn(rfqService, 'syncLazyExpiry').mockResolvedValue(undefined as any);
+      const access = jest.spyOn(VendorAccessService.prototype, 'assertStaffHasProfileAccess').mockResolvedValue(undefined as any);
+      prisma.vendorRfqRecipient.findUnique.mockResolvedValue({ id: recipientId1, vendorAccountId: vendorAccountId1, rfqId, profileId: profileId1, status: VendorRfqRecipientStatus.VIEWED, rfq: {} });
+      prisma.vendorRfq.findUnique.mockResolvedValue({ id: rfqId, rfqNumber: 'RFQ-1', status: VendorRfqStatus.OPEN, buyerOrganizationId: buyerOrgId });
+      prisma.vendorRfqRecipient.update.mockResolvedValue({ status: VendorRfqRecipientStatus.ACCEPTED_TO_QUOTE });
+      await expect(rfqService.acceptInvitation(vendorUser1, vendorAccountId1, recipientId1)).resolves.toEqual({ status: VendorRfqRecipientStatus.ACCEPTED_TO_QUOTE });
+      prisma.vendorRfqRecipient.findMany.mockResolvedValue([{ id: recipientId1, profileId: profileId1, locationId: null, status: VendorRfqRecipientStatus.VIEWED }]);
+      access.mockRejectedValue(new ForbiddenException());
+      await expect(rfqService.getVendorRfqDetail(vendorUser1, vendorAccountId1, rfqId, recipientId1)).rejects.toThrow(ForbiddenException);
+      jest.restoreAllMocks();
     });
 
     it('creates a draft RFQ, invites multiple vendors, publishes, and enforces buyer/vendor isolation', async () => {
@@ -387,9 +419,13 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         unitOfMeasure: 'BAG',
         currency: 'AUD',
       });
-      prisma.vendorQuotation.findMany.mockResolvedValue([
-        { id: quotationId1, version: 1, status: VendorQuotationStatus.VIEWED },
-      ]);
+      prisma.vendorQuotation.findFirst
+        .mockResolvedValueOnce({ version: 1 })
+        .mockResolvedValueOnce({
+          id: quotationId1,
+          version: 1,
+          status: VendorQuotationStatus.VIEWED,
+        });
       prisma.vendorQuotation.create.mockImplementation((args: any) =>
         Promise.resolve({
           id: quotationId2,
@@ -428,6 +464,7 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
       expect(revised.parentQuotationId).toBe(quotationId1);
       expect(revised.subtotalMinor).toBe(25000);
       expect(revised.totalMinor).toBe(25500);
+      expect(prisma.vendorOrder.create).not.toHaveBeenCalled();
       expect(prisma.vendorQuotation.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: quotationId1 },
@@ -436,6 +473,38 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
           }),
         }),
       );
+    });
+
+    it('rejects foreign RFQ items and amounts exceeding database integer limits', async () => {
+      prisma.vendorRfqItem.findMany.mockResolvedValue([{ id: rfqItemId1 }]);
+      const resolve = (items: any[]) => (quotationsService as any).resolveQuotationItems(prisma, { rfqId, rfqCurrency: 'AUD', vendorAccountId: vendorAccountId1, profileId: profileId1, items });
+      await expect(resolve([{ rfqItemId: rfqItemId2, isCustomItem: true, itemName: 'Other', quantity: 1, unitPriceMinor: 10 }])).rejects.toThrow('does not belong');
+      await expect(resolve([{ rfqItemId: rfqItemId1, isCustomItem: true, itemName: 'Item', quantity: 2, unitPriceMinor: 2147483647 }])).rejects.toThrow('supported limit');
+    });
+
+    it.each(['JPY', 'KWD'])('rejects unsupported RFQ currency %s', async (currency) => {
+      await expect(rfqService.createRfq(buyerUser, { title: 'Unsupported', currency })).rejects.toThrow('AUD only');
+    });
+
+    it('validates negative prices and nonpositive quantities in the request DTO', async () => {
+      const dto = plainToInstance(CreateOrSubmitQuotationDto, { validUntil: new Date(Date.now() + 86400000).toISOString(), items: [{ rfqItemId: rfqItemId1, isCustomItem: true, itemName: 'Item', quantity: 0, unitPriceMinor: -1 }] });
+      const errors = await validate(dto);
+      expect(JSON.stringify(errors)).toContain('quantity');
+      expect(JSON.stringify(errors)).toContain('unitPriceMinor');
+    });
+
+    it('allows only the owning buyer to review and reject a submitted quotation', async () => {
+      jest.spyOn(rfqService, 'syncLazyExpiry').mockResolvedValue(undefined as any);
+      const quote = { id: quotationId1, rfqId, buyerOrganizationId: buyerOrgId, status: VendorQuotationStatus.VIEWED, quoteNumber: 'QT-1', vendorAccount: { organizationId: vendorOrgId1 }, items: [] };
+      prisma.vendorQuotation.findUnique.mockResolvedValue(quote);
+      await expect(quotationsService.getBuyerQuotationAndMarkViewed(otherBuyerUser, rfqId, quotationId1)).rejects.toThrow(ForbiddenException);
+      await expect(quotationsService.getBuyerQuotationAndMarkViewed(buyerUser, rfqId, quotationId1)).resolves.toEqual(quote);
+      await expect(quotationsService.rejectQuotation(otherBuyerUser, rfqId, quotationId1, { reason: 'No' })).rejects.toThrow(ForbiddenException);
+      prisma.vendorQuotation.update.mockResolvedValue({ ...quote, status: VendorQuotationStatus.REJECTED });
+      await expect(quotationsService.rejectQuotation(buyerUser, rfqId, quotationId1, { reason: 'Not suitable' })).resolves.toMatchObject({ status: VendorQuotationStatus.REJECTED });
+      expect(prisma.auditLog.create).toHaveBeenCalled();
+      expect(prisma.vendorOrder.create).not.toHaveBeenCalled();
+      jest.restoreAllMocks();
     });
 
     it('rejects expired quotation acceptance and performs atomic Accept & Create Order without consuming allowance or reserving stock', async () => {
@@ -567,6 +636,80 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         ],
       );
       expect(reserved).toHaveLength(0);
+    });
+
+    it('HIGH-2 regression: supersedes active SUBMITTED v1 quotation even when more than 4 DRAFT quotations exist', async () => {
+      const future = new Date(Date.now() + 86_400_000).toISOString();
+      prisma.vendorRfqRecipient.findUnique.mockResolvedValue({
+        id: recipientId1,
+        rfqId,
+        vendorAccountId: vendorAccountId1,
+        status: VendorRfqRecipientStatus.ACCEPTED,
+        rfq: {
+          id: rfqId,
+          rfqNumber: 'RFQ-1',
+          buyerOrganizationId: buyerOrgId,
+          currency: 'AUD',
+          status: VendorRfqStatus.OPEN,
+          expiresAt: null,
+        },
+        vendorAccount: {
+          id: vendorAccountId1,
+          status: VendorAccountStatus.APPROVED,
+          organizationId: vendorOrgId1,
+        },
+      });
+      prisma.vendorRfqItem.findMany.mockResolvedValue([{ id: rfqItemId1 }]);
+      prisma.vendorOffering.findFirst.mockResolvedValue({
+        id: offeringId1,
+        name: 'Catalogue Beans',
+        description: '1kg bag',
+        unitOfMeasure: 'BAG',
+        currency: 'AUD',
+      });
+      // Simulate 5 newer DRAFTs (v2..v6) so latest version is 6, while v1 is still SUBMITTED
+      prisma.vendorQuotation.findFirst
+        .mockResolvedValueOnce({ version: 6 })
+        .mockResolvedValueOnce({
+          id: quotationId1,
+          version: 1,
+          status: VendorQuotationStatus.SUBMITTED,
+        });
+      prisma.vendorQuotation.create.mockImplementation((args: any) =>
+        Promise.resolve({
+          id: quotationId2,
+          ...args.data,
+          items: args.data.items.create,
+        }),
+      );
+
+      const revised = await quotationsService.createOrReviseQuotation(
+        vendorUser1,
+        vendorAccountId1,
+        recipientId1,
+        {
+          validUntil: future,
+          items: [
+            {
+              rfqItemId: rfqItemId1,
+              offeringId: offeringId1,
+              quantity: 5,
+              unitPriceMinor: 1500,
+            },
+          ],
+        },
+      );
+
+      expect(revised.version).toBe(7);
+      expect(revised.parentQuotationId).toBe(quotationId1);
+      expect(prisma.vendorQuotation.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: quotationId1 },
+          data: expect.objectContaining({
+            status: VendorQuotationStatus.SUPERSEDED,
+          }),
+        }),
+      );
     });
   });
 });

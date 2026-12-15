@@ -108,6 +108,11 @@ export class CreateVendorOrderItemDto {
 }
 
 export class CreateVendorOrderDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  buyerBranchId?: string;
+
   @ApiProperty()
   @IsUUID()
   vendorAccountId!: string;

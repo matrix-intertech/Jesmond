@@ -14,6 +14,12 @@ import type { Response } from 'express';
 import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
+import { BuyerInvoiceBranchGuard, BuyerBranchScope } from '../guards/buyer-adjacent-branch.guard';
+import {
+  BuyerAccessGuard,
+  RequireBuyerPermission,
+} from '../../buyer/guards/buyer-access.guard';
+import { BUYER_PERMISSIONS } from '../../buyer/services/buyer-access.service';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import {
   RequireApprovedVendor,
@@ -163,14 +169,15 @@ export class VendorInvoicesController {
 }
 
 @Controller('procurement/invoices')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, BuyerAccessGuard, BuyerInvoiceBranchGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+@RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
 export class BuyerInvoicesController {
   constructor(private readonly invoicesService: VendorInvoicesService) {}
 
   @Get()
-  async listBuyerInvoices(@Request() req: { user: AuthenticatedOrgUser }) {
-    return this.invoicesService.listBuyerInvoices(req.user);
+  async listBuyerInvoices(@Request() req: { user: AuthenticatedOrgUser; buyerBranchScope: BuyerBranchScope }) {
+    return this.invoicesService.listBuyerInvoices(req.user, req.buyerBranchScope);
   }
 
   @Get(':id')

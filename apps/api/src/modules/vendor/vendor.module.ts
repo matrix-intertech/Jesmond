@@ -12,6 +12,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { EmailModule } from '../email/email.module';
 import { BuyerModule } from '../buyer/buyer.module';
 import { StorageService } from '../properties/core/storage.service';
+import { BuyerFinancialBranchGuard, BuyerInvoiceBranchGuard, BuyerMessagingBranchGuard } from './guards/buyer-adjacent-branch.guard';
+import { BuyerRfqBranchGuard } from './guards/buyer-rfq-branch.guard';
 import { VendorAccountGuard } from './guards/vendor-account.guard';
 import { VendorPermissionGuard } from './guards/vendor-permission.guard';
 import { VendorEmployeesService } from './services/vendor-employees.service';
@@ -105,6 +107,10 @@ import {
   providers: [
     StorageService,
     VendorAccountGuard,
+    BuyerRfqBranchGuard,
+    BuyerFinancialBranchGuard,
+    BuyerInvoiceBranchGuard,
+    BuyerMessagingBranchGuard,
     VendorPermissionGuard,
     VendorEmployeesService,
     VendorAccessService,

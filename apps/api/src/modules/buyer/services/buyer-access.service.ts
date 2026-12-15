@@ -100,6 +100,7 @@ export class BuyerAccessService {
         role: true,
         permissions: true,
         retailBranchId: true,
+        branches: { select: { branchId: true } },
       },
     });
 
@@ -185,11 +186,11 @@ export class BuyerAccessService {
       );
     }
 
-    // Build assigned branch IDs safely (never let empty user.branchIds hide retailBranchId)
+    // Build assigned branch IDs strictly from live DB OrgStaffBranch + retailBranchId (never trust stale JWT user.branchIds)
     const assignedBranchSet = new Set<string>();
-    if (Array.isArray(user.branchIds)) {
-      for (const b of user.branchIds) {
-        if (b) assignedBranchSet.add(b);
+    if (Array.isArray(membership.branches)) {
+      for (const b of membership.branches) {
+        if (b?.branchId) assignedBranchSet.add(b.branchId);
       }
     }
     if (membership.retailBranchId) {

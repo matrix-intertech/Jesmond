@@ -17,6 +17,7 @@ import {
   VendorRfqStatus,
 } from '@prisma/client';
 import { randomBytes } from 'crypto';
+import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../properties/core/storage.service';
 import {
@@ -215,6 +216,7 @@ export class VendorRfqService {
   }
 
   async createRfq(user: AuthenticatedOrgUser, dto: CreateVendorRfqDto) {
+    if (dto.currency && dto.currency.trim().toUpperCase() !== 'AUD') throw new BadRequestException('RFQs support AUD only.');
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
     }
@@ -244,6 +246,10 @@ export class VendorRfqService {
 
     const { created, vendorOrgIds } = await this.prisma.$transaction(
       async (tx) => {
+        if (dto.buyerBranchId) {
+          const branch = await tx.retailBranch.findFirst({ where: { id: dto.buyerBranchId, organizationId: buyerOrg.id, isActive: true }, select: { id: true } });
+          if (!branch) throw new ForbiddenException('Active buyer branch not found in this organization.');
+        }
         const recipientsData = dto.recipients?.length
           ? await this.validateRecipientsForTx(
               tx,
@@ -260,6 +266,7 @@ export class VendorRfqService {
           data: {
             rfqNumber: this.generateRfqNumber(),
             buyerOrganizationId: buyerOrg.id,
+            buyerBranchId: dto.buyerBranchId ?? null,
             title: dto.title.trim(),
             description: dto.description?.trim() ?? null,
             deliveryNotes: dto.deliveryNotes?.trim() ?? null,
@@ -365,6 +372,7 @@ export class VendorRfqService {
       where: { id: rfqId },
       include: {
         items: { orderBy: { displayOrder: 'asc' } },
+        buyerBranch: { select: { id: true, name: true } },
         attachments: { orderBy: { createdAt: 'asc' } },
         recipients: {
           include: {
@@ -395,6 +403,7 @@ export class VendorRfqService {
     rfqId: string,
     dto: UpdateVendorRfqDto,
   ) {
+    if (dto.currency && dto.currency.trim().toUpperCase() !== 'AUD') throw new BadRequestException('RFQs support AUD only.');
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
     }
@@ -796,9 +805,15 @@ export class VendorRfqService {
     return updated;
   }
 
+  async listBuyerBranches(context: BuyerAccessContext) {
+    const admin = context.orgRole === 'ADMIN' || context.permissions.includes('*');
+    return this.prisma.retailBranch.findMany({ where: { organizationId: context.organizationId, isActive: true, ...(admin ? {} : { id: { in: context.branchIds } }) }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+  }
+
   async listBuyerRfqs(
     user: AuthenticatedOrgUser,
     query: ListVendorRfqsQueryDto,
+    context?: BuyerAccessContext,
   ) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
@@ -809,6 +824,7 @@ export class VendorRfqService {
     );
     const where: Prisma.VendorRfqWhereInput = {
       buyerOrganizationId: user.organizationId,
+      ...(context && context.orgRole !== 'ADMIN' && !context.permissions.includes('*') ? { buyerBranchId: { in: context.branchIds } } : {}),
       ...(query.status ? { status: query.status } : {}),
     };
 
@@ -819,6 +835,7 @@ export class VendorRfqService {
         take: safeLimit,
         orderBy: { createdAt: 'desc' },
         include: {
+          buyerBranch: { select: { id: true, name: true } },
           _count: { select: { items: true, recipients: true, quotations: true } },
         },
       }),
@@ -841,6 +858,22 @@ export class VendorRfqService {
       throw new ForbiddenException('Organization context is required.');
     }
     return this.assertBuyerOwnsRfq(user.organizationId, rfqId);
+  }
+
+  async assignBuyerBranch(user: AuthenticatedOrgUser, rfqId: string, branchId: string) {
+    if (!user.organizationId) throw new ForbiddenException('Organization context required.');
+    const organizationId = user.organizationId;
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "VendorRfq" WHERE id = ${rfqId} FOR UPDATE`;
+      const rfq = await tx.vendorRfq.findFirst({ where: { id: rfqId, buyerOrganizationId: organizationId } });
+      if (!rfq) throw new NotFoundException('RFQ not found.');
+      if (rfq.buyerBranchId || rfq.status === VendorRfqStatus.AWARDED || rfq.status === VendorRfqStatus.CANCELLED || rfq.status === VendorRfqStatus.EXPIRED) throw new BadRequestException('Only unawarded branchless RFQs can be assigned.');
+      const branch = await tx.retailBranch.findFirst({ where: { id: branchId, organizationId, isActive: true }, select: { id: true } });
+      if (!branch) throw new BadRequestException('Active buyer branch not found in this organization.');
+      const saved = await tx.vendorRfq.update({ where: { id: rfqId }, data: { buyerBranchId: branch.id } });
+      await tx.auditLog.create({ data: { actorId: user.id, actorType: ActorType.USER, action: 'vendor.rfq.buyer_branch_assigned', resourceType: 'VendorRfq', resourceId: rfqId, changes: { buyerBranchId: branch.id } } });
+      return saved;
+    });
   }
 
   async uploadAttachment(
@@ -1041,12 +1074,14 @@ export class VendorRfqService {
     user: AuthenticatedOrgUser,
     vendorAccountId: string,
     rfqId: string,
+    recipientId?: string,
   ) {
     await this.syncLazyExpiry(rfqId);
     const recipients = await this.prisma.vendorRfqRecipient.findMany({
       where: {
         rfqId,
         vendorAccountId,
+        ...(recipientId ? { id: recipientId } : {}),
         rfq: { status: { not: VendorRfqStatus.DRAFT } },
       },
       include: {
@@ -1090,16 +1125,26 @@ export class VendorRfqService {
       );
     }
 
-    for (const r of authorized) {
-      if (r.status === VendorRfqRecipientStatus.INVITED) {
-        await this.prisma.vendorRfqRecipient.update({
-          where: { id: r.id },
-          data: { status: VendorRfqRecipientStatus.VIEWED, viewedAt: new Date() },
-        });
-      }
+    if (authorized.length > 1) {
+      throw new BadRequestException('Select a specific RFQ invitation.');
     }
-
-    return authorized[0];
+    const selected = authorized[0];
+    if (selected.status === VendorRfqRecipientStatus.INVITED) {
+      const result = await this.prisma.vendorRfqRecipient.updateMany({
+        where: { id: selected.id, status: VendorRfqRecipientStatus.INVITED },
+        data: { status: VendorRfqRecipientStatus.VIEWED, viewedAt: new Date() },
+      });
+      if (result.count > 0) {
+        return { ...selected, status: VendorRfqRecipientStatus.VIEWED };
+      }
+      const current = await this.prisma.vendorRfqRecipient.findUnique({
+        where: { id: selected.id },
+        select: { status: true },
+      });
+      if (!current) throw new NotFoundException('RFQ invitation not found.');
+      return { ...selected, status: current.status };
+    }
+    return selected;
   }
 
   async getVendorAttachmentDownloadUrl(
@@ -1107,8 +1152,9 @@ export class VendorRfqService {
     vendorAccountId: string,
     rfqId: string,
     attachmentId: string,
+    recipientId?: string,
   ) {
-    await this.getVendorRfqDetail(user, vendorAccountId, rfqId);
+    await this.getVendorRfqDetail(user, vendorAccountId, rfqId, recipientId);
     const att = await this.prisma.vendorRfqAttachment.findFirst({
       where: { id: attachmentId, rfqId },
     });
@@ -1138,39 +1184,18 @@ export class VendorRfqService {
     );
     await this.syncLazyExpiry(recipient.rfqId);
 
-    const freshRfq = await this.prisma.vendorRfq.findUnique({
-      where: { id: recipient.rfqId },
-      select: {
-        id: true,
-        rfqNumber: true,
-        status: true,
-        buyerOrganizationId: true,
-      },
-    });
-    if (
-      !freshRfq ||
-      (freshRfq.status !== VendorRfqStatus.OPEN &&
-        freshRfq.status !== VendorRfqStatus.QUOTED)
-    ) {
-      throw new BadRequestException(
-        'RFQ is no longer open for participation.',
-      );
-    }
-    if (
-      recipient.status !== VendorRfqRecipientStatus.INVITED &&
-      recipient.status !== VendorRfqRecipientStatus.VIEWED
-    ) {
-      throw new BadRequestException(
-        `Invitation cannot be accepted in status ${recipient.status}.`,
-      );
-    }
-
-    const updated = await this.prisma.vendorRfqRecipient.update({
-      where: { id: recipient.id },
-      data: {
-        status: VendorRfqRecipientStatus.ACCEPTED_TO_QUOTE,
-        respondedAt: new Date(),
-      },
+    const { updated, freshRfq } = await this.prisma.$transaction(async (tx) => {
+      // All RFQ state transitions acquire RFQ before recipient and quotation locks.
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorRfq" WHERE id = ${recipient.rfqId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "VendorRfqRecipient" WHERE id = ${recipientId} FOR UPDATE`;
+      }
+      const freshRfq = await tx.vendorRfq.findUnique({ where: { id: recipient.rfqId }, select: { id: true, rfqNumber: true, status: true, buyerOrganizationId: true, expiresAt: true } });
+      const current = await tx.vendorRfqRecipient.findUnique({ where: { id: recipientId } });
+      if (!freshRfq || !current || (freshRfq.status !== VendorRfqStatus.OPEN && freshRfq.status !== VendorRfqStatus.QUOTED) || (freshRfq.expiresAt && freshRfq.expiresAt.getTime() <= Date.now())) throw new BadRequestException('RFQ is no longer open for participation.');
+      if (current.status !== VendorRfqRecipientStatus.INVITED && current.status !== VendorRfqRecipientStatus.VIEWED) throw new BadRequestException(`Invitation cannot be accepted in status ${current.status}.`);
+      const updated = await tx.vendorRfqRecipient.update({ where: { id: recipientId }, data: { status: VendorRfqRecipientStatus.ACCEPTED_TO_QUOTE, respondedAt: new Date() } });
+      return { updated, freshRfq };
     });
 
     await this.vendorNotifications.notifyOrganizationAdmins({
@@ -1205,23 +1230,16 @@ export class VendorRfqService {
       { locationId: recipient.locationId ?? undefined },
     );
 
-    if (
-      recipient.status !== VendorRfqRecipientStatus.INVITED &&
-      recipient.status !== VendorRfqRecipientStatus.VIEWED &&
-      recipient.status !== VendorRfqRecipientStatus.ACCEPTED_TO_QUOTE
-    ) {
-      throw new BadRequestException(
-        `Invitation cannot be declined in status ${recipient.status}.`,
-      );
-    }
-
-    const updated = await this.prisma.vendorRfqRecipient.update({
-      where: { id: recipient.id },
-      data: {
-        status: VendorRfqRecipientStatus.DECLINED,
-        declineReason: dto.reason.trim(),
-        respondedAt: new Date(),
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorRfq" WHERE id = ${recipient.rfqId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "VendorRfqRecipient" WHERE id = ${recipientId} FOR UPDATE`;
+      }
+      const rfq = await tx.vendorRfq.findUnique({ where: { id: recipient.rfqId } });
+      const current = await tx.vendorRfqRecipient.findUnique({ where: { id: recipientId } });
+      if (!rfq || !current || (rfq.status !== VendorRfqStatus.OPEN && rfq.status !== VendorRfqStatus.QUOTED) || (rfq.expiresAt && rfq.expiresAt.getTime() <= Date.now())) throw new BadRequestException('RFQ is no longer open for participation.');
+      if (current.status !== VendorRfqRecipientStatus.INVITED && current.status !== VendorRfqRecipientStatus.VIEWED && current.status !== VendorRfqRecipientStatus.ACCEPTED_TO_QUOTE) throw new BadRequestException(`Invitation cannot be declined in status ${current.status}.`);
+      return tx.vendorRfqRecipient.update({ where: { id: recipientId }, data: { status: VendorRfqRecipientStatus.DECLINED, declineReason: dto.reason.trim(), respondedAt: new Date() } });
     });
 
     await this.vendorNotifications.notifyOrganizationAdmins({

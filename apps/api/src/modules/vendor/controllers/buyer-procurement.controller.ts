@@ -1,8 +1,10 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   Request,
@@ -19,6 +21,9 @@ import {
   RequireVerifiedBuyerOrder,
 } from '../../buyer/guards/buyer-access.guard';
 import { BUYER_PERMISSIONS } from '../../buyer/services/buyer-access.service';
+import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
+import { BuyerRfqBranchGuard } from '../guards/buyer-rfq-branch.guard';
+import { AssignRfqBuyerBranchDto } from '../dto/vendor-rfq.dto';
 import {
   CancelVendorOrderDto,
   CreateVendorOrderDto,
@@ -73,6 +78,7 @@ export class BuyerProcurementController {
   }
 
   @Post('orders')
+  @UseGuards(BuyerRfqBranchGuard)
   @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   @RequireVerifiedBuyerOrder()
   async createOrder(
@@ -83,15 +89,17 @@ export class BuyerProcurementController {
   }
 
   @Get('orders')
+  @UseGuards(BuyerRfqBranchGuard)
   @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async listOrders(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Query() query: ListVendorOrdersQueryDto,
   ) {
-    return this.ordersService.listBuyerOrders(req.user, query);
+    return this.ordersService.listBuyerOrders(req.user, query, req.buyerContext);
   }
 
   @Get('orders/:orderId')
+  @UseGuards(BuyerRfqBranchGuard)
   @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async getOrder(
     @Request() req: { user: AuthenticatedOrgUser },
@@ -100,7 +108,20 @@ export class BuyerProcurementController {
     return this.ordersService.getBuyerOrder(req.user, orderId);
   }
 
+  @Patch('orders/:orderId/buyer-branch')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
+  async assignOrderBuyerBranch(
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
+    @Param('orderId') orderId: string,
+    @Body() dto: AssignRfqBuyerBranchDto,
+  ) {
+    if (req.buyerContext.orgRole !== 'ADMIN' && !req.buyerContext.permissions.includes('*')) throw new ForbiddenException('Organization administrator access required.');
+    return this.ordersService.assignBuyerBranch(req.user, orderId, dto.buyerBranchId);
+  }
+
   @Post('orders/:orderId/cancel')
+  @UseGuards(BuyerRfqBranchGuard)
   @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   @RequireVerifiedBuyerOrder()
   async cancelOrder(

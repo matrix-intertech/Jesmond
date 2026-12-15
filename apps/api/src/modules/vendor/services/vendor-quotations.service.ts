@@ -19,6 +19,7 @@ import {
 } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
 import {
   AcceptAndCreateOrderDto,
   CreateOrSubmitQuotationDto,
@@ -155,6 +156,9 @@ export class VendorQuotationsService {
       }
 
       const lineTotalMinor = itemDto.unitPriceMinor * itemDto.quantity;
+      if (!Number.isSafeInteger(lineTotalMinor) || lineTotalMinor > 2147483647 || subtotalMinor + lineTotalMinor > 2147483647) {
+        throw new BadRequestException('Quotation amount exceeds the supported limit.');
+      }
       subtotalMinor += lineTotalMinor;
 
       resolvedItems.push({
@@ -214,8 +218,11 @@ export class VendorQuotationsService {
     const saveAsDraft = Boolean(dto.saveAsDraft);
 
     const { created, isRevision } = await this.prisma.$transaction(async (tx) => {
+      // Lock order for all RFQ mutations: RFQ, recipient, quotation.
       if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorRfq" WHERE id = ${recipientMeta.rfqId} FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM "VendorRfqRecipient" WHERE id = ${recipientId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "VendorQuotation" WHERE "recipientId" = ${recipientId} ORDER BY id FOR UPDATE`;
       }
 
       const recipient = await tx.vendorRfqRecipient.findUnique({
@@ -225,9 +232,9 @@ export class VendorQuotationsService {
       if (!recipient) {
         throw new NotFoundException('RFQ recipient not found.');
       }
-      if (recipient.status === VendorRfqRecipientStatus.DECLINED) {
+      if (recipient.status === VendorRfqRecipientStatus.DECLINED || recipient.status === VendorRfqRecipientStatus.EXPIRED) {
         throw new BadRequestException(
-          'Cannot submit quotation after declining the RFQ invitation.',
+          'Cannot submit quotation for a declined or expired RFQ invitation.',
         );
       }
       if (
@@ -245,6 +252,8 @@ export class VendorQuotationsService {
         throw new BadRequestException('RFQ has expired.');
       }
 
+      if (recipient.rfq.currency !== 'AUD') throw new BadRequestException('Quotations support AUD only.');
+
       const { resolvedItems, subtotalMinor } = await this.resolveQuotationItems(
         tx,
         {
@@ -258,23 +267,38 @@ export class VendorQuotationsService {
 
       const taxMinor = dto.taxMinor ?? 0;
       const totalMinor = subtotalMinor + taxMinor;
+      if (!Number.isSafeInteger(totalMinor) || totalMinor > 2147483647) {
+        throw new BadRequestException('Quotation amount exceeds the supported limit.');
+      }
 
-      const latestQuotes = await tx.vendorQuotation.findMany({
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw`SELECT id FROM "VendorQuotation" WHERE "recipientId" = ${recipientId} FOR UPDATE`;
+      }
+
+      const latestQuote = await tx.vendorQuotation.findFirst({
         where: { recipientId },
         orderBy: { version: 'desc' },
-        take: 5,
+        select: { version: true },
       });
-      const nextVersion =
-        latestQuotes.length > 0 ? latestQuotes[0].version + 1 : 1;
+      const nextVersion = latestQuote ? latestQuote.version + 1 : 1;
 
-      const activePrior = latestQuotes.find(
-        (q) =>
-          q.status === VendorQuotationStatus.SUBMITTED ||
-          q.status === VendorQuotationStatus.VIEWED,
-      );
+      const activePrior = await tx.vendorQuotation.findFirst({
+        where: {
+          recipientId,
+          status: {
+            in: [
+              VendorQuotationStatus.SUBMITTED,
+              VendorQuotationStatus.VIEWED,
+            ],
+          },
+        },
+        orderBy: { version: 'desc' },
+      });
 
       if (explicitParentQuotationId) {
-        const parent = latestQuotes.find((q) => q.id === explicitParentQuotationId);
+        const parent = await tx.vendorQuotation.findFirst({
+          where: { id: explicitParentQuotationId, recipientId },
+        });
         if (!parent) {
           throw new NotFoundException('Parent quotation not found for this recipient.');
         }
@@ -457,18 +481,29 @@ export class VendorQuotationsService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorRfq" WHERE id = ${existing.rfqId} FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM "VendorRfqRecipient" WHERE id = ${existing.recipientId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "VendorQuotation" WHERE "recipientId" = ${existing.recipientId} ORDER BY id FOR UPDATE`;
       }
 
       const freshRfq = await tx.vendorRfq.findUnique({ where: { id: existing.rfqId } });
+      const freshRecipient = await tx.vendorRfqRecipient.findUnique({ where: { id: existing.recipientId } });
+      const freshDraft = await tx.vendorQuotation.findUnique({ where: { id: quotationId } });
       if (
+        !freshDraft || freshDraft.status !== VendorQuotationStatus.DRAFT ||
         !freshRfq ||
+        !freshRecipient ||
+        freshRecipient.status === VendorRfqRecipientStatus.DECLINED ||
+        freshRecipient.status === VendorRfqRecipientStatus.EXPIRED ||
+        existing.validUntil.getTime() <= Date.now() ||
         (freshRfq.status !== VendorRfqStatus.OPEN &&
           freshRfq.status !== VendorRfqStatus.QUOTED) ||
         (freshRfq.expiresAt && freshRfq.expiresAt.getTime() <= Date.now())
       ) {
         throw new BadRequestException('RFQ is no longer open for quotation submission.');
       }
+
+      if (freshRfq.currency !== 'AUD') throw new BadRequestException('Quotations support AUD only.');
 
       const activePrior = await tx.vendorQuotation.findFirst({
         where: {
@@ -567,8 +602,12 @@ export class VendorQuotationsService {
     quotationId: string,
     dto: WithdrawQuotationDto,
   ) {
+    const meta = await this.prisma.vendorQuotation.findUnique({ where: { id: quotationId } });
+    if (!meta || meta.vendorAccountId !== vendorAccountId) throw new NotFoundException('Quotation not found.');
     const updated = await this.prisma.$transaction(async (tx) => {
       if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorRfq" WHERE id = ${meta.rfqId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "VendorRfqRecipient" WHERE id = ${meta.recipientId} FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM "VendorQuotation" WHERE id = ${quotationId} FOR UPDATE`;
       }
       const quote = await tx.vendorQuotation.findUnique({
@@ -871,6 +910,8 @@ export class VendorQuotationsService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorRfq" WHERE id = ${rfqId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "VendorRfqRecipient" WHERE id = (SELECT "recipientId" FROM "VendorQuotation" WHERE id = ${quotationId} AND "rfqId" = ${rfqId}) FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM "VendorQuotation" WHERE id = ${quotationId} FOR UPDATE`;
       }
       const quote = await tx.vendorQuotation.findUnique({
@@ -940,7 +981,7 @@ export class VendorQuotationsService {
       type: 'VENDOR_QUOTATION_REJECTED',
       title: `Quotation Rejected: ${updated.saved.quoteNumber}`,
       body: `Buyer rejected quotation ${updated.saved.quoteNumber}: ${dto.reason.trim()}`,
-      actionUrl: `/vendor/quotations/${updated.saved.id}`,
+      actionUrl: `/vendor/rfqs/${rfqId}`,
       metadata: { quotationId: updated.saved.id, rfqId },
       idempotencyPrefix: `vendor-quote-rejected:${updated.saved.id}`,
     });
@@ -959,6 +1000,7 @@ export class VendorQuotationsService {
     rfqId: string,
     quotationId: string,
     dto: AcceptAndCreateOrderDto,
+    buyerContext?: BuyerAccessContext,
   ) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
@@ -970,7 +1012,8 @@ export class VendorQuotationsService {
     const result = await this.prisma.$transaction(async (tx) => {
       if (typeof (tx as any).$queryRaw === 'function') {
         await tx.$queryRaw`SELECT id FROM "VendorRfq" WHERE id = ${rfqId} FOR UPDATE`;
-        await tx.$queryRaw`SELECT id FROM "VendorQuotation" WHERE id = ${quotationId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "VendorRfqRecipient" WHERE id = (SELECT "recipientId" FROM "VendorQuotation" WHERE id = ${quotationId} AND "rfqId" = ${rfqId}) FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "VendorQuotation" WHERE "rfqId" = ${rfqId} ORDER BY id FOR UPDATE`;
       }
 
       const rfq = await tx.vendorRfq.findUnique({ where: { id: rfqId } });
@@ -979,6 +1022,11 @@ export class VendorQuotationsService {
       }
       if (rfq.buyerOrganizationId !== buyerOrgId) {
         throw new ForbiddenException('You do not have access to this RFQ.');
+      }
+      if (buyerContext && buyerContext.orgRole !== 'ADMIN' && !buyerContext.permissions.includes('*')) {
+        const membership = await tx.orgStaff.findFirst({ where: { userId: user.id, organizationId: buyerOrgId, deletedAt: null }, select: { retailBranchId: true, branches: { select: { branchId: true } } } });
+        const branches = [membership?.retailBranchId, ...(membership?.branches.map(b => b.branchId) ?? [])];
+        if (!membership || !rfq.buyerBranchId || !branches.includes(rfq.buyerBranchId)) throw new ForbiddenException('Access to this RFQ branch is denied.');
       }
       if (
         rfq.status !== VendorRfqStatus.OPEN &&
@@ -1035,6 +1083,7 @@ export class VendorQuotationsService {
           'Vendor account must be APPROVED to accept an award.',
         );
       }
+      if (quote.currency !== 'AUD') throw new BadRequestException('Quotations support AUD only.');
       if (quote.items.length === 0) {
         throw new BadRequestException('Quotation has no line items.');
       }
@@ -1185,6 +1234,7 @@ export class VendorQuotationsService {
         {
           quotationId: quote.id,
           buyerOrganizationId: buyerOrgId,
+          buyerBranchId: rfq.buyerBranchId,
           vendorAccountId: quote.vendorAccountId,
           profileId: quote.profileId,
           locationId: quote.locationId,
@@ -1252,7 +1302,7 @@ export class VendorQuotationsService {
           type: 'VENDOR_QUOTATION_SUPERSEDED',
           title: `Quotation Superseded: ${s.quoteNumber}`,
           body: `RFQ ${result.rfq.rfqNumber} was awarded to another supplier.`,
-          actionUrl: `/vendor/quotations/${s.quotationId}`,
+          actionUrl: `/vendor/rfqs/${rfqId}`,
           metadata: { rfqId, quotationId: s.quotationId },
           idempotencyPrefix: `vendor-quote-sup:${s.quotationId}`,
         }),

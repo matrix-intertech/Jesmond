@@ -16,6 +16,12 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
+import { BuyerFinancialBranchGuard } from '../guards/buyer-adjacent-branch.guard';
+import {
+  BuyerAccessGuard,
+  RequireBuyerPermission,
+} from '../../buyer/guards/buyer-access.guard';
+import { BUYER_PERMISSIONS } from '../../buyer/services/buyer-access.service';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import {
   CancelVendorPaymentDto,
@@ -33,8 +39,9 @@ import { VendorReviewsService } from '../services/vendor-reviews.service';
 @ApiTags('Buyer Vendor Payments & Reviews')
 @ApiBearerAuth()
 @Controller('buyer/vendor')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, BuyerAccessGuard, BuyerFinancialBranchGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+@RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
 export class BuyerPaymentsReviewsController {
   constructor(
     private readonly paymentsService: VendorPaymentsService,
@@ -42,6 +49,7 @@ export class BuyerPaymentsReviewsController {
   ) {}
 
   @Post('orders/:orderId/payments')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   @UseInterceptors(
     FileInterceptor('proof', { limits: { fileSize: 10 * 1024 * 1024 } }),
   )
@@ -79,6 +87,7 @@ export class BuyerPaymentsReviewsController {
   }
 
   @Post('payments/:paymentId/cancel')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   async cancelPayment(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('paymentId') paymentId: string,
@@ -104,6 +113,7 @@ export class BuyerPaymentsReviewsController {
   }
 
   @Post('orders/:orderId/refunds/:refundId/confirm')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   async confirmRefund(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('orderId') orderId: string,
@@ -119,6 +129,7 @@ export class BuyerPaymentsReviewsController {
   }
 
   @Post('orders/:orderId/refunds/:refundId/dispute')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   async disputeRefund(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('orderId') orderId: string,
@@ -134,6 +145,7 @@ export class BuyerPaymentsReviewsController {
   }
 
   @Post('orders/:orderId/reviews')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   async submitReview(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('orderId') orderId: string,
@@ -143,6 +155,7 @@ export class BuyerPaymentsReviewsController {
   }
 
   @Patch('reviews/:reviewId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   async editPendingReview(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('reviewId') reviewId: string,

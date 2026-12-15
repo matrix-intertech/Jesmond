@@ -340,7 +340,7 @@ export class VendorReviewsService {
     ]);
 
     return {
-      items,
+      items: items.map(({ orderId: _orderId, ...review }) => review),
       averages: {
         quality: agg._avg.qualityRating,
         punctuality: agg._avg.punctualityRating,

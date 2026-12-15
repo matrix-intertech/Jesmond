@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, VendorConversationContextType } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { BuyerBranchScope, assertOrder, assertRfq, resolveBuyerBranchScope } from '../guards/buyer-adjacent-branch.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../properties/core/storage.service';
 import {
@@ -134,6 +135,12 @@ export class VendorMessagingService {
     let buyerOrganizationId: string;
     if (side === 'BUYER') {
       buyerOrganizationId = orgId;
+      const buyerScope = await resolveBuyerBranchScope(this.prisma, user);
+      if (!buyerScope.admin && buyerScope.branchIds.length === 0) {
+        throw new ForbiddenException(
+          'Branch assignment is required to access procurement conversations.',
+        );
+      }
       if (profile.vendorAccount.organizationId === orgId) {
         throw new BadRequestException(
           'Buyer organization cannot start a vendor conversation with itself.',
@@ -230,6 +237,7 @@ export class VendorMessagingService {
       if (order.buyerOrganizationId !== orgId) {
         throw new ForbiddenException('You do not own this order.');
       }
+      await assertOrder(this.prisma, await resolveBuyerBranchScope(this.prisma, user), order.id);
     } else {
       if (order.vendorAccount.organizationId !== orgId) {
         throw new ForbiddenException('You do not own this vendor order.');
@@ -302,6 +310,7 @@ export class VendorMessagingService {
       if (recipient.rfq.buyerOrganizationId !== orgId) {
         throw new ForbiddenException('You do not own this RFQ.');
       }
+      await assertRfq(this.prisma, await resolveBuyerBranchScope(this.prisma, user), recipient.rfqId);
     } else {
       if (recipient.vendorAccount.organizationId !== orgId) {
         throw new ForbiddenException(
@@ -349,6 +358,7 @@ export class VendorMessagingService {
     user: AuthenticatedOrgUser,
     side: 'BUYER' | 'VENDOR',
     query: ListVendorConversationsQueryDto,
+    scope?: BuyerBranchScope,
   ) {
     const orgId = await this.accessService.assertActiveOrgStaff(user);
     const page = query.page ?? 1;
@@ -371,6 +381,13 @@ export class VendorMessagingService {
 
     if (side === 'BUYER') {
       where.buyerOrganizationId = orgId;
+      scope = scope ?? await resolveBuyerBranchScope(this.prisma, user);
+      if (scope && !scope.admin) {
+        if (scope.branchIds.length === 0) {
+          return { items: [], total: 0, page, limit };
+        }
+        where.AND = [{ OR: [{ contextType: 'GENERAL', orderId: null, rfqId: null }, { contextType: 'ORDER', rfqId: null, order: { buyerBranchId: { in: scope.branchIds } } }, { contextType: 'RFQ', orderId: null, rfq: { buyerBranchId: { in: scope.branchIds } } }] }];
+      }
     } else {
       where.vendorAccount = { organizationId: orgId };
       if (!this.vendorAccessService.isOrgAdminOrVendorAdmin(user)) {

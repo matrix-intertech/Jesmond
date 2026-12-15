@@ -52,7 +52,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
   describe('VendorConversationAccessService', () => {
     it('denies access to users outside both buyer and vendor organizations', async () => {
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorConversation: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'conv-1',
@@ -82,7 +82,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
 
     it('denies access when participant was explicitly removed', async () => {
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorConversation: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'conv-1',
@@ -116,7 +116,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
   describe('VendorMessagingService', () => {
     it('rejects sending a message with empty body and no attachments', async () => {
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorConversation: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'conv-1',
@@ -151,7 +151,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
 
     it('rejects sending messages to an ARCHIVED conversation', async () => {
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorConversation: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'conv-1',
@@ -186,7 +186,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
 
     it('cleans up uploaded attachment objects if message transaction fails', async () => {
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorConversation: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'conv-1',
@@ -252,8 +252,9 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
       });
 
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: [], branches: [], retailBranchId: null }) },
         vendorOrder: {
+          findFirst: jest.fn().mockResolvedValue({ buyerBranchId: null }),
           findUnique: jest.fn().mockResolvedValue({
             id: 'order-1',
             buyerOrganizationId: 'org-buyer-1',
@@ -299,7 +300,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
 
     it('blocks cross-org participant removal', async () => {
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorConversation: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'conv-1',
@@ -349,7 +350,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
           .mockResolvedValue('https://signed.example.com/file?sig=123'),
       };
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorConversation: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'conv-1',
@@ -404,7 +405,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
 
     it('enforces per-vendor RFQ recipient ownership on RFQ conversation creation', async () => {
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorRfqRecipient: {
           findFirst: jest.fn().mockResolvedValue({
             id: 'rec-vendor-2',
@@ -439,7 +440,7 @@ describe('VendorMessagingService & VendorConversationAccessService', () => {
 
     it('rejects markAsRead when lastReadMessageId belongs to another conversation', async () => {
       const prisma: any = {
-        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1' }) },
+        orgStaff: { findFirst: jest.fn().mockResolvedValue({ id: 'staff-1', role: 'ADMIN', permissions: ['*'], retailBranchId: null, branches: [] }) },
         vendorConversation: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'conv-1',

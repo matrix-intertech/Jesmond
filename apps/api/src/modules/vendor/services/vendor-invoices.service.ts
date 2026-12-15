@@ -18,6 +18,7 @@ import {
   VendorPaymentSource,
   VendorProcurementPaymentStatus,
 } from '@prisma/client';
+import { BuyerBranchScope } from '../guards/buyer-adjacent-branch.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
@@ -1655,12 +1656,13 @@ export class VendorInvoicesService {
   }
 
   // Buyer read-only endpoints (non-draft invoices for buyerOrganizationId only)
-  async listBuyerInvoices(user: AuthenticatedOrgUser) {
+  async listBuyerInvoices(user: AuthenticatedOrgUser, scope?: BuyerBranchScope) {
     const buyerOrganizationId = this.assertOrgContext(user);
 
     const invoices = await this.prisma.vendorInvoice.findMany({
       where: {
         buyerOrganizationId,
+        ...(scope && !scope.admin ? { order: { buyerBranchId: { in: scope.branchIds } } } : {}),
         status: { not: VendorInvoiceStatus.DRAFT },
       },
       orderBy: { invoiceDate: 'desc' },

@@ -61,11 +61,13 @@ export class VendorRfqController {
   async getRfqDetail(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('rfqId') rfqId: string,
+    @Query('recipientId') recipientId?: string,
   ) {
     return this.rfqService.getVendorRfqDetail(
       req.user,
       req.vendorAccount.id,
       rfqId,
+      recipientId,
     );
   }
 
@@ -75,12 +77,14 @@ export class VendorRfqController {
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('rfqId') rfqId: string,
     @Param('attachmentId') attachmentId: string,
+    @Query('recipientId') recipientId?: string,
   ) {
     return this.rfqService.getVendorAttachmentDownloadUrl(
       req.user,
       req.vendorAccount.id,
       rfqId,
       attachmentId,
+      recipientId,
     );
   }
 

@@ -119,6 +119,11 @@ export class CreateRfqRecipientDto {
 }
 
 export class CreateVendorRfqDto {
+  @ApiPropertyOptional({ description: 'Buyer branch; required for branch-scoped staff' })
+  @IsOptional()
+  @IsUUID()
+  buyerBranchId?: string;
+
   @ApiProperty()
   @IsString()
   @MinLength(2)
@@ -234,6 +239,12 @@ export class AddRfqRecipientsDto {
   @ValidateNested({ each: true })
   @Type(() => CreateRfqRecipientDto)
   recipients!: CreateRfqRecipientDto[];
+}
+
+export class AssignRfqBuyerBranchDto {
+  @ApiProperty()
+  @IsUUID()
+  buyerBranchId!: string;
 }
 
 export class CancelVendorRfqDto {

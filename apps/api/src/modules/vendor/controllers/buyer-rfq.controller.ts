@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -24,8 +25,11 @@ import {
   RequireVerifiedBuyerOrder,
 } from '../../buyer/guards/buyer-access.guard';
 import { BUYER_PERMISSIONS } from '../../buyer/services/buyer-access.service';
+import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
+import { BuyerRfqBranchGuard } from '../guards/buyer-rfq-branch.guard';
 import {
   AcceptAndCreateOrderDto,
+  AssignRfqBuyerBranchDto,
   AddRfqRecipientsDto,
   CancelVendorRfqDto,
   CreateRfqItemDto,
@@ -42,7 +46,7 @@ import { VendorQuotationsService } from '../services/vendor-quotations.service';
 @ApiTags('Buyer RFQs & Quotations')
 @ApiBearerAuth()
 @Controller('buyer/vendor/rfqs')
-@UseGuards(JwtAuthGuard, RolesGuard, BuyerAccessGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, BuyerAccessGuard, BuyerRfqBranchGuard)
 @Roles(UserRole.ORG_STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class BuyerRfqController {
   constructor(
@@ -54,7 +58,7 @@ export class BuyerRfqController {
   @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   @RequireVerifiedBuyerOrder()
   async createRfq(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Body() dto: CreateVendorRfqDto,
   ) {
     return this.rfqService.createRfq(req.user, dto);
@@ -63,10 +67,16 @@ export class BuyerRfqController {
   @Get()
   @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async listRfqs(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Query() query: ListVendorRfqsQueryDto,
   ) {
-    return this.rfqService.listBuyerRfqs(req.user, query);
+    return this.rfqService.listBuyerRfqs(req.user, query, req.buyerContext);
+  }
+
+  @Get('buyer-branches')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
+  async listBuyerBranches(@Request() req: { buyerContext: BuyerAccessContext }) {
+    return this.rfqService.listBuyerBranches(req.buyerContext);
   }
 
   @Get(':rfqId')
@@ -87,6 +97,18 @@ export class BuyerRfqController {
     @Body() dto: UpdateVendorRfqDto,
   ) {
     return this.rfqService.updateDraftRfq(req.user, rfqId, dto);
+  }
+
+  @Patch(':rfqId/buyer-branch')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
+  async assignBuyerBranch(
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
+    @Param('rfqId') rfqId: string,
+    @Body() dto: AssignRfqBuyerBranchDto,
+  ) {
+    if (req.buyerContext.orgRole !== 'ADMIN' && !req.buyerContext.permissions.includes('*')) throw new ForbiddenException('Organization administrator access required.');
+    return this.rfqService.assignBuyerBranch(req.user, rfqId, dto.buyerBranchId);
   }
 
   @Post(':rfqId/items')
@@ -156,6 +178,8 @@ export class BuyerRfqController {
   }
 
   @Post(':rfqId/attachments')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
   )
@@ -168,6 +192,8 @@ export class BuyerRfqController {
   }
 
   @Delete(':rfqId/attachments/:attachmentId')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @RequireVerifiedBuyerOrder()
   async deleteAttachment(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -177,6 +203,7 @@ export class BuyerRfqController {
   }
 
   @Get(':rfqId/attachments/:attachmentId/download')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async downloadAttachment(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -213,6 +240,7 @@ export class BuyerRfqController {
   }
 
   @Post(':rfqId/quotations/:quotationId/view')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
   async markQuotationViewed(
     @Request() req: { user: AuthenticatedOrgUser },
     @Param('rfqId') rfqId: string,
@@ -246,7 +274,7 @@ export class BuyerRfqController {
   @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
   @RequireVerifiedBuyerOrder()
   async acceptAndCreateOrder(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
     @Param('rfqId') rfqId: string,
     @Param('quotationId') quotationId: string,
     @Body() dto: AcceptAndCreateOrderDto,
@@ -256,6 +284,7 @@ export class BuyerRfqController {
       rfqId,
       quotationId,
       dto,
+      req.buyerContext,
     );
   }
 }

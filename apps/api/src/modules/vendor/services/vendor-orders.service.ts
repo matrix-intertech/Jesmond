@@ -21,6 +21,7 @@ import {
 } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
 import {
   AcceptVendorOrderDto,
   CancelVendorOrderDto,
@@ -50,6 +51,23 @@ export class VendorOrdersService {
     private readonly reservationService: VendorStockReservationService,
     private readonly vendorNotifications: VendorNotificationsService,
   ) {}
+
+  async assignBuyerBranch(user: AuthenticatedOrgUser, orderId: string, branchId: string) {
+    if (!user.organizationId) throw new ForbiddenException('Organization context required.');
+    const organizationId = user.organizationId;
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "VendorOrder" WHERE id = ${orderId} FOR UPDATE`;
+      const order = await tx.vendorOrder.findFirst({ where: { id: orderId, buyerOrganizationId: organizationId }, include: { quotation: { select: { rfq: { select: { buyerBranchId: true } } } } } });
+      if (!order) throw new NotFoundException('Order not found.');
+      if (order.buyerBranchId) throw new BadRequestException('Order already has a buyer branch.');
+      const branch = await tx.retailBranch.findFirst({ where: { id: branchId, organizationId, isActive: true }, select: { id: true } });
+      if (!branch) throw new BadRequestException('Active buyer branch not found in this organization.');
+      if (order.quotation?.rfq.buyerBranchId && order.quotation.rfq.buyerBranchId !== branch.id) throw new BadRequestException('Order branch must match its RFQ branch.');
+      const saved = await tx.vendorOrder.update({ where: { id: orderId }, data: { buyerBranchId: branch.id } });
+      await tx.auditLog.create({ data: { actorId: user.id, actorType: ActorType.USER, action: 'vendor.order.buyer_branch_assigned', resourceType: 'VendorOrder', resourceId: orderId, changes: { buyerBranchId: branch.id } } });
+      return saved;
+    });
+  }
 
   private parsePagination(page?: string, limit?: string) {
     const parsedPage = page ? Number.parseInt(page, 10) : 1;
@@ -239,6 +257,10 @@ export class VendorOrdersService {
     }
 
     const createdOrder = await this.prisma.$transaction(async (tx) => {
+      if (dto.buyerBranchId) {
+        const branch = await tx.retailBranch.findFirst({ where: { id: dto.buyerBranchId, organizationId: buyerOrgId, isActive: true }, select: { id: true } });
+        if (!branch) throw new ForbiddenException('Active buyer branch not found in this organization.');
+      }
       const profile = await tx.vendorBusinessProfile.findFirst({
         where: {
           id: dto.profileId,
@@ -377,6 +399,7 @@ export class VendorOrdersService {
         data: {
           orderNumber: this.generateOrderNumber(),
           buyerOrganizationId: buyerOrgId,
+          buyerBranchId: dto.buyerBranchId ?? null,
           vendorAccountId: vendorAccount.id,
           profileId: profile.id,
           locationId: dto.locationId ?? null,
@@ -440,13 +463,14 @@ export class VendorOrdersService {
     return createdOrder;
   }
 
-  async listBuyerOrders(user: AuthenticatedOrgUser, query: ListVendorOrdersQueryDto) {
+  async listBuyerOrders(user: AuthenticatedOrgUser, query: ListVendorOrdersQueryDto, context?: BuyerAccessContext) {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
     }
     const { safePage, safeLimit } = this.parsePagination(query.page, query.limit);
     const where: Prisma.VendorOrderWhereInput = {
       buyerOrganizationId: user.organizationId,
+      ...(context && context.orgRole !== 'ADMIN' && !context.permissions.includes('*') ? { buyerBranchId: { in: context.branchIds } } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.profileId ? { profileId: query.profileId } : {}),
     };
@@ -1325,6 +1349,7 @@ export class VendorOrdersService {
     params: {
       quotationId: string;
       buyerOrganizationId: string;
+      buyerBranchId: string | null;
       vendorAccountId: string;
       profileId: string;
       locationId: string | null;
@@ -1357,6 +1382,7 @@ export class VendorOrdersService {
       data: {
         orderNumber: this.generateOrderNumber(),
         buyerOrganizationId: params.buyerOrganizationId,
+        buyerBranchId: params.buyerBranchId,
         vendorAccountId: params.vendorAccountId,
         profileId: params.profileId,
         locationId: params.locationId,

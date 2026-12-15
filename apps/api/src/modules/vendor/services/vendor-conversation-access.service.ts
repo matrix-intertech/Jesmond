@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { VendorAccessService } from './vendor-access.service';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
+import { assertOrder, assertRfq, resolveBuyerBranchScope } from '../guards/buyer-adjacent-branch.guard';
 
 export interface AccessibleVendorConversation {
   id: string;
@@ -86,6 +87,19 @@ export class VendorConversationAccessService {
       throw new ForbiddenException(
         'You do not have permission to access this conversation.',
       );
+    }
+
+    if (isBuyerOrg) {
+      const scope = await resolveBuyerBranchScope(this.prisma, user);
+      if (conversation.orderId) {
+        await assertOrder(this.prisma, scope, conversation.orderId);
+      } else if (conversation.rfqId) {
+        await assertRfq(this.prisma, scope, conversation.rfqId);
+      } else if (!scope.admin && scope.branchIds.length === 0) {
+        throw new ForbiddenException(
+          'Branch assignment is required to access procurement conversations.',
+        );
+      }
     }
 
     if (isVendorOrg) {

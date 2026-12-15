@@ -1227,7 +1227,10 @@ model RetailBranch {
   businessServices BusinessService[]
   appointments     Appointment[]
   offlineScheduleOverrides OfflineAppointmentScheduleOverride[]
+  buyerVendorRfqs VendorRfq[] @relation("RfqBuyerBranch")
+  buyerVendorOrders VendorOrder[] @relation("OrderBuyerBranch")
 
+  @@unique([id, organizationId])
   @@index([organizationId])
 }
 
@@ -3563,6 +3566,8 @@ model VendorOrder {
   orderNumber               String                @unique
   buyerOrganizationId       String
   buyerOrganization         Organization          @relation("BuyerVendorOrders", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  buyerBranchId             String?
+  buyerBranch               RetailBranch?         @relation("OrderBuyerBranch", fields: [buyerBranchId, buyerOrganizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Restrict)
   vendorAccountId           String
   vendorAccount             VendorAccount         @relation(fields: [vendorAccountId], references: [id], onDelete: Restrict)
   profileId                 String
@@ -3619,6 +3624,7 @@ model VendorOrder {
   @@unique([id, buyerOrganizationId, vendorAccountId])
 
   @@index([buyerOrganizationId, status, createdAt(sort: Desc)])
+  @@index([buyerOrganizationId, buyerBranchId])
   @@index([vendorAccountId, status, createdAt(sort: Desc)])
   @@index([profileId, status, createdAt(sort: Desc)])
   @@index([locationId])
@@ -3746,6 +3752,8 @@ model VendorRfq {
   rfqNumber           String          @unique
   buyerOrganizationId String
   buyerOrganization   Organization    @relation("BuyerVendorRfqs", fields: [buyerOrganizationId], references: [id], onDelete: Restrict)
+  buyerBranchId       String?
+  buyerBranch         RetailBranch?   @relation("RfqBuyerBranch", fields: [buyerBranchId, buyerOrganizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Restrict)
   title               String
   description         String?
   deliveryNotes       String?
@@ -3772,6 +3780,7 @@ model VendorRfq {
 
   @@unique([id, buyerOrganizationId])
   @@index([buyerOrganizationId, status, createdAt(sort: Desc)])
+  @@index([buyerOrganizationId, buyerBranchId])
   @@index([status, expiresAt])
 }
 
