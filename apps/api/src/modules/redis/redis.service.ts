@@ -130,10 +130,20 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy() {
     if (this.client) {
-      if (this.isConnected) {
-        await this.client.quit();
-      } else {
+      if (this.client.status !== 'ready') {
         this.client.disconnect();
+        return;
+      }
+      try {
+        await this.client.quit();
+      } catch (error) {
+        // The connection can close between the status check and QUIT.
+        if (['end', 'close'].includes(this.client.status as string) ||
+            (error instanceof Error && error.message.includes("Stream isn't writeable"))) {
+          this.client.disconnect();
+          return;
+        }
+        throw error;
       }
     }
   }

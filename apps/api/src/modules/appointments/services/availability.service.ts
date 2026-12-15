@@ -699,8 +699,8 @@ export class AvailabilityService {
         AND a.status IN ('PENDING_APPROVAL', 'CONFIRMED', 'IN_PROGRESS')
         AND (a."branchId" = ${branchId} OR a."serviceId" = ${serviceId}
           OR a."staffId" IN (${Prisma.join(staffIds)}))
-        AND a."startTime" - s."bufferBeforeMins" * interval '1 minute' < ${end}
-        AND a."endTime" + s."bufferAfterMins" * interval '1 minute' > ${start}
+        AND a."startTime" - s."bufferBeforeMins" * interval '1 minute' < (${end}::timestamptz AT TIME ZONE 'UTC')
+        AND a."endTime" + s."bufferAfterMins" * interval '1 minute' > (${start}::timestamptz AT TIME ZONE 'UTC')
         ${excludeAppointmentId ? Prisma.sql`AND a.id <> ${excludeAppointmentId}` : Prisma.empty}
     `;
   }

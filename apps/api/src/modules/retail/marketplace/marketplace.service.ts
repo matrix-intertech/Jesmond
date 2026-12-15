@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
-import { FulfillmentType, OrderSource, OrderStatus } from '@prisma/client';
+import { FulfillmentType, OrderSource, OrderStatus, Prisma } from '@prisma/client';
 import { PaymentSettingsService } from '../payments/payment-settings.service';
 import { CheckoutDto } from './dto/checkout.dto';
 import { RetailOrderWhatsAppService } from '../orders/retail-order-whatsapp.service';
@@ -591,7 +591,10 @@ export class MarketplaceService {
 
         const productIds = Array.from(
           new Set(items.map((i: any) => i.productId)),
-        ) as string[];
+        ).sort() as string[];
+        // Serialize reservations for the same inventory rows before reading
+        // their available quantities; sorted locks avoid opposing cart orders.
+        await tx.$queryRaw`SELECT id FROM "Inventory" WHERE "branchId" = ${branchId} AND "productId" IN (${Prisma.join(productIds)}) ORDER BY "productId" FOR UPDATE`;
         const fetchedProducts = await tx.product.findMany({
           where: {
             id: { in: productIds },

@@ -8,6 +8,8 @@ import {
   ArrayMinSize,
   MinLength,
   MaxLength,
+  IsInt,
+  Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { FulfillmentType, PaymentMethod } from '@prisma/client';
@@ -17,7 +19,8 @@ export class CheckoutItemDto {
   @IsNotEmpty()
   productId: string;
 
-  @IsNotEmpty()
+  @IsInt()
+  @Min(1)
   quantity: number;
 }
 

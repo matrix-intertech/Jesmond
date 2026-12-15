@@ -61,6 +61,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'New',
           lastName: 'Student',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           turnstileToken,
         })
         .expect(201);
@@ -86,6 +87,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'Initial',
           lastName: 'Name',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           turnstileToken,
         })
         .expect(201);
@@ -103,6 +105,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password: 'NewPassword123!',
           firstName: 'Updated',
           lastName: 'Name',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           turnstileToken,
         })
         .expect(201); // MUST NOT return 409
@@ -128,6 +131,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'Verified',
           lastName: 'Student',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           turnstileToken,
         })
         .expect(201);
@@ -146,6 +150,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'Verified',
           lastName: 'Student',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           turnstileToken,
         })
         .expect(409); // Conflict
@@ -205,6 +210,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'Exp',
           lastName: 'User',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           turnstileToken,
         })
         .expect(201);
@@ -235,6 +241,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
             password,
             firstName: 'Idemp',
             lastName: 'Student',
+            countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
             turnstileToken,
           })
           .expect(201);
@@ -294,6 +301,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'Prov',
           lastName: 'Ider',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           organizationName: 'Regression Provider Org',
           organizationType: 'PROVIDER',
           turnstileToken,
@@ -326,6 +334,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'Prov Updated',
           lastName: 'Ider',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           organizationName: 'Updated Provider Org',
           organizationType: 'PROVIDER',
           turnstileToken,
@@ -358,6 +367,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'Prov',
           lastName: 'Ider',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           organizationName: 'Regression Provider Org',
           organizationType: 'PROVIDER',
           turnstileToken,
@@ -395,6 +405,7 @@ describe('Auth Controller - Signup Email Verification (e2e)', () => {
           password,
           firstName: 'OTP',
           lastName: 'RateLimit',
+          countryCode: '+61', phone: '400000000', dateOfBirth: '1990-01-01',
           turnstileToken: 'dummy-token',
         });
     });

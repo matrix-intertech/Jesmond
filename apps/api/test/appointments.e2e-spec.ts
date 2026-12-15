@@ -239,6 +239,21 @@ describe('Appointments & Availability (e2e)', () => {
     });
   }
 
+  it('detects overlapping appointments when the PostgreSQL session timezone is not UTC', async () => {
+    const startTime = new Date('2027-03-15T09:00:00Z');
+    const endTime = new Date('2027-03-15T10:00:00Z');
+    const pending = await seedPendingAppointment({ customerId: testCustomerId, branchId: testBranchId, serviceId: testServiceId, startTime, endTime, timezone: 'UTC' });
+    try {
+      const result = await prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('TimeZone', 'Asia/Calcutta', true)`;
+        return availabilityService.validateBookingSlot(tx, { branchId: testBranchId, serviceId: testServiceId, startTime, endTime, timezone: 'UTC' });
+      });
+      expect(result.isAvailable).toBe(false);
+    } finally {
+      await prisma.appointment.delete({ where: { id: pending.id } });
+    }
+  });
+
   describe('Concurrency & Locking Protocol', () => {
     it('should prevent double booking via concurrent submissions', async () => {
       const startTime = new Date('2027-03-15T09:00:00Z');

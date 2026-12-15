@@ -236,7 +236,8 @@ describe('Subscriptions Phase 2 Integration (Local DB)', () => {
     });
     createdPlanIds.push(paidFoodPlan.id);
 
-    const periodEnd = new Date('2026-11-01T00:00:00.000Z');
+    const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const dayMs = 24 * 60 * 60 * 1000;
     const subA = await prisma.organizationSubscription.create({
       data: {
         organizationId: orgA.id,
@@ -258,11 +259,11 @@ describe('Subscriptions Phase 2 Integration (Local DB)', () => {
       subA.id,
       orgA.id,
       { actorId: 'system', actorType: SubscriptionActorType.SYSTEM },
-      new Date('2026-11-02T00:00:00.000Z'),
+      new Date(periodEnd.getTime() + dayMs),
     );
 
     const duringGrace = await resolverService.resolveForOrganization(orgA.id, {
-      at: new Date('2026-11-07T23:59:59.000Z'),
+      at: new Date(periodEnd.getTime() + 6 * dayMs),
     });
     expect(duringGrace.effectiveAccessActive).toBe(true);
     expect(duringGrace.entitlements.FOOD_MENU_MANAGEMENT.enabled).toBe(true);
@@ -271,8 +272,8 @@ describe('Subscriptions Phase 2 Integration (Local DB)', () => {
     await lifecycleService.renewSubscription(
       subA.id,
       orgA.id,
-      new Date('2026-11-08T00:00:00.000Z'),
-      new Date('2026-12-08T00:00:00.000Z'),
+      new Date(periodEnd.getTime() + 7 * dayMs),
+      new Date(periodEnd.getTime() + 37 * dayMs),
       { actorId: 'admin-1', reason: 'Verified renewal' },
     );
 

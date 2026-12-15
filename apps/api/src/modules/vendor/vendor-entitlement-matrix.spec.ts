@@ -163,9 +163,11 @@ describe('Phase 6 Entitlement Enforcement Matrix', () => {
       },
       vendorRfq: {
         create: jest.fn().mockResolvedValue({ id: 'rfq-1', recipients: [] }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'rfq-1', rfqNumber: 'RFQ-1', buyerOrganizationId: 'org-buyer-1', status: VendorRfqStatus.OPEN, expiresAt: new Date(Date.now() + 86400000) }),
         update: jest.fn(),
       },
       vendorRfqRecipient: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'rec-1', status: VendorRfqRecipientStatus.INVITED }),
         create: jest.fn().mockResolvedValue({
           id: 'rec-1',
           rfqId: 'rfq-1',
@@ -175,7 +177,7 @@ describe('Phase 6 Entitlement Enforcement Matrix', () => {
         }),
         update: jest.fn().mockResolvedValue({
           id: 'rec-1',
-          status: VendorRfqRecipientStatus.ACCEPTED,
+          status: VendorRfqRecipientStatus.ACCEPTED_TO_QUOTE,
         }),
       },
       vendorRelationshipStatusHistory: { create: jest.fn() },

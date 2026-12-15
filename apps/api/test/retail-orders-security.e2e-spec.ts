@@ -44,7 +44,7 @@ describe('Retail Orders Security & BOLA (e2e)', () => {
       data: { name: 'Retail Org B', type: 'RETAIL' },
     });
     const accomOrg = await prisma.organization.create({
-      data: { name: 'Accom Org', type: 'PROVIDER' },
+      data: { name: 'Accom Org', type: 'PROVIDER', businessCategory: 'RENTALS' },
     });
 
     // 2. Setup Retail Branches & Terminals
@@ -166,6 +166,7 @@ describe('Retail Orders Security & BOLA (e2e)', () => {
         userId: empViewUser.id,
         organizationId: orgA.id,
         role: 'ORG_STAFF',
+        retailBranchId: branchA.id,
         permissions: ['ORDERS_VIEW'],
       },
     });

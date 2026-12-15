@@ -17,6 +17,7 @@ describe('MarketplaceService', () => {
   beforeEach(async () => {
     prismaMock = {
       $transaction: jest.fn((cb) => cb(prismaMock)),
+      $queryRaw: jest.fn().mockResolvedValue([]),
       retailBranch: { findMany: jest.fn(), findUnique: jest.fn() },
       product: { findMany: jest.fn(), findUnique: jest.fn() },
       inventory: { findUnique: jest.fn(), updateMany: jest.fn() },
@@ -150,6 +151,8 @@ describe('MarketplaceService', () => {
       };
       const order = await service.checkout('u-1', checkoutData);
       expect(order).toBeDefined();
+      expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(prismaMock.inventory.findUnique.mock.invocationCallOrder[0]);
     });
 
     it('should succeed TAKEAWAY without address', async () => {

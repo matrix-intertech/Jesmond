@@ -8,6 +8,7 @@ import { PaymentsService } from '../src/modules/retail/payments/payments.service
 import { PosWebhookService } from '../src/modules/retail/pos/pos.controller';
 import { RetailModule } from '../src/modules/retail/retail.module';
 import { PrismaModule } from '../src/modules/prisma/prisma.module';
+import { RedisModule } from '../src/modules/redis/redis.module';
 import { BusinessesService } from '../src/modules/retail/businesses/businesses.service';
 import { CustomersService } from '../src/modules/retail/customers/customers.service';
 import { TerminalsService } from '../src/modules/retail/terminals/terminals.service';
@@ -37,7 +38,7 @@ describe('Retail Backend QA Integration (e2e)', () => {
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [PrismaModule, RetailModule],
+      imports: [PrismaModule, RedisModule, RetailModule],
     }).compile();
 
     prisma = moduleFixture.get<PrismaService>(PrismaService);
@@ -303,7 +304,7 @@ describe('Retail Backend QA Integration (e2e)', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 
-  it('10. should ignore inactive products by default', async () => {
+  it('10. includes inactive products for management and filters them when requested', async () => {
     const org = await prisma.organization.create({
       data: { name: 'Org A', type: 'RETAIL' },
     });
@@ -329,8 +330,9 @@ describe('Retail Backend QA Integration (e2e)', () => {
     });
 
     const catalog = await catalogService.getCatalog(org.id, {});
-    expect(catalog.length).toBe(1);
-    expect(catalog[0].id).toBe(pActive.id);
+    expect(catalog.map(p => p.id).sort()).toEqual([pActive.id, pInactive.id].sort());
+    const activeOnly = await catalogService.getCatalog(org.id, { active: true });
+    expect(activeOnly.map(p => p.id)).toEqual([pActive.id]);
   });
 
   it('11. should return correct branch stock levels', async () => {

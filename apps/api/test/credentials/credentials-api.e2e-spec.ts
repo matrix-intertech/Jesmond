@@ -411,10 +411,13 @@ describe('Credentials & Verification API End-to-End', () => {
       );
     });
 
-    it('should submit credentials and transition status to PENDING_REVIEW', async () => {
+    it('should submit credentials and retain PARTIALLY_VERIFIED when ABN is already verified', async () => {
       const submitRes = await businessService.submitCredentials(orgAId, userAId);
       expect(submitRes.isCompleted).toBe(true);
-      expect(submitRes.overallStatus).toBe(BusinessVerificationStatus.PENDING_REVIEW);
+      expect(submitRes.overallStatus).toBe(BusinessVerificationStatus.PARTIALLY_VERIFIED);
+      const requirements = await businessService.getRequirements(orgAId);
+      expect(requirements.requirements.find(r => r.credentialCode === 'ABN')?.currentStatus).toBe(CredentialStatus.VERIFIED);
+      expect(requirements.requirements.find(r => r.credentialCode === 'NSW_MVRL')?.currentStatus).toBe(CredentialStatus.PENDING);
     });
   });
 

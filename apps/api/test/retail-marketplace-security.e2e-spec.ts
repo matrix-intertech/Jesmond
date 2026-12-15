@@ -167,17 +167,18 @@ describe('Retail Marketplace Security & Concurrency (e2e)', () => {
       const payload = {
         branchId,
         fulfillmentType: 'IN_STORE',
+        paymentMethod: 'CASH',
         items: [{ productId, quantity: 1 }],
       };
 
       // Fire 5 requests simultaneously
       const requests = Array(5)
         .fill(0)
-        .map(() =>
+        .map((_, index) =>
           request(app.getHttpServer())
             .post(`/retail/marketplace/checkout`)
             .set('Authorization', `Bearer ${staffToken}`) // Use staff token as a regular user for checkout
-            .send(payload),
+            .send({ ...payload, idempotencyKey: `race-${productId}-${index}` }),
         );
 
       const responses = await Promise.all(requests);
@@ -186,15 +187,28 @@ describe('Retail Marketplace Security & Concurrency (e2e)', () => {
       const failures = responses.filter((r) => r.status === 400);
 
       // Exactly ONE should succeed
+      if (successes.length !== 1) throw new Error(`Expected one successful checkout: ${JSON.stringify(responses.map(r => ({ status: r.status, body: r.body })))}`);
       expect(successes.length).toBe(1);
       // The rest should fail with 400 Insufficient Inventory
       expect(failures.length).toBe(4);
 
-      // Inventory should be 0, not negative
+      // Pending checkout reserves stock; physical quantity is not yet deducted.
       const inv = await prisma.inventory.findUnique({
         where: { branchId_productId: { branchId, productId } },
       });
-      expect(inv.quantity).toBe(0);
+      expect(inv.quantity).toBe(1);
+      expect(inv.reservedQuantity).toBe(1);
+      expect(inv.quantity - inv.reservedQuantity).toBe(0);
+    });
+
+    it('rejects a negative quantity without changing stock', async () => {
+      await request(app.getHttpServer()).post('/retail/marketplace/checkout')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .send({ branchId, fulfillmentType: 'IN_STORE', paymentMethod: 'CASH', idempotencyKey: `invalid-${productId}`, items: [{ productId, quantity: -1 }] })
+        .expect(400);
+      const inventory = await prisma.inventory.findUniqueOrThrow({ where: { branchId_productId: { branchId, productId } } });
+      expect(inventory.quantity).toBe(1);
+      expect(inventory.reservedQuantity).toBe(0);
     });
   });
 });

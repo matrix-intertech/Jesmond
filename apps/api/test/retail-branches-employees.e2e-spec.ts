@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { RetailModule } from '../src/modules/retail/retail.module';
 import { PrismaModule } from '../src/modules/prisma/prisma.module';
+import { RedisModule } from '../src/modules/redis/redis.module';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { JwtService } from '@nestjs/jwt';
@@ -23,7 +24,7 @@ describe('Retail Branch & Employee Management (e2e)', () => {
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [PrismaModule, RetailModule],
+      imports: [PrismaModule, RedisModule, RetailModule],
       providers: [JwtService],
     }).compile();
 

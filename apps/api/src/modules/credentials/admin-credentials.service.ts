@@ -264,7 +264,9 @@ export class AdminCredentialsService {
         abnExemptionStatus:
           dto.decision === 'APPROVED'
             ? AbnExemptionStatus.APPROVED
-            : AbnExemptionStatus.REJECTED,
+            : dto.decision === 'MORE_INFO_REQUIRED'
+              ? AbnExemptionStatus.MORE_INFO_REQUIRED
+              : AbnExemptionStatus.REJECTED,
         abnExemptionReviewedAt: new Date(),
         abnExemptionReviewedBy: reviewerId,
         abnExemptionReviewNotes: dto.notes,

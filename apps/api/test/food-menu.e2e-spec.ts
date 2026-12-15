@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
@@ -27,6 +27,8 @@ describe('Food Menu Management (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
     await app.init();
     prisma = app.get<PrismaService>(PrismaService);
     jwtService = app.get<JwtService>(JwtService);
@@ -183,7 +185,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('7. RETAIL cannot manage Food menu', async () => {
     const res = await request(app.getHttpServer())
-      .post('/v1/food/menu')
+      .post('/api/v1/food/menu')
       .set('Authorization', `Bearer ${retailToken}`)
       .send({ branchId: retailBranchId, name: 'Retail Food Menu' });
     expect(res.status).toBe(403);
@@ -191,7 +193,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('8. MECHANICS cannot manage Food menu', async () => {
     const res = await request(app.getHttpServer())
-      .post('/v1/food/menu')
+      .post('/api/v1/food/menu')
       .set('Authorization', `Bearer ${mechanicsToken}`)
       .send({ branchId: foodBranchId, name: 'Mech Food Menu' });
     expect(res.status).toBe(403);
@@ -199,7 +201,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('1. FOOD can create menu', async () => {
     const res = await request(app.getHttpServer())
-      .post('/v1/food/menu')
+      .post('/api/v1/food/menu')
       .set('Authorization', `Bearer ${foodToken}`)
       .send({
         branchId: foodBranchId,
@@ -213,7 +215,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('2. FOOD can update menu', async () => {
     const res = await request(app.getHttpServer())
-      .patch(`/v1/food/menu/${createdMenuId}`)
+      .patch(`/api/v1/food/menu/${createdMenuId}`)
       .set('Authorization', `Bearer ${foodToken}`)
       .send({ name: 'Updated Main Menu' });
     expect(res.status).toBe(200);
@@ -222,7 +224,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('3. FOOD can create category', async () => {
     const res = await request(app.getHttpServer())
-      .post('/v1/food/menu/categories')
+      .post('/api/v1/food/menu/categories')
       .set('Authorization', `Bearer ${foodToken}`)
       .send({ menuId: createdMenuId, name: 'Starters', displayOrder: 1 });
     expect(res.status).toBe(201);
@@ -232,7 +234,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('4. FOOD can update category', async () => {
     const res = await request(app.getHttpServer())
-      .patch(`/v1/food/menu/categories/${createdCategoryId}`)
+      .patch(`/api/v1/food/menu/categories/${createdCategoryId}`)
       .set('Authorization', `Bearer ${foodToken}`)
       .send({ name: 'Appetizers' });
     expect(res.status).toBe(200);
@@ -241,7 +243,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('13. Negative price is rejected for menu item', async () => {
     const res = await request(app.getHttpServer())
-      .post('/v1/food/menu/items')
+      .post('/api/v1/food/menu/items')
       .set('Authorization', `Bearer ${foodToken}`)
       .send({
         categoryId: createdCategoryId,
@@ -253,7 +255,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('5. FOOD can create menu item', async () => {
     const res = await request(app.getHttpServer())
-      .post('/v1/food/menu/items')
+      .post('/api/v1/food/menu/items')
       .set('Authorization', `Bearer ${foodToken}`)
       .send({
         categoryId: createdCategoryId,
@@ -269,7 +271,7 @@ describe('Food Menu Management (e2e)', () => {
 
   it('6. FOOD can update menu item', async () => {
     const res = await request(app.getHttpServer())
-      .patch(`/v1/food/menu/items/${createdItemId}`)
+      .patch(`/api/v1/food/menu/items/${createdItemId}`)
       .set('Authorization', `Bearer ${foodToken}`)
       .send({ price: 700 });
     expect(res.status).toBe(200);
@@ -322,7 +324,7 @@ describe('Food Menu Management (e2e)', () => {
 
     // Try to update Org 1's menu with Org 2's token
     const res = await request(app.getHttpServer())
-      .patch(`/v1/food/menu/${createdMenuId}`)
+      .patch(`/api/v1/food/menu/${createdMenuId}`)
       .set('Authorization', `Bearer ${foodToken2}`)
       .send({ name: 'Hacked Menu' });
     expect(res.status).toBe(404); // Menu not found for Org 2
@@ -331,7 +333,7 @@ describe('Food Menu Management (e2e)', () => {
   it('15. Inactive menu/category/items are excluded from public read API', async () => {
     // Create inactive category and item
     const resCat = await request(app.getHttpServer())
-      .post('/v1/food/menu/categories')
+      .post('/api/v1/food/menu/categories')
       .set('Authorization', `Bearer ${foodToken}`)
       .send({
         menuId: createdMenuId,
@@ -340,18 +342,19 @@ describe('Food Menu Management (e2e)', () => {
       });
 
     await request(app.getHttpServer())
-      .post('/v1/food/menu/items')
+      .post('/api/v1/food/menu/items')
       .set('Authorization', `Bearer ${foodToken}`)
       .send({ categoryId: resCat.body.id, name: 'Secret Item', price: 1000 });
 
     const resPublic = await request(app.getHttpServer()).get(
-      `/v1/food/menu/public/${foodBranchId}`,
+      `/api/v1/food/menu/public/${foodBranchId}`,
     );
 
     expect(resPublic.status).toBe(200);
-    expect(resPublic.body.name).toBe('Updated Main Menu');
+    const publicMenu = resPublic.body.find((menu: any) => menu.id === createdMenuId);
+    expect(publicMenu?.name).toBe('Updated Main Menu');
     // The inactive category should NOT be returned
-    const cat = resPublic.body.categories.find(
+    const cat = publicMenu.categories.find(
       (c) => c.name === 'Secret Category',
     );
     expect(cat).toBeUndefined();
