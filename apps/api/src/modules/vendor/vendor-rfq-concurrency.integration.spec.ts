@@ -28,6 +28,7 @@ import { notificationVisibilitySql } from '../notifications/notification-visibil
 import { ProcurementNotificationDiagnostics } from '../notifications/procurement-notification-diagnostics';
 import { VendorReviewsService } from './services/vendor-reviews.service';
 import { VendorPaymentsService } from './services/vendor-payments.service';
+import { BuyerAccessService } from '../buyer/services/buyer-access.service';
 import { BuyerPaymentsReviewsController } from './controllers/buyer-payments-reviews.controller';
 
 jest.mock('web-push', () => ({ setVapidDetails: jest.fn(), sendNotification: jest.fn().mockResolvedValue({}) }));
@@ -359,7 +360,7 @@ integration('RFQ transaction concurrency (disposable PostgreSQL)', () => {
     await prisma.vendorReview.create({ data: { ...reviewData, orderId: second.id, moderationStatus: 'PENDING_MODERATION', comment: 'Private pending review' } });
     await prisma.vendorReviewResponse.create({ data: { reviewId: approved.id, vendorAccountId: accountId, responseText: 'Thank you', respondedByUserId: vendor.id } });
     const reviews = new VendorReviewsService(prisma as any, new VendorAccessService(prisma as any), notifications);
-    const module = await Test.createTestingModule({ controllers: [BuyerPaymentsReviewsController], providers: [BuyerFinancialBranchGuard, { provide: PrismaService, useValue: prisma }, { provide: VendorReviewsService, useValue: reviews }, { provide: VendorPaymentsService, useValue: {} }] }).overrideGuard(JwtAuthGuard).useValue({ canActivate: (ctx: any) => { ctx.switchToHttp().getRequest().user = buyer; return true; } }).compile();
+    const module = await Test.createTestingModule({ controllers: [BuyerPaymentsReviewsController], providers: [BuyerAccessService, BuyerFinancialBranchGuard, { provide: PrismaService, useValue: prisma }, { provide: VendorReviewsService, useValue: reviews }, { provide: VendorPaymentsService, useValue: {} }] }).overrideGuard(JwtAuthGuard).useValue({ canActivate: (ctx: any) => { ctx.switchToHttp().getRequest().user = buyer; return true; } }).compile();
     const app = module.createNestApplication(); await app.init();
     try {
       const response = await request(app.getHttpServer()).get(`/buyer/vendor/vendors/${accountId}/reviews`).expect(200);

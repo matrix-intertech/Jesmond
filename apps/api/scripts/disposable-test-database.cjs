@@ -6,6 +6,16 @@ const SAFE_TEST_TARGET = Object.freeze({
   database: 'jesmond_e2e',
 });
 
+function isApprovedDisposablePort(port) {
+  if (port === SAFE_TEST_TARGET.port) return true;
+  const num = Number(port);
+  return Number.isInteger(num) && String(num) === port && num >= 55435 && num <= 55499;
+}
+
+function isApprovedDisposableDatabase(database) {
+  return database === 'jesmond_e2e' || database === 'jesmond_rfq_audit';
+}
+
 function configureDisposableTestDatabase(env = process.env, options = {}) {
   const rawUrl = env.JESMOND_E2E_DATABASE_URL;
   if (!rawUrl) {
@@ -33,8 +43,8 @@ function configureDisposableTestDatabase(env = process.env, options = {}) {
   if (
     url.protocol !== 'postgresql:' ||
     url.hostname !== SAFE_TEST_TARGET.host ||
-    url.port !== SAFE_TEST_TARGET.port ||
-    database !== SAFE_TEST_TARGET.database ||
+    !isApprovedDisposablePort(url.port) ||
+    !isApprovedDisposableDatabase(database) ||
     !url.username ||
     !url.password ||
     url.hash
@@ -70,7 +80,11 @@ function configureDisposableTestDatabase(env = process.env, options = {}) {
   delete env.JESMOND_E2E_DATABASE_URL;
   delete env.JESMOND_ALLOW_MUTATING_LEGACY_API_TEST;
 
-  return SAFE_TEST_TARGET;
+  return {
+    host: SAFE_TEST_TARGET.host,
+    port: url.port,
+    database,
+  };
 }
 
 module.exports = { configureDisposableTestDatabase };

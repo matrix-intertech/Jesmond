@@ -1,4 +1,4 @@
-﻿-- Preserve historical rows as NULL; enforce buyer-organization ownership for future associations.
+-- Preserve historical rows as NULL; enforce buyer-organization ownership for future associations.
 CREATE UNIQUE INDEX "RetailBranch_id_organizationId_key" ON "RetailBranch"("id", "organizationId");
 ALTER TABLE "VendorRfq" ADD COLUMN "buyerBranchId" TEXT;
 ALTER TABLE "VendorOrder" ADD COLUMN "buyerBranchId" TEXT;
