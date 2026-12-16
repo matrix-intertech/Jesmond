@@ -57,8 +57,42 @@ export class OrdersService {
     providerRequestId?: string,
     customerId?: string,
   ) {
-    if (!items || items.length === 0) {
+    if (!branchId || typeof branchId !== 'string') {
+      throw new BadRequestException('branchId is required');
+    }
+
+    if (!Array.isArray(items) || items.length === 0) {
       throw new BadRequestException('Order must contain at least one item');
+    }
+
+    if (!Object.values(PaymentMethod).includes(paymentMethod)) {
+      throw new BadRequestException(
+        `Unsupported payment method: ${String(paymentMethod)}. Supported methods: ${Object.values(PaymentMethod).join(', ')}`,
+      );
+    }
+
+    if (
+      paymentMethod === PaymentMethod.CASH &&
+      amountReceived !== undefined &&
+      (typeof amountReceived !== 'number' ||
+        !Number.isFinite(amountReceived) ||
+        amountReceived < 0)
+    ) {
+      throw new BadRequestException('Invalid amountReceived');
+    }
+
+    for (const item of items) {
+      if (
+        !item ||
+        typeof item.productId !== 'string' ||
+        item.productId.trim().length === 0 ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity <= 0
+      ) {
+        throw new BadRequestException(
+          'Each order item must specify a valid productId and positive integer quantity',
+        );
+      }
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -94,6 +128,22 @@ export class OrdersService {
         if (!customer || customer.organizationId !== organizationId) {
           throw new BadRequestException(
             'Customer not found or invalid organization context',
+          );
+        }
+      }
+
+      // Terminal Validation (before SalesOrder creation to avoid FK 500)
+      let validatedTerminal: any = null;
+      if (terminalId && tx.posTerminal) {
+        validatedTerminal = await tx.posTerminal.findUnique({
+          where: { id: terminalId },
+        });
+        if (!validatedTerminal) {
+          throw new NotFoundException('Terminal not found');
+        }
+        if (validatedTerminal.branchId !== branchId) {
+          throw new BadRequestException(
+            'Terminal does not belong to the selected branch',
           );
         }
       }
@@ -222,27 +272,18 @@ export class OrdersService {
         let transactionId: string | undefined = undefined;
         let providerName: string | undefined = undefined;
 
-        if (terminalId) {
-          const terminal = await tx.posTerminal.findUnique({
-            where: { id: terminalId },
-          });
-          if (!terminal) {
-            throw new NotFoundException('Terminal not found');
-          }
-          if (terminal.branchId !== branchId) {
-            throw new BadRequestException(
-              'Terminal does not belong to the selected branch',
-            );
-          }
-
-          providerName = terminal.provider || 'STRIPE';
-          const connector = this.getConnector(providerName);
+        if (validatedTerminal) {
+          const resolvedProvider: string =
+            validatedTerminal.provider || 'STRIPE';
+          providerName = resolvedProvider;
+          const connector = this.getConnector(resolvedProvider);
           if (connector && connector.initiatePayment) {
             const result = await connector.initiatePayment(organizationId, {
               internalPaymentIntentId: order.id,
               amount: total,
               currency: 'AUD',
-              providerTerminalId: terminal.externalId || terminal.id,
+              providerTerminalId:
+                validatedTerminal.externalId || validatedTerminal.id,
               idempotencyKey: providerRequestId || `idem-${Date.now()}`,
             });
             transactionId = result.providerTransactionId;

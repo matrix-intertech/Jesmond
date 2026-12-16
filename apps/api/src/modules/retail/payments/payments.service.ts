@@ -96,6 +96,11 @@ export class PaymentsService {
     terminalId?: string,
     providerRequestId?: string,
   ) {
+    if (!Object.values(PaymentMethod).includes(paymentMethod)) {
+      throw new BadRequestException(
+        `Unsupported payment method: ${String(paymentMethod)}. Supported methods: ${Object.values(PaymentMethod).join(', ')}`,
+      );
+    }
     return this.prisma.$transaction(async (tx) => {
       // 1. Look up sales order
       const order = await tx.salesOrder.findUnique({
