@@ -35,7 +35,9 @@ describe('Business Orders (Phase 5H)', () => {
 
   describe('updateOrderStatus', () => {
     it('should call updateOrderStatus with the correct parameters', async () => {
-      const req = { user: { organizationId: 'org123', id: 'user123' } };
+      const req = {
+        user: { organizationId: 'org123', id: 'user123', role: 'BUSINESS_USER' },
+      };
       await controller.updateOrderStatus(req, 'order123', {
         status: FoodOrderStatus.ACCEPTED,
       });
@@ -44,6 +46,7 @@ describe('Business Orders (Phase 5H)', () => {
         'org123',
         FoodOrderStatus.ACCEPTED,
         'user123',
+        'BUSINESS_USER',
       );
     });
   });

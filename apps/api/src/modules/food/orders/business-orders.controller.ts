@@ -39,6 +39,8 @@ export class BusinessOrdersController {
       limit,
       status,
       branchId,
+      req.user.id,
+      req.user.role,
     );
   }
 
@@ -48,6 +50,8 @@ export class BusinessOrdersController {
     return this.ordersService.getBusinessOrder(
       orderId,
       req.user.organizationId,
+      req.user.id,
+      req.user.role,
     );
   }
 
@@ -65,6 +69,7 @@ export class BusinessOrdersController {
       req.user.organizationId,
       dto.status,
       req.user.id,
+      req.user.role,
     );
   }
 }

@@ -11,9 +11,6 @@ import {
 import { OrdersService } from './orders.service';
 import { CreateFoodOrderDto } from './dto/create-food-order.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
-import { BusinessCapabilityGuard } from '../../auth/guards/business-capability.guard';
-import { RequireCapability } from '../../auth/decorators/require-capability.decorator';
-import { BusinessCapability } from '../../auth/business-capabilities';
 
 @Controller('food/orders')
 @UseGuards(JwtAuthGuard)
@@ -21,8 +18,6 @@ export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Post()
-  @UseGuards(BusinessCapabilityGuard)
-  @RequireCapability(BusinessCapability.ORDERS)
   async createOrder(
     @Request() req: any,
     @Body() dto: CreateFoodOrderDto,
