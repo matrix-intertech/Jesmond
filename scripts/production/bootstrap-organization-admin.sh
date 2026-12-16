@@ -45,15 +45,11 @@ echo "Current Role    : ${EXPECTED_CURRENT_ROLE}"
 echo "Target Role     : ${TARGET_ROLE}"
 echo "============================================================"
 
-# Helper: run a read-only SQL query against DATABASE_URL without exposing it in host process args
+# Helper: run a read-only SQL query against DATABASE_URL inside jesmond-network without exposing it in host process args
 run_readonly_sql() {
   local sql="$1"
-  if command -v psql >/dev/null 2>&1; then
-    DATABASE_URL="${DATABASE_URL}" sh -c 'psql "$DATABASE_URL" -Atc "$1"' _ "${sql}"
-  else
-    docker run --rm --network jesmond-network -e DATABASE_URL="${DATABASE_URL}" \
-      postgres:15-alpine sh -c 'psql "$DATABASE_URL" -Atc "$1"' _ "${sql}"
-  fi
+  docker run --rm --network jesmond-network -e DATABASE_URL="${DATABASE_URL}" \
+    postgres:15-alpine sh -c 'psql "$DATABASE_URL" -Atc "$1"' _ "${sql}"
 }
 
 # Step 1: Read-only preflight checks (fail-closed in --execute mode)
@@ -65,7 +61,7 @@ if [[ -f "${ENV_FILE}" ]]; then
   set +a
 fi
 
-if [[ -n "${DATABASE_URL:-}" ]] && (command -v psql >/dev/null 2>&1 || command -v docker >/dev/null 2>&1); then
+if [[ -n "${DATABASE_URL:-}" ]] && command -v docker >/dev/null 2>&1; then
   DB_PREFLIGHT_READY=true
   echo "[Preflight] Checking current OrgStaff state (READ-ONLY SELECT)..."
 
@@ -87,10 +83,10 @@ if [[ -n "${DATABASE_URL:-}" ]] && (command -v psql >/dev/null 2>&1 || command -
   fi
 else
   if [[ "${MODE}" == "execute" ]]; then
-    echo "ERROR: Cannot run mandatory read-only DB preflight in --execute mode (missing ${ENV_FILE}, DATABASE_URL, or psql/docker)." >&2
+    echo "ERROR: Cannot run mandatory read-only DB preflight in --execute mode (missing ${ENV_FILE}, DATABASE_URL, or docker)." >&2
     exit 1
   fi
-  echo "[Preflight] ENV_FILE/DATABASE_URL or psql/docker not available locally; skipping local DB preflight (dry-run only)."
+  echo "[Preflight] ENV_FILE/DATABASE_URL or docker not available locally; skipping local DB preflight (dry-run only)."
   echo "[Preflight] Run the read-only SELECT checks from README-bootstrap-organization-admin.md before --execute."
 fi
 
