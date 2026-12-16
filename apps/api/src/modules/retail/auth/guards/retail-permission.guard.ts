@@ -50,7 +50,7 @@ export class RetailPermissionGuard implements CanActivate {
       request.user.orgStaff = orgStaff;
     }
 
-    if (!orgStaff) {
+    if (!orgStaff || orgStaff.deletedAt) {
       throw new ForbiddenException(
         'Employee record not found for this organization',
       );

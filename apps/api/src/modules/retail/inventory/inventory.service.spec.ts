@@ -11,6 +11,14 @@ describe('InventoryService', () => {
     prismaMock = {
       $transaction: jest.fn((cb) => cb(prismaMock)),
       retailBranch: { findFirst: jest.fn() },
+      orgStaff: {
+        findFirst: jest.fn().mockResolvedValue({
+          role: 'ADMIN',
+          retailBranchId: 'branch-1',
+          branches: [{ branchId: 'branch-1' }],
+          user: { accountStatus: 'ACTIVE', deletedAt: null },
+        }),
+      },
       product: { findFirst: jest.fn() },
       inventory: {
         findUnique: jest.fn(),
@@ -137,10 +145,15 @@ describe('InventoryService', () => {
         'org-1',
         'branch-1',
         'prod-1',
+        'user-1',
       );
       expect(movements.length).toBe(1);
       expect(prismaMock.inventoryMovement.findMany).toHaveBeenCalledWith({
-        where: { branchId: 'branch-1', productId: 'prod-1' },
+        where: {
+          branchId: 'branch-1',
+          branch: { organizationId: 'org-1' },
+          productId: 'prod-1',
+        },
         orderBy: { createdAt: 'desc' },
         take: 50,
         include: expect.any(Object),

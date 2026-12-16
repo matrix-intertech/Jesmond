@@ -68,6 +68,7 @@ export class InventoryController {
       quantity,
       req.user.id,
       reason,
+      req.user.role,
     );
   }
 
@@ -110,6 +111,7 @@ export class InventoryController {
       data.quantity,
       req.user.id,
       reason,
+      req.user.role,
     );
   }
 
@@ -128,6 +130,8 @@ export class InventoryController {
     return this.inventoryService.getInventoryByBranch(
       req.user.organizationId,
       branchId,
+      req.user.id,
+      req.user.role,
     );
   }
 
@@ -148,6 +152,8 @@ export class InventoryController {
       req.user.organizationId,
       branchId,
       productId,
+      req.user.id,
+      req.user.role,
     );
   }
 }
