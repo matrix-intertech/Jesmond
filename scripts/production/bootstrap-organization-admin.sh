@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # One-time manual production script to bootstrap the initial ADMIN membership
-# for Jesmond Demo Retail Store via the authenticated SUPER_ADMIN API endpoint.
+# for Jesmond Demo Retail Store via the server-side AdminService CLI inside jesmond-api.
 # Defaults to --dry-run. Requires --execute and explicit confirmation phrase.
+# No manual Bearer JWT is required.
 
 ORG_ID="14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb"
 USER_ID="c883d2d9-5fc4-4482-abfe-23c8b57c46d4"
@@ -15,9 +16,9 @@ REASON="One-time bootstrap of initial organization ADMIN for Jesmond Demo Retail
 CONFIRM_PHRASE="BOOTSTRAP-ADMIN-14F9A57A"
 
 MODE="dry-run"
-API_BASE_URL="${API_BASE_URL:-https://api.jesmond.com.au}"
 COMPOSE_FILE="${COMPOSE_FILE:-/var/www/jesmond/docker-compose.production.yml}"
 ENV_FILE="${ENV_FILE:-/var/www/jesmond/.env.production}"
+CLI_ENTRYPOINT="apps/api/dist/modules/admin/bootstrap-org-admin.cli.js"
 
 for arg in "$@"; do
   case "$arg" in
@@ -31,13 +32,11 @@ for arg in "$@"; do
   esac
 done
 
-ENDPOINT="${API_BASE_URL%/}/api/v1/admin/organizations/${ORG_ID}/bootstrap-admin"
-
 echo "============================================================"
-echo "Jesmond 2.0 — One-Time Organization ADMIN Bootstrap"
+echo "Jesmond 2.0 — One-Time Organization ADMIN Bootstrap (CLI)"
 echo "============================================================"
 echo "Mode            : ${MODE}"
-echo "Endpoint        : POST ${ENDPOINT}"
+echo "Runner          : docker compose exec -T jesmond-api node ${CLI_ENTRYPOINT}"
 echo "Organization ID : ${ORG_ID}"
 echo "User ID         : ${USER_ID} (${TARGET_EMAIL})"
 echo "Membership ID   : ${MEMBERSHIP_ID}"
@@ -90,26 +89,25 @@ else
   echo "[Preflight] Run the read-only SELECT checks from README-bootstrap-organization-admin.md before --execute."
 fi
 
-PAYLOAD=$(cat <<JSON
-{"userId":"${USER_ID}","membershipId":"${MEMBERSHIP_ID}","reason":"${REASON}"}
-JSON
-)
-
 if [[ "${MODE}" == "dry-run" ]]; then
-  echo "[DRY-RUN] No POST request sent and no database records modified."
-  echo "[DRY-RUN] Would send POST ${ENDPOINT}"
-  echo "[DRY-RUN] Payload: ${PAYLOAD}"
+  if [[ -f "${COMPOSE_FILE}" && -f "${ENV_FILE}" ]] && command -v docker >/dev/null 2>&1; then
+    docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" exec -T jesmond-api \
+      node "${CLI_ENTRYPOINT}" \
+      --dry-run \
+      --organization-id="${ORG_ID}" \
+      --user-id="${USER_ID}" \
+      --membership-id="${MEMBERSHIP_ID}" \
+      --reason="${REASON}"
+  else
+    echo "[DRY-RUN] Would run inside jesmond-api: node ${CLI_ENTRYPOINT} --dry-run --organization-id=${ORG_ID} --user-id=${USER_ID} --membership-id=${MEMBERSHIP_ID}"
+  fi
+  echo "[DRY-RUN] No database records modified."
   exit 0
 fi
 
-# Step 2: Obtain SUPER_ADMIN token securely (never hardcoded)
-TOKEN="${SUPER_ADMIN_TOKEN:-}"
-if [[ -z "${TOKEN}" ]]; then
-  read -rsp "Enter SUPER_ADMIN bearer token: " TOKEN
-  echo
-fi
-if [[ -z "${TOKEN}" ]]; then
-  echo "ERROR: SUPER_ADMIN_TOKEN is required." >&2
+# Step 2: Require Compose + ENV_FILE in --execute mode (fail closed)
+if [[ ! -f "${COMPOSE_FILE}" || ! -f "${ENV_FILE}" ]] || ! command -v docker >/dev/null 2>&1; then
+  echo "ERROR: Cannot execute server-side CLI in --execute mode (missing ${COMPOSE_FILE}, ${ENV_FILE}, or docker)." >&2
   exit 1
 fi
 
@@ -120,34 +118,15 @@ if [[ "${INPUT_CONFIRM}" != "${CONFIRM_PHRASE}" ]]; then
   exit 1
 fi
 
-# Step 4: Execute POST (never auto-retry on timeout)
-HTTP_BODY_FILE="$(mktemp)"
-trap 'rm -f "${HTTP_BODY_FILE}"' EXIT
-
-set +e
-HTTP_CODE=$(curl -sS -o "${HTTP_BODY_FILE}" -w "%{http_code}" --max-time 30 \
-  -X POST "${ENDPOINT}" \
-  -H "Authorization: Bearer ${TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d "${PAYLOAD}")
-CURL_EXIT=$?
-set -e
-
-if [[ ${CURL_EXIT} -ne 0 ]]; then
-  echo "ERROR: Transport error or timeout (curl exit ${CURL_EXIT})." >&2
-  echo "DO NOT automatically retry this POST." >&2
-  echo "Verify OrgStaff role and AuditLog in PostgreSQL (read-only) before taking further action." >&2
-  exit 1
-fi
-
-echo "[Response] HTTP ${HTTP_CODE}"
-cat "${HTTP_BODY_FILE}"
-echo
-
-if [[ "${HTTP_CODE}" != "200" && "${HTTP_CODE}" != "201" ]]; then
-  echo "ERROR: Bootstrap request failed with HTTP ${HTTP_CODE}." >&2
-  exit 1
-fi
+# Step 4: Execute transactional AdminService CLI inside jesmond-api (no Bearer JWT needed)
+docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" exec -T jesmond-api \
+  node "${CLI_ENTRYPOINT}" \
+  --execute \
+  --confirm="${CONFIRM_PHRASE}" \
+  --organization-id="${ORG_ID}" \
+  --user-id="${USER_ID}" \
+  --membership-id="${MEMBERSHIP_ID}" \
+  --reason="${REASON}"
 
 # Step 5: Read-only post-execution verification
 if [[ "${DB_PREFLIGHT_READY}" == "true" ]]; then

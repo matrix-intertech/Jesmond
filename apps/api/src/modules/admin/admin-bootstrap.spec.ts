@@ -12,6 +12,7 @@ import { PropertyEmailService } from '../properties/core/property-email.service'
 import { PropertyWhatsAppService } from '../properties/core/property-whatsapp.service';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
+import { CONFIRM_PHRASE, runBootstrapOrgAdminCli } from './bootstrap-org-admin.cli';
 import { AppointmentsService } from '../appointments/services/appointments.service';
 import { EmployeesService } from '../retail/employees/employees.service';
 
@@ -772,5 +773,237 @@ describe('Organization ADMIN Bootstrap — Concurrency Lock Parity with Employee
     expect(hD.timeline[0]).toBe('lock:Organization:FOR_UPDATE');
     expect(hD.timeline[1]).toBe('write:update:ADMIN:deletedAt=null');
     expect(hD.timeline[2]).toMatch(/^commit:/);
+  });
+});
+
+describe('Organization ADMIN Bootstrap — Server-Side CLI & Transaction Rollback', () => {
+  const ORG_ID = '14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb';
+  const TARGET_USER_ID = 'c883d2d9-5fc4-4482-abfe-23c8b57c46d4';
+  const MEMBERSHIP_ID = 'c921ebfb-7a57-496c-ac7b-3a68c176ff98';
+  const BRANCH_ID = '2772e0a5-12d5-4703-85ff-512e4133a02e';
+
+  const makeCliHarness = (opts?: { failAuditLog?: boolean }) => {
+    let staffRecords = [
+      {
+        id: MEMBERSHIP_ID,
+        organizationId: ORG_ID,
+        userId: TARGET_USER_ID,
+        role: UserRole.ORG_STAFF,
+        permissions: ['RETAIL_DASHBOARD_VIEW', 'buyer.orders.create'],
+        retailBranchId: BRANCH_ID,
+        deletedAt: null as Date | null,
+        updatedAt: new Date(),
+        user: {
+          id: TARGET_USER_ID,
+          email: 'shikharshaurya.01@gmail.com',
+          accountStatus: AccountStatus.ACTIVE,
+        },
+      },
+    ];
+    let auditLogs: any[] = [];
+
+    const makeClient = (staffArr: any[], auditArr: any[]) => ({
+      $queryRaw: jest.fn(async () => [{ id: ORG_ID }]),
+      organization: {
+        findUnique: jest.fn(async ({ where }: any) =>
+          where.id === ORG_ID
+            ? { id: ORG_ID, name: 'Jesmond Demo Retail Store', status: 'VERIFIED', deletedAt: null }
+            : null,
+        ),
+      },
+      orgStaff: {
+        count: jest.fn(async ({ where }: any) =>
+          staffArr.filter(
+            (s) =>
+              s.organizationId === where.organizationId &&
+              s.role === where.role &&
+              s.deletedAt === where.deletedAt,
+          ).length,
+        ),
+        findFirst: jest.fn(async ({ where }: any) =>
+          staffArr.find(
+            (s) =>
+              s.id === where.id &&
+              s.organizationId === where.organizationId &&
+              s.userId === where.userId &&
+              s.deletedAt === null,
+          ) ?? null,
+        ),
+        update: jest.fn(async ({ where, data }: any) => {
+          const idx = staffArr.findIndex((s) => s.id === where.id);
+          staffArr[idx] = { ...staffArr[idx], ...data, updatedAt: new Date() };
+          return staffArr[idx];
+        }),
+      },
+      auditLog: {
+        create: jest.fn(async ({ data }: any) => {
+          if (opts?.failAuditLog) {
+            throw new Error('Simulated AuditLog write failure');
+          }
+          const row = { id: `audit-cli-${auditArr.length + 1}`, ...data };
+          auditArr.push(row);
+          return row;
+        }),
+      },
+    });
+
+    const prismaMock: any = {
+      $queryRaw: jest.fn(async () => [{ id: ORG_ID }]),
+      organization: {
+        findUnique: jest.fn(async (args: any) => makeClient(staffRecords, auditLogs).organization.findUnique(args)),
+      },
+      orgStaff: {
+        count: jest.fn(async (args: any) => makeClient(staffRecords, auditLogs).orgStaff.count(args)),
+        findFirst: jest.fn(async (args: any) => makeClient(staffRecords, auditLogs).orgStaff.findFirst(args)),
+        update: jest.fn(async (args: any) => makeClient(staffRecords, auditLogs).orgStaff.update(args)),
+      },
+      auditLog: {
+        create: jest.fn(async (args: any) => makeClient(staffRecords, auditLogs).auditLog.create(args)),
+      },
+      $transaction: jest.fn(async (cb: any) => {
+        const txStaff = staffRecords.map((s) => ({ ...s }));
+        const txAudits = [...auditLogs];
+        const res = await cb(makeClient(txStaff, txAudits));
+        // Commit only if callback succeeds
+        staffRecords = txStaff;
+        auditLogs = txAudits;
+        return res;
+      }),
+    };
+
+    const adminService = new AdminService(
+      prismaMock,
+      undefined as any,
+      undefined as any,
+      undefined as any,
+      undefined as any,
+    );
+
+    return {
+      adminService,
+      getStaff: () => staffRecords,
+      getAuditLogs: () => auditLogs,
+    };
+  };
+
+  it('defaults to --dry-run, rejects wrong confirmation phrase, executes atomically with AuditLog, and blocks repeat execution', async () => {
+    const h = makeCliHarness();
+    const logs: string[] = [];
+    const errs: string[] = [];
+
+    // 1. Default dry-run makes zero mutations
+    const dryCode = await runBootstrapOrgAdminCli([], {
+      adminService: h.adminService,
+      log: (l) => logs.push(l),
+      error: (e) => errs.push(e),
+      env: {},
+    });
+    expect(dryCode).toBe(0);
+    expect(h.getStaff()[0].role).toBe(UserRole.ORG_STAFF);
+    expect(h.getAuditLogs()).toHaveLength(0);
+
+    // 2. --execute without valid confirmation phrase aborts
+    const badConfirmCode = await runBootstrapOrgAdminCli(['--execute', '--confirm=WRONG'], {
+      adminService: h.adminService,
+      log: (l) => logs.push(l),
+      error: (e) => errs.push(e),
+      env: {},
+    });
+    expect(badConfirmCode).toBe(1);
+    expect(h.getStaff()[0].role).toBe(UserRole.ORG_STAFF);
+    expect(h.getAuditLogs()).toHaveLength(0);
+
+    // 3. --execute with exact confirmation phrase promotes target & writes SYSTEM AuditLog
+    const execCode = await runBootstrapOrgAdminCli(
+      ['--execute', `--confirm=${CONFIRM_PHRASE}`],
+      {
+        adminService: h.adminService,
+        log: (l) => logs.push(l),
+        error: (e) => errs.push(e),
+        env: {},
+      },
+    );
+    expect(execCode).toBe(0);
+    expect(h.getStaff()[0]).toMatchObject({
+      id: MEMBERSHIP_ID,
+      userId: TARGET_USER_ID,
+      organizationId: ORG_ID,
+      role: UserRole.ADMIN,
+      retailBranchId: BRANCH_ID,
+      permissions: ['RETAIL_DASHBOARD_VIEW', 'buyer.orders.create'],
+    });
+    expect(h.getAuditLogs()).toHaveLength(1);
+    expect(h.getAuditLogs()[0]).toMatchObject({
+      actorId: 'vps-cli-bootstrap',
+      actorType: ActorType.SYSTEM,
+      action: 'admin.organization.admin_bootstrapped',
+      resourceType: 'OrgStaff',
+      resourceId: MEMBERSHIP_ID,
+      changes: expect.objectContaining({
+        organizationId: ORG_ID,
+        targetUserId: TARGET_USER_ID,
+        membershipId: MEMBERSHIP_ID,
+        previousRole: UserRole.ORG_STAFF,
+        newRole: UserRole.ADMIN,
+        source: 'SERVER_CLI',
+      }),
+    });
+
+    // 4. Repeated execution is rejected cleanly
+    const repeatCode = await runBootstrapOrgAdminCli(
+      ['--execute', `--confirm=${CONFIRM_PHRASE}`],
+      {
+        adminService: h.adminService,
+        log: (l) => logs.push(l),
+        error: (e) => errs.push(e),
+        env: {},
+      },
+    );
+    expect(repeatCode).toBe(1);
+    expect(h.getAuditLogs()).toHaveLength(1);
+  });
+
+  it('rolls back OrgStaff update if AuditLog insertion fails inside the transaction', async () => {
+    const h = makeCliHarness({ failAuditLog: true });
+
+    await expect(
+      h.adminService.bootstrapOrganizationAdminFromCli(
+        ORG_ID,
+        {
+          userId: TARGET_USER_ID,
+          membershipId: MEMBERSHIP_ID,
+          reason: 'Rollback verification test',
+        },
+        'vps-cli-bootstrap',
+      ),
+    ).rejects.toThrow('Simulated AuditLog write failure');
+
+    expect(h.getStaff()[0].role).toBe(UserRole.ORG_STAFF);
+    expect(h.getAuditLogs()).toHaveLength(0);
+  });
+
+  it('rejects wrong organization, inactive membership, or invalid UUID arguments in CLI', async () => {
+    const h = makeCliHarness();
+    const errs: string[] = [];
+
+    const badOrgCode = await runBootstrapOrgAdminCli(
+      ['--execute', `--confirm=${CONFIRM_PHRASE}`, '--organization-id=dddddddd-dddd-4ddd-8ddd-dddddddddddd'],
+      { adminService: h.adminService, log: () => {}, error: (e) => errs.push(e), env: {} },
+    );
+    expect(badOrgCode).toBe(1);
+
+    h.getStaff()[0].deletedAt = new Date();
+    const inactiveCode = await runBootstrapOrgAdminCli(
+      ['--execute', `--confirm=${CONFIRM_PHRASE}`],
+      { adminService: h.adminService, log: () => {}, error: (e) => errs.push(e), env: {} },
+    );
+    expect(inactiveCode).toBe(1);
+
+    const badUuidCode = await runBootstrapOrgAdminCli(
+      ['--organization-id=not-a-uuid'],
+      { adminService: h.adminService, log: () => {}, error: (e) => errs.push(e), env: {} },
+    );
+    expect(badUuidCode).toBe(2);
+    expect(h.getAuditLogs()).toHaveLength(0);
   });
 });

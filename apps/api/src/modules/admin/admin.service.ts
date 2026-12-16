@@ -512,6 +512,92 @@ export class AdminService {
     });
   }
 
+  async inspectOrganizationAdminBootstrap(
+    organizationId: string,
+    userId: string,
+    membershipId: string,
+  ) {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { id: true, name: true, status: true, deletedAt: true },
+    });
+    if (!org || org.deletedAt) {
+      return {
+        eligible: false,
+        ineligibleReason: 'Organization not found.',
+        organization: null,
+        activeAdminCount: null,
+        membership: null,
+      };
+    }
+
+    const activeAdminCount = await this.prisma.orgStaff.count({
+      where: {
+        organizationId,
+        role: UserRole.ADMIN,
+        deletedAt: null,
+      },
+    });
+
+    const membership = await this.prisma.orgStaff.findFirst({
+      where: {
+        id: membershipId,
+        organizationId,
+        userId,
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        userId: true,
+        organizationId: true,
+        role: true,
+        permissions: true,
+        retailBranchId: true,
+        user: {
+          select: {
+            id: true,
+            email: true,
+            accountStatus: true,
+          },
+        },
+      },
+    });
+
+    let ineligibleReason: string | null = null;
+    if (activeAdminCount > 0) {
+      ineligibleReason = 'Organization already has an active ADMIN membership.';
+    } else if (!membership) {
+      ineligibleReason =
+        'Active organization membership not found for the specified user and organization.';
+    } else if (membership.user.accountStatus === AccountStatus.DEACTIVATED) {
+      ineligibleReason = 'Cannot bootstrap ADMIN for a deactivated user account.';
+    } else if (membership.role !== UserRole.ORG_STAFF) {
+      ineligibleReason = `Only ORG_STAFF memberships can be bootstrapped to ADMIN (current role: ${membership.role}).`;
+    }
+
+    return {
+      eligible: ineligibleReason === null,
+      ineligibleReason,
+      organization: org,
+      activeAdminCount,
+      membership,
+    };
+  }
+
+  async bootstrapOrganizationAdminFromCli(
+    organizationId: string,
+    dto: BootstrapOrganizationAdminDto,
+    cliActorId = 'vps-cli-bootstrap',
+  ) {
+    const actorId = cliActorId.trim() || 'vps-cli-bootstrap';
+    return this.executeOrganizationAdminBootstrap(organizationId, dto, {
+      actorId,
+      actorType: ActorType.SYSTEM,
+      ipAddress: null,
+      source: 'SERVER_CLI',
+    });
+  }
+
   async bootstrapOrganizationAdmin(
     organizationId: string,
     dto: BootstrapOrganizationAdminDto,
@@ -526,6 +612,24 @@ export class AdminService {
       throw new ForbiddenException('Self-promotion is not permitted.');
     }
 
+    return this.executeOrganizationAdminBootstrap(organizationId, dto, {
+      actorId: operator.userId,
+      actorType: ActorType.USER,
+      ipAddress: operator.ipAddress ?? null,
+      source: 'HTTP_SUPER_ADMIN',
+    });
+  }
+
+  private async executeOrganizationAdminBootstrap(
+    organizationId: string,
+    dto: BootstrapOrganizationAdminDto,
+    auditActor: {
+      actorId: string;
+      actorType: ActorType;
+      ipAddress: string | null;
+      source: 'HTTP_SUPER_ADMIN' | 'SERVER_CLI';
+    },
+  ) {
     const reason = dto.reason.trim();
     if (reason.length < 10) {
       throw new BadRequestException(
@@ -617,12 +721,12 @@ export class AdminService {
 
       const auditLog = await tx.auditLog.create({
         data: {
-          actorId: operator.userId,
-          actorType: ActorType.USER,
+          actorId: auditActor.actorId,
+          actorType: auditActor.actorType,
           action: 'admin.organization.admin_bootstrapped',
           resourceType: 'OrgStaff',
           resourceId: membership.id,
-          ipAddress: operator.ipAddress ?? null,
+          ipAddress: auditActor.ipAddress,
           changes: {
             organizationId,
             targetUserId: dto.userId,
@@ -630,6 +734,7 @@ export class AdminService {
             previousRole,
             newRole: UserRole.ADMIN,
             reason,
+            source: auditActor.source,
             bootstrappedAt: now.toISOString(),
           },
         },

@@ -1,50 +1,36 @@
 # One-Time Organization ADMIN Bootstrap Runbook
 
-This runbook documents the manual, one-time execution of `scripts/production/bootstrap-organization-admin.sh` to promote `shikharshaurya.01@gmail.com` (`c921ebfb-7a57-496c-ac7b-3a68c176ff98`) from `ORG_STAFF` to `ADMIN` in `Jesmond Demo Retail Store` (`14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb`) via the authenticated `SUPER_ADMIN` API endpoint.
+This runbook documents the manual, one-time execution of `scripts/production/bootstrap-organization-admin.sh` to promote `shikharshaurya.01@gmail.com` (`c921ebfb-7a57-496c-ac7b-3a68c176ff98`) from `ORG_STAFF` to `ADMIN` in `Jesmond Demo Retail Store` (`14f9a57a-a209-4e8e-b4f6-4ed86d5f86fb`) via the server-side `AdminService` CLI inside `jesmond-api` (**no manual Bearer JWT required**).
 
-> **One-Time Operation:** `POST /api/v1/admin/organizations/:organizationId/bootstrap-admin` succeeds **only** when the organization has zero active `ADMIN` memberships. Any repeat call returns `409 Conflict`. This script never runs automatically during startup, deployment, Docker builds, migrations, or CI.
+> **One-Time Operation:** Both the server-side CLI (`bootstrap-org-admin.cli.js`) and `POST /api/v1/admin/organizations/:organizationId/bootstrap-admin` succeed **only** when the organization has zero active `ADMIN` memberships. Any repeat call fails with conflict (`409` / exit `1`). This script never runs automatically during startup, deployment, Docker builds, migrations, or CI.
 
 ---
 
 ## 1. Prerequisites
-- The API image containing `POST /api/v1/admin/organizations/:organizationId/bootstrap-admin` must be deployed and healthy.
-- An authenticated **platform `SUPER_ADMIN`** (`UserRole.SUPER_ADMIN`) JWT access token.
-- The operator account must **not** be the target user (`c883d2d9-5fc4-4482-abfe-23c8b57c46d4`); self-promotion is blocked (`403`).
+- SSH/Docker administration access on the production VPS (`/var/www/jesmond`).
+- The `jesmond-api` container must be running an image built with `apps/api/dist/modules/admin/bootstrap-org-admin.cli.js`.
+- No `SUPER_ADMIN_TOKEN` or Bearer JWT is required; authorization is enforced via VPS/container access plus explicit confirmation phrase `BOOTSTRAP-ADMIN-14F9A57A`.
 
-## 2. Transfer Script to the VPS
+## 2. Dry-Run Command (Default)
 ```bash
-scp scripts/production/bootstrap-organization-admin.sh <operator>@<vps-host>:/var/www/jesmond/scripts/production/
-ssh <operator>@<vps-host> "chmod +x /var/www/jesmond/scripts/production/bootstrap-organization-admin.sh"
+bash /var/www/jesmond/scripts/production/bootstrap-organization-admin.sh --dry-run
 ```
+Performs read-only PostgreSQL preflight checks (`OrgStaff` role = `ORG_STAFF`, active `ADMIN` count = `0`) and runs the server-side CLI in `--dry-run` mode inside `jesmond-api` without modifying any database records.
 
-## 3. Configure API Base URL & Token Securely
-Do **not** commit or store tokens on disk. Supply the token via environment variable for the single command invocation or enter it at the hidden interactive prompt:
+## 3. Actual Execution Command
 ```bash
-export API_BASE_URL="https://api.jesmond.com.au" # or http://127.0.0.1:3301 directly on the VPS
-read -rsp "SUPER_ADMIN_TOKEN: " SUPER_ADMIN_TOKEN
-export SUPER_ADMIN_TOKEN
-echo
+bash /var/www/jesmond/scripts/production/bootstrap-organization-admin.sh --execute
 ```
+Enter confirmation phrase `BOOTSTRAP-ADMIN-14F9A57A` when prompted. The script runs read-only preflight checks, executes `AdminService.bootstrapOrganizationAdminFromCli` atomically inside `jesmond-api`, and verifies both `OrgStaff` and `AuditLog` (`admin.organization.admin_bootstrapped`, `actorType = SYSTEM`, `source = SERVER_CLI`).
 
-## 4. Dry-Run Command (Default)
-```bash
-/var/www/jesmond/scripts/production/bootstrap-organization-admin.sh --dry-run
-```
-Performs read-only preflight checks (`OrgStaff` role = `ORG_STAFF`, active `ADMIN` count = `0`) and prints the target details and JSON payload without sending the `POST` request.
-
-## 5. Actual Execution Command
-```bash
-/var/www/jesmond/scripts/production/bootstrap-organization-admin.sh --execute
-```
-Enter confirmation phrase `BOOTSTRAP-ADMIN-14F9A57A` when prompted.
-
-## 6. Expected Responses
-- **Success (`201 Created`):**
-  Returns `{ "membership": { "id": "c921ebfb-7a57-496c-ac7b-3a68c176ff98", "role": "ADMIN", ... }, "auditLogId": "..." }`.
-- **Failure cases:**
-  - `403 Forbidden`: Caller is not `SUPER_ADMIN` or attempted self-promotion.
-  - `404 Not Found`: Organization or active `OrgStaff` membership not found/mismatched.
-  - `409 Conflict`: Organization already has an active `ADMIN` membership.
+## 4. Expected Outcomes
+- **Success (exit `0`):**
+  Prints `[CLI] Promoted membership c921ebfb-7a57-496c-ac7b-3a68c176ff98 to ADMIN`, `[CLI] AuditLog ID: ...`, and `SUCCESS: Organization ADMIN bootstrap completed and verified.`
+- **Failure cases (non-zero exit):**
+  - Missing `docker`, `.env.production`, or `docker-compose.production.yml` (fails closed).
+  - Confirmation phrase mismatch (`Aborted: confirmation phrase did not match.`).
+  - Organization already has an active `ADMIN` membership (`ConflictException`).
+  - Organization or active `OrgStaff` membership not found/mismatched (`NotFoundException`).
 
 ## 7. Manual Read-Only Verification (`OrgStaff` & `AuditLog`)
 ```bash
