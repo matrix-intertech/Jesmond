@@ -88,20 +88,22 @@ export class EmployeesService {
           },
         });
 
-        if (!requesterStaff)
+        if (!requesterStaff || requesterStaff.deletedAt) {
           throw new ForbiddenException('Requester not found');
+        }
 
-        const hasAdminPower =
-          requesterStaff.role === UserRole.ADMIN ||
-          Boolean(requesterStaff.permissions?.includes('*'));
+        const isActiveOrgAdmin = requesterStaff.role === UserRole.ADMIN;
+        const hasWildcardPerm = Boolean(
+          requesterStaff.permissions?.includes('*'),
+        );
 
-        if (!hasAdminPower) {
+        if (!isActiveOrgAdmin) {
           if (role && role === 'ADMIN') {
             throw new ForbiddenException(
               'Only ADMIN can create ADMIN employees',
             );
           }
-          if (data.permissions && data.permissions.length > 0) {
+          if (!hasWildcardPerm && data.permissions && data.permissions.length > 0) {
             const requesterPerms = requesterStaff.permissions || [];
             const unauthorizedChanges = data.permissions.some(
               (p: string) => !requesterPerms.includes(p),
@@ -116,6 +118,13 @@ export class EmployeesService {
 
         finalRole = role === 'ADMIN' ? UserRole.ADMIN : UserRole.ORG_STAFF;
         finalPermissions = data.permissions || [];
+      }
+
+      if (
+        finalRole === UserRole.ADMIN &&
+        typeof (tx as any).$queryRaw === 'function'
+      ) {
+        await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`;
       }
 
       const orgStaff = await tx.orgStaff.create({
@@ -266,20 +275,23 @@ export class EmployeesService {
           },
         });
 
-        const hasAdminPower = Boolean(
-          requesterStaff &&
-          (requesterStaff.role === UserRole.ADMIN ||
-            requesterStaff.permissions?.includes('*')),
+        if (!requesterStaff || requesterStaff.deletedAt) {
+          throw new ForbiddenException('Requester not found');
+        }
+
+        const isActiveOrgAdmin = requesterStaff.role === UserRole.ADMIN;
+        const hasWildcardPerm = Boolean(
+          requesterStaff.permissions?.includes('*'),
         );
 
-        if (!hasAdminPower) {
+        if (!isActiveOrgAdmin) {
           if (role !== undefined && role !== employee.role) {
             throw new ForbiddenException(
               'Only ADMIN can modify employee roles',
             );
           }
-          if (permissions !== undefined) {
-            const requesterPerms = requesterStaff?.permissions || [];
+          if (!hasWildcardPerm && permissions !== undefined) {
+            const requesterPerms = requesterStaff.permissions || [];
             const addedPerms = permissions.filter(
               (p: string) => !employee.permissions.includes(p),
             );
@@ -299,6 +311,14 @@ export class EmployeesService {
 
         if (role !== undefined) finalRole = role;
         if (permissions !== undefined) finalPermissions = permissions;
+      }
+
+      if (
+        finalRole === UserRole.ADMIN &&
+        employee.role !== UserRole.ADMIN &&
+        typeof (tx as any).$queryRaw === 'function'
+      ) {
+        await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`;
       }
 
       // Update OrgStaff

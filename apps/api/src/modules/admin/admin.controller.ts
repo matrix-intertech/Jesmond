@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Param,
+  ParseUUIDPipe,
   Body,
   Query,
   UseGuards,
@@ -10,6 +11,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { AdminService } from './admin.service';
+import { BootstrapOrganizationAdminDto } from './dto/bootstrap-org-admin.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -96,5 +98,23 @@ export class AdminController {
   @Post('users/:id/enable')
   async enableUser(@Param('id') id: string, @Request() req: any) {
     return this.adminService.enableUser(id, req.user.id);
+  }
+
+  @Post('organizations/:organizationId/bootstrap-admin')
+  @Roles(UserRole.SUPER_ADMIN)
+  async bootstrapOrganizationAdmin(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Body() dto: BootstrapOrganizationAdminDto,
+    @Request() req: any,
+  ) {
+    return this.adminService.bootstrapOrganizationAdmin(
+      organizationId,
+      dto,
+      {
+        userId: req.user.id,
+        role: req.user.role,
+        ipAddress: req.ip,
+      },
+    );
   }
 }

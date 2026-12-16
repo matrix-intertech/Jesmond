@@ -2,11 +2,13 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ApplicationsService } from '../applications/applications.service';
-import { AccountStatus, OrgStatus, UserRole } from '@prisma/client';
+import { AccountStatus, ActorType, OrgStatus, UserRole } from '@prisma/client';
+import { BootstrapOrganizationAdminDto } from './dto/bootstrap-org-admin.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PropertyWhatsAppService } from '../properties/core/property-whatsapp.service';
 import { PropertyEmailService } from '../properties/core/property-email.service';
@@ -507,6 +509,136 @@ export class AdminService {
       }
 
       return updatedUser;
+    });
+  }
+
+  async bootstrapOrganizationAdmin(
+    organizationId: string,
+    dto: BootstrapOrganizationAdminDto,
+    operator: { userId: string; role?: UserRole | string; ipAddress?: string },
+  ) {
+    if (!operator?.userId || operator.role !== UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException(
+        'SUPER_ADMIN authorization is required to bootstrap an organization ADMIN.',
+      );
+    }
+    if (operator.userId === dto.userId) {
+      throw new ForbiddenException('Self-promotion is not permitted.');
+    }
+
+    const reason = dto.reason.trim();
+    if (reason.length < 10) {
+      throw new BadRequestException(
+        'A descriptive reason (at least 10 characters) is required.',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "OrgStaff" WHERE "organizationId" = ${organizationId} ORDER BY id FOR UPDATE`;
+      }
+
+      const org = await tx.organization.findUnique({
+        where: { id: organizationId },
+        select: { id: true, name: true, status: true, deletedAt: true },
+      });
+      if (!org || org.deletedAt) {
+        throw new NotFoundException('Organization not found.');
+      }
+
+      const existingAdminCount = await tx.orgStaff.count({
+        where: {
+          organizationId,
+          role: UserRole.ADMIN,
+          deletedAt: null,
+        },
+      });
+      if (existingAdminCount > 0) {
+        throw new ConflictException(
+          'Organization already has an active ADMIN membership.',
+        );
+      }
+
+      const membership = await tx.orgStaff.findFirst({
+        where: {
+          id: dto.membershipId,
+          organizationId,
+          userId: dto.userId,
+          deletedAt: null,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              accountStatus: true,
+            },
+          },
+        },
+      });
+
+      if (!membership) {
+        throw new NotFoundException(
+          'Active organization membership not found for the specified user and organization.',
+        );
+      }
+      if (membership.user.accountStatus === AccountStatus.DEACTIVATED) {
+        throw new BadRequestException(
+          'Cannot bootstrap ADMIN for a deactivated user account.',
+        );
+      }
+      if (membership.role === UserRole.ADMIN) {
+        throw new ConflictException(
+          'Target membership already has ADMIN role.',
+        );
+      }
+      if (membership.role !== UserRole.ORG_STAFF) {
+        throw new BadRequestException(
+          `Only ORG_STAFF memberships can be bootstrapped to ADMIN (current role: ${membership.role}).`,
+        );
+      }
+
+      const now = new Date();
+      const previousRole = membership.role;
+      const updated = await tx.orgStaff.update({
+        where: { id: membership.id },
+        data: { role: UserRole.ADMIN },
+        select: {
+          id: true,
+          userId: true,
+          organizationId: true,
+          role: true,
+          permissions: true,
+          retailBranchId: true,
+          updatedAt: true,
+        },
+      });
+
+      const auditLog = await tx.auditLog.create({
+        data: {
+          actorId: operator.userId,
+          actorType: ActorType.USER,
+          action: 'admin.organization.admin_bootstrapped',
+          resourceType: 'OrgStaff',
+          resourceId: membership.id,
+          ipAddress: operator.ipAddress ?? null,
+          changes: {
+            organizationId,
+            targetUserId: dto.userId,
+            membershipId: membership.id,
+            previousRole,
+            newRole: UserRole.ADMIN,
+            reason,
+            bootstrappedAt: now.toISOString(),
+          },
+        },
+      });
+
+      return {
+        membership: updated,
+        auditLogId: auditLog.id,
+      };
     });
   }
 }

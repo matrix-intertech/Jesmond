@@ -2079,6 +2079,12 @@ export class AppointmentsService {
               1,
             );
           }
+          if (
+            existingStaff.role === UserRole.ADMIN &&
+            typeof (tx as any).$queryRaw === 'function'
+          ) {
+            await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`;
+          }
           // Re-activate the soft-deleted record
           const reactivated = await tx.orgStaff.update({
             where: { id: existingStaff.id },
