@@ -7,7 +7,7 @@ import { AlertCircle, CheckCircle2, ShieldAlert } from "lucide-react";
 import { getApiUrl } from "@/utils/api";
 import {
   buildAuthHeaders,
-  getDashboardRouteForUser,
+  getHostAwareDashboardRouteForUser,
   restoreUserSession,
 } from "@/utils/auth";
 
@@ -71,7 +71,7 @@ export function BuyerPortalGuard({ children }: BuyerPortalGuardProps) {
 
       const usr = session.user;
       if (usr.role !== "ORG_STAFF" || !usr.organizationId) {
-        router.replace(getDashboardRouteForUser(usr));
+        router.replace(getHostAwareDashboardRouteForUser(usr));
         return;
       }
 

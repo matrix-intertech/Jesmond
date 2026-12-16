@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import DashboardShell from '@/components/layout/DashboardShell';
 import ProfileCompletionBanner from '@/components/ui/ProfileCompletionBanner';
-import { restoreUserSession, clearAuth, User, getDashboardRouteForUser } from '@/utils/auth';
+import { restoreUserSession, clearAuth, User, getHostAwareDashboardRouteForUser } from '@/utils/auth';
 import { AlertCircle, RefreshCw, LogOut } from 'lucide-react';
 
 export default function StudentLayoutClient({ children }: { children: React.ReactNode }) {
@@ -34,7 +34,7 @@ export default function StudentLayoutClient({ children }: { children: React.Reac
 
     if (result.status === 'ok' && result.user) {
       if (result.user.role !== 'STUDENT') {
-        const dest = getDashboardRouteForUser(result.user);
+        const dest = getHostAwareDashboardRouteForUser(result.user);
         if (typeof window !== 'undefined' && window.location.pathname === dest) {
           setError('This portal is only accessible to customer accounts.');
           setIsRetrying(false);

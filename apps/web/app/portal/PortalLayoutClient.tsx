@@ -10,7 +10,7 @@ import {
   clearAuth,
   subscribeToSharedSessionRevalidation,
   User,
-  getDashboardRouteForUser,
+  getHostAwareDashboardRouteForUser,
 } from "@/utils/auth";
 import { logoutBusinessSession } from "@/utils/sso";
 import { AlertCircle, RefreshCw, LogOut } from "lucide-react";
@@ -34,7 +34,7 @@ export default function PortalLayoutClient({
       if (isBiz) {
         router.replace("/business/onboarding");
       } else {
-        router.replace(getDashboardRouteForUser(usr));
+        router.replace(getHostAwareDashboardRouteForUser(usr));
       }
       return false;
     }
@@ -110,7 +110,7 @@ export default function PortalLayoutClient({
       pathname.startsWith("/portal/leads") ||
       pathname.startsWith("/portal/agency");
 
-    const targetDashboard = getDashboardRouteForUser(usr);
+    const targetDashboard = getHostAwareDashboardRouteForUser(usr);
 
     if (
       (isAppointmentBusiness || isVehicleRentalBusiness) &&

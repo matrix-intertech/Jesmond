@@ -849,6 +849,7 @@ const navConfig: NavItem[] = [
     ),
     roles: ["ORG_STAFF"],
     orgTypes: ["RETAIL"],
+    businessCategories: ["RETAIL"],
   },
   {
     requiredCapabilities: ["ORDERS"],
@@ -874,6 +875,7 @@ const navConfig: NavItem[] = [
     ),
     roles: ["ORG_STAFF", "ADMIN"],
     orgTypes: ["RETAIL"],
+    businessCategories: ["RETAIL"],
     requiredPermissions: ["ORDERS_VIEW"],
   },
   {
@@ -896,6 +898,7 @@ const navConfig: NavItem[] = [
     ),
     roles: ["ORG_STAFF", "ADMIN"],
     orgTypes: ["RETAIL"],
+    businessCategories: ["RETAIL"],
     requiredPermissions: ["ORDERS_VIEW"],
   },
   {
@@ -943,7 +946,8 @@ const navConfig: NavItem[] = [
       </svg>
     ),
     roles: ["ORG_STAFF"],
-    orgTypes: ["PROVIDER"],
+    orgTypes: ["RETAIL", "PROVIDER"],
+    businessCategories: ["FOOD"],
   },
   {
     requiredCapabilities: ["ORDERS"],
@@ -968,7 +972,8 @@ const navConfig: NavItem[] = [
       </svg>
     ),
     roles: ["ORG_STAFF"],
-    orgTypes: ["PROVIDER"],
+    orgTypes: ["RETAIL", "PROVIDER"],
+    businessCategories: ["FOOD"],
   },
   // Student navigation
   {

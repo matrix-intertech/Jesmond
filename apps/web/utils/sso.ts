@@ -12,6 +12,7 @@ import {
   getSelectedOrganizationId,
   setSelectedOrganizationId,
   getDashboardRouteForUser,
+  getHostAwareDashboardRouteForUser,
   isAuthorizedRouteForUser,
   syncSelectedOrganizationSession,
   revokeSharedSession,
@@ -384,7 +385,7 @@ export function resolveBusinessAuthDestination(
     if (user.role === 'ORG_STAFF' && (user.orgType || user.businessCategory)) {
       return {
         action: 'redirect',
-        destination: getDashboardRouteForUser(user),
+        destination: getHostAwareDashboardRouteForUser(user),
         user,
       };
     }
@@ -411,7 +412,7 @@ export function resolveBusinessAuthDestination(
 
   return {
     action: 'redirect',
-    destination: getDashboardRouteForUser(resolvedUser),
+    destination: getHostAwareDashboardRouteForUser(resolvedUser),
     user: resolvedUser,
   };
 }

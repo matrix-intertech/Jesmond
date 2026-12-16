@@ -758,6 +758,43 @@ export const getDashboardRouteForUser = (user: Partial<User> | null | undefined)
   }
 };
 
+export const resolvePortalRouteForHost = (
+  route: string,
+  businessHost: boolean = isBusinessHost(),
+): string => {
+  if (businessHost || !route) return route;
+
+  if (route === '/accommodation' || route.startsWith('/accommodation/')) {
+    return route.replace(/^\/accommodation/, '/portal');
+  }
+  if (route === '/retail' || route.startsWith('/retail/')) {
+    return route.replace(/^\/retail/, '/portal/retail');
+  }
+  if (route === '/vendor' || route.startsWith('/vendor/')) {
+    return route.replace(/^\/vendor/, '/portal/vendor');
+  }
+  if (route === '/buyer' || route.startsWith('/buyer/')) {
+    return route.replace(/^\/buyer/, '/portal/buyer');
+  }
+  if (route === '/food') {
+    return '/portal/business/orders';
+  }
+  if (route === '/mechanics' || route === '/services' || route === '/rentals') {
+    return '/portal/business/appointments';
+  }
+  if (route === '/onboarding') {
+    return '/business/onboarding';
+  }
+  return route;
+};
+
+export const getHostAwareDashboardRouteForUser = (
+  user: Partial<User> | null | undefined,
+  businessHost: boolean = isBusinessHost(),
+): string => {
+  return resolvePortalRouteForHost(getDashboardRouteForUser(user), businessHost);
+};
+
 /**
  * Resolves the full destination URL (including business subdomain when on the
  * public/student host) for Dashboard entry points such as GlobalNav.
@@ -945,7 +982,7 @@ export const isAuthorizedRouteForUser = (
 
     // Commercial retail routes
     if (route.startsWith('/portal/retail')) {
-      if (category === 'SERVICES' || category === 'MECHANICS') return false;
+      if (category === 'SERVICES' || category === 'MECHANICS' || category === 'FOOD') return false;
       if (user.hasVendorAccount && user.hasRetailBranches === false) return false;
       return orgType === 'RETAIL' || category === 'RETAIL';
     }
@@ -970,7 +1007,7 @@ export const isAuthorizedRouteForUser = (
       route.startsWith('/portal/business/orders') ||
       route.startsWith('/portal/business/menu')
     ) {
-      return category === 'FOOD' || orgType === 'RETAIL';
+      return category === 'FOOD';
     }
 
     // Accommodation provider routes

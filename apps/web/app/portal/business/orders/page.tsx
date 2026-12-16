@@ -1,8 +1,8 @@
 "use client";
-import { getApiUrl } from '@/utils/api';
+import { buildApiEndpointUrl } from '@/utils/api';
 
 import { useState, useEffect } from "react";
-import { getAccessToken, getCurrentUser, getDashboardRouteForUser } from "@/utils/auth";
+import { buildAuthHeaders, getCurrentUser, getHostAwareDashboardRouteForUser } from "@/utils/auth";
 import { canUseBusinessCapability } from "@/utils/capabilities";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -27,8 +27,16 @@ export default function BusinessFoodOrdersPage() {
 
   useEffect(() => {
     const user = getCurrentUser();
-    if (user && !canUseBusinessCapability(user.businessCategory as any, 'ORDERS')) {
-      router.replace(getDashboardRouteForUser(user));
+    if (!user) {
+      router.replace('/login');
+      return;
+    }
+    if (
+      user.role !== 'ORG_STAFF' ||
+      (user.businessCategory || '').toUpperCase() !== 'FOOD' ||
+      !canUseBusinessCapability(user.businessCategory as any, 'ORDERS')
+    ) {
+      router.replace(getHostAwareDashboardRouteForUser(user));
       return;
     }
     
@@ -44,12 +52,13 @@ export default function BusinessFoodOrdersPage() {
   const fetchOrders = async (showLoading = true) => {
     if (showLoading) setLoading(true);
     try {
-      const url = new URL(`${getApiUrl()}/api/v1/food/business/orders`);
-      if (statusFilter) url.searchParams.append('status', statusFilter);
-      url.searchParams.append('limit', '50'); // Ensure we fetch enough to group
+      const requestUrl = buildApiEndpointUrl('/api/v1/food/business/orders', {
+        status: statusFilter || undefined,
+        limit: 50,
+      });
 
-      const res = await fetch(url.toString(), {
-        headers: { Authorization: `Bearer ${getAccessToken()}` }
+      const res = await fetch(requestUrl, {
+        headers: buildAuthHeaders(),
       });
       if (res.ok) {
         const json = await res.json();

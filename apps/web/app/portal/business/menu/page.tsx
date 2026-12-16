@@ -3,7 +3,8 @@ import { getApiUrl } from '@/utils/api';
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { getAccessToken, clearAuth, buildAuthHeaders, hasBrowserAuth } from "@/utils/auth";
+import { getAccessToken, clearAuth, buildAuthHeaders, hasBrowserAuth, getCurrentUser, getHostAwareDashboardRouteForUser } from "@/utils/auth";
+import { canUseBusinessCapability } from "@/utils/capabilities";
 import PageHeader from "@/components/ui/PageHeader";
 
 interface FoodMenuItem {
@@ -120,6 +121,19 @@ export default function MenuManagementPage() {
   };
 
   useEffect(() => {
+    const user = getCurrentUser();
+    if (!user) {
+      router.replace('/login');
+      return;
+    }
+    if (
+      user.role !== 'ORG_STAFF' ||
+      (user.businessCategory || '').toUpperCase() !== 'FOOD' ||
+      !canUseBusinessCapability(user.businessCategory as any, 'MENU')
+    ) {
+      router.replace(getHostAwareDashboardRouteForUser(user));
+      return;
+    }
     fetchBranches();
     fetchMenus();
   }, []);

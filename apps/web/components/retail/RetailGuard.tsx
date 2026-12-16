@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getCurrentUser, isAuthenticated, getDashboardRouteForUser, restoreUserSession } from "@/utils/auth";
+import { getCurrentUser, isAuthenticated, getHostAwareDashboardRouteForUser, restoreUserSession } from "@/utils/auth";
 import { Loader2 } from "lucide-react";
 
 export type RetailPermission =
@@ -104,7 +104,7 @@ export default function RetailGuard({
       const userCat = (user.businessCategory || "").toUpperCase();
       const isRetailOrg = user.orgType === "RETAIL" || userCat === "RETAIL";
       if (!isRetailOrg) {
-        router.replace(getDashboardRouteForUser(user));
+        router.replace(getHostAwareDashboardRouteForUser(user));
         return;
       }
 
@@ -130,7 +130,7 @@ export default function RetailGuard({
         currentPath.startsWith("/portal/retail/employees");
 
       if (isNonRetailCommerceCategory && isCommerceOnlyRoute) {
-        router.replace(getDashboardRouteForUser(user));
+        router.replace(getHostAwareDashboardRouteForUser(user));
         return;
       }
 

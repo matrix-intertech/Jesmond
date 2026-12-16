@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import DashboardShell from '@/components/layout/DashboardShell';
-import { restoreUserSession, clearAuth, subscribeToSharedSessionRevalidation, User, getDashboardRouteForUser } from '@/utils/auth';
+import { restoreUserSession, clearAuth, subscribeToSharedSessionRevalidation, User, getHostAwareDashboardRouteForUser } from '@/utils/auth';
 import { logoutBusinessSession } from '@/utils/sso';
 import { AlertCircle, RefreshCw, LogOut } from 'lucide-react';
 
@@ -35,7 +35,7 @@ export default function AdminLayoutClient({ children }: { children: React.ReactN
     if (result.status === 'ok' && result.user) {
       const allowed = ['ADMIN', 'SUPER_ADMIN'];
       if (!allowed.includes(result.user.role)) {
-        router.replace(getDashboardRouteForUser(result.user));
+        router.replace(getHostAwareDashboardRouteForUser(result.user));
         return;
       }
       setUser(result.user);

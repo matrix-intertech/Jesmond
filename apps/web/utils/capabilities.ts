@@ -21,7 +21,11 @@ export const CategoryCapabilities: Record<string, BusinessCapability[]> = {
     'TAKEAWAY',
     'POS',
   ],
-  FOOD: [], // Food commerce is not implemented in this phase
+  FOOD: [
+    'MENU',
+    'MENU_ITEMS',
+    'ORDERS',
+  ],
   MECHANICS: [
     'APPOINTMENTS',
     'APPOINTMENT_SERVICES',

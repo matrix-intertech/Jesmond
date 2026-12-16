@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  getDashboardRouteForUser,
+  getHostAwareDashboardRouteForUser,
   isBusinessHost,
   restoreUserSession,
 } from "@/utils/auth";
@@ -51,7 +51,7 @@ export default function VendorPortalGuard({
       }
       if (res.status === "ok" && res.user) {
         if (res.user.role !== "ORG_STAFF" || !res.user.hasVendorAccount) {
-          router.replace(getDashboardRouteForUser(res.user));
+          router.replace(getHostAwareDashboardRouteForUser(res.user));
           return;
         }
         if (!hasVendorPermissionClient(res.user, requiredPermission)) {

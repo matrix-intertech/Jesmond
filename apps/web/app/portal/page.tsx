@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { getAccessToken, clearAuth, User, getCurrentUser, getDashboardRouteForUser, getDashboardHeading, buildAuthHeaders, hasBrowserAuth } from '@/utils/auth';
+import { getAccessToken, clearAuth, User, getCurrentUser, getHostAwareDashboardRouteForUser, getDashboardHeading, buildAuthHeaders, hasBrowserAuth } from '@/utils/auth';
 import { getApiUrl, handleApiError } from '@/utils/api';
 import PageHeader from '@/components/ui/PageHeader';
 import StatCard from '@/components/ui/StatCard';
@@ -36,7 +36,7 @@ export default function ProviderPortalPage() {
       if (!hasBrowserAuth()) return;
       if (currentUser) {
         setUser(currentUser);
-        const targetRoute = getDashboardRouteForUser(currentUser);
+        const targetRoute = getHostAwareDashboardRouteForUser(currentUser);
         if (targetRoute !== '/portal' && targetRoute !== '/accommodation') {
           router.replace(targetRoute);
           return;

@@ -9,6 +9,25 @@ export function getApiUrl(): string {
   return process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || '';
 }
 
+export function buildApiEndpointUrl(
+  path: string,
+  params?: Record<string, string | number | boolean | undefined | null>,
+  baseUrl: string = getApiUrl(),
+): string {
+  const normalizedBase = baseUrl ? baseUrl.replace(/\/+$/, '') : '';
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const search = new URLSearchParams();
+  if (params) {
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') {
+        search.set(key, String(value));
+      }
+    }
+  }
+  const query = search.toString();
+  return `${normalizedBase}${normalizedPath}${query ? `?${query}` : ''}`;
+}
+
 export async function handleApiError(
   response: Response,
   onAuthError?: () => void,

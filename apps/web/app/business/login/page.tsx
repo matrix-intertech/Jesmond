@@ -7,7 +7,7 @@ import Link from 'next/link';
 import {
   setAccessToken,
   setCurrentUser,
-  getDashboardRouteForUser,
+  getHostAwareDashboardRouteForUser,
   isAuthorizedRouteForUser,
   establishSharedSession,
   restoreUserSession,
@@ -84,7 +84,7 @@ function BusinessLoginContent() {
     if (returnUrl && isAuthorizedRouteForUser(updatedUser, returnUrl)) {
       router.push(returnUrl);
     } else {
-      router.push(getDashboardRouteForUser(updatedUser));
+      router.push(getHostAwareDashboardRouteForUser(updatedUser));
     }
   };
 
