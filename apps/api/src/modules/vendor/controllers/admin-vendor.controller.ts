@@ -2,13 +2,17 @@ import {
   Body,
   Controller,
   Get,
+  Optional,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Request,
   UseGuards,
 } from '@nestjs/common';
 import { UserRole, VendorAccountStatus } from '@prisma/client';
+import { AdminService } from '../../admin/admin.service';
+import { ListAdminBusinessesDto } from '../../admin/dto/list-admin-businesses.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
@@ -31,6 +35,7 @@ export class AdminVendorController {
   constructor(
     private readonly onboardingService: VendorOnboardingService,
     private readonly verificationService: VendorVerificationService,
+    @Optional() private readonly adminService?: AdminService,
   ) {}
 
   @Get()
@@ -38,7 +43,15 @@ export class AdminVendorController {
     @Query('status') status?: VendorAccountStatus,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query() query?: ListAdminBusinessesDto,
   ) {
+    if (this.adminService) {
+      return this.adminService.listVendors({
+        ...(query ?? {}),
+        ...(status ? { status } : {}),
+      });
+    }
+
     const parsedPage = page !== undefined ? Number.parseInt(page, 10) : 1;
     const parsedLimit = limit !== undefined ? Number.parseInt(limit, 10) : 20;
     const safePage =
@@ -56,7 +69,16 @@ export class AdminVendorController {
   }
 
   @Get(':id')
-  async getVendor(@Param('id') id: string) {
+  async getVendor(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Request() req?: any,
+  ) {
+    if (this.adminService) {
+      return this.adminService.getVendorDetails(id, {
+        role: req?.user?.role,
+        permissions: req?.user?.permissions,
+      });
+    }
     return this.onboardingService.adminGetVendor(id);
   }
 

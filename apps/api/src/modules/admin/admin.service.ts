@@ -7,8 +7,16 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ApplicationsService } from '../applications/applications.service';
-import { AccountStatus, ActorType, OrgStatus, UserRole } from '@prisma/client';
+import {
+  AbnExemptionStatus,
+  AccountStatus,
+  ActorType,
+  BusinessVerificationStatus,
+  OrgStatus,
+  UserRole,
+} from '@prisma/client';
 import { BootstrapOrganizationAdminDto } from './dto/bootstrap-org-admin.dto';
+import { ListAdminBusinessesDto } from './dto/list-admin-businesses.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PropertyWhatsAppService } from '../properties/core/property-whatsapp.service';
 import { PropertyEmailService } from '../properties/core/property-email.service';
@@ -745,5 +753,611 @@ export class AdminService {
         auditLogId: auditLog.id,
       };
     });
+  }
+
+  // ─── Businesses Directory ───────────────────────────────────────────────────
+
+  private canViewSubscription(actor?: {
+    role?: UserRole | string;
+    permissions?: string[];
+  }): boolean {
+    if (!actor) return false;
+    if (actor.role === UserRole.SUPER_ADMIN) return true;
+    const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
+    return (
+      permissions.includes('*') ||
+      permissions.includes('SUBSCRIPTION_BILLING_VIEW')
+    );
+  }
+
+  private extractBusinessLocation(org: {
+    settings?: unknown;
+    RetailBranch?: Array<{ address?: string | null }>;
+    offices?: Array<{ region?: string | null }>;
+    credentials?: Array<{ state?: string | null }>;
+  }): { state: string | null; city: string | null } {
+    const settings =
+      org.settings && typeof org.settings === 'object'
+        ? (org.settings as Record<string, unknown>)
+        : null;
+
+    const settingsState =
+      typeof settings?.state === 'string' && settings.state.trim()
+        ? settings.state.trim()
+        : null;
+    const settingsCity =
+      typeof settings?.city === 'string' && settings.city.trim()
+        ? settings.city.trim()
+        : typeof settings?.suburb === 'string' && settings.suburb.trim()
+          ? settings.suburb.trim()
+          : null;
+
+    const branchAddress =
+      org.RetailBranch?.find((b) => typeof b.address === 'string' && b.address.trim())
+        ?.address?.trim() ??
+      (typeof settings?.address === 'string' && settings.address.trim()
+        ? settings.address.trim()
+        : null);
+
+    let parsedState: string | null = null;
+    let parsedCity: string | null = null;
+    if (branchAddress) {
+      const stateMatch = branchAddress.match(/\b(NSW|VIC|QLD|WA|SA|TAS|ACT|NT)\b/i);
+      if (stateMatch) {
+        parsedState = stateMatch[1].toUpperCase();
+      }
+      const parts = branchAddress
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (parts.length >= 2) {
+        const candidate = parts[parts.length - 1]
+          .replace(/\b(NSW|VIC|QLD|WA|SA|TAS|ACT|NT)\b/gi, '')
+          .replace(/\b\d{4}\b/g, '')
+          .trim();
+        if (candidate) {
+          parsedCity = candidate;
+        } else if (parts.length >= 3) {
+          parsedCity = parts[parts.length - 2] || null;
+        }
+      }
+    }
+
+    const credentialState =
+      org.credentials?.find((c) => typeof c.state === 'string' && c.state.trim())
+        ?.state?.trim() ?? null;
+    const officeRegion =
+      org.offices?.find((o) => typeof o.region === 'string' && o.region.trim())
+        ?.region?.trim() ?? null;
+
+    return {
+      state: settingsState || credentialState || parsedState || officeRegion || null,
+      city: settingsCity || parsedCity || null,
+    };
+  }
+
+  async listBusinesses(query: ListAdminBusinessesDto) {
+    return this.listDirectory(query, 'businesses');
+  }
+
+  async listVendors(query: ListAdminBusinessesDto) {
+    return this.listDirectory(query, 'vendors');
+  }
+
+  private async listDirectory(
+    query: ListAdminBusinessesDto,
+    mode: 'businesses' | 'vendors',
+  ) {
+    const page = Math.max(Number(query.page) || 1, 1);
+    const limit = Math.min(Math.max(Number(query.limit) || 20, 1), 100);
+    const skip = (page - 1) * limit;
+
+    // Authoritative discriminator: presence of a VendorAccount record on Organization.
+    const andFilters: any[] = [
+      { deletedAt: null },
+      mode === 'vendors'
+        ? { vendorAccount: { isNot: null } }
+        : { vendorAccount: { is: null } },
+    ];
+
+    const rawSearch = query.search?.trim();
+    if (rawSearch) {
+      const normalizedAbnSearch = rawSearch.replace(/\s+/g, '');
+      const searchOr: any[] = [
+        { name: { contains: rawSearch, mode: 'insensitive' } },
+      ];
+      if (normalizedAbnSearch) {
+        searchOr.push({
+          abn: { contains: normalizedAbnSearch, mode: 'insensitive' },
+        });
+      }
+      andFilters.push({ OR: searchOr });
+    }
+
+    const rawAbn = query.abn?.trim().replace(/\s+/g, '');
+    if (rawAbn) {
+      andFilters.push({
+        abn: { contains: rawAbn, mode: 'insensitive' },
+      });
+    }
+
+    if (query.businessCategory) {
+      andFilters.push({ businessCategory: query.businessCategory });
+    }
+
+    if (query.orgStatus) {
+      andFilters.push({ status: query.orgStatus });
+    }
+
+    if (mode === 'vendors' && query.status) {
+      andFilters.push({
+        vendorAccount: { is: { status: query.status } },
+      });
+    }
+
+    if (query.verificationStatus) {
+      if (
+        query.verificationStatus === BusinessVerificationStatus.NOT_SUBMITTED
+      ) {
+        andFilters.push({
+          OR: [
+            { profileCompletion: { is: null } },
+            {
+              profileCompletion: {
+                overallStatus: BusinessVerificationStatus.NOT_SUBMITTED,
+              },
+            },
+          ],
+        });
+      } else {
+        andFilters.push({
+          profileCompletion: { overallStatus: query.verificationStatus },
+        });
+      }
+    }
+
+    if (query.abnExemptionStatus) {
+      if (query.abnExemptionStatus === AbnExemptionStatus.NOT_REQUESTED) {
+        andFilters.push({
+          OR: [
+            { profileCompletion: { is: null } },
+            {
+              profileCompletion: {
+                abnExemptionStatus: AbnExemptionStatus.NOT_REQUESTED,
+              },
+            },
+          ],
+        });
+      } else {
+        andFilters.push({
+          profileCompletion: { abnExemptionStatus: query.abnExemptionStatus },
+        });
+      }
+    }
+
+    const rawState = query.state?.trim();
+    if (rawState) {
+      const upperState = rawState.toUpperCase();
+      andFilters.push({
+        OR: [
+          { settings: { path: ['state'], equals: rawState } },
+          { settings: { path: ['state'], equals: upperState } },
+          {
+            RetailBranch: {
+              some: { address: { contains: rawState, mode: 'insensitive' } },
+            },
+          },
+          {
+            offices: {
+              some: {
+                deletedAt: null,
+                region: { contains: rawState, mode: 'insensitive' },
+              },
+            },
+          },
+          {
+            credentials: {
+              some: {
+                deletedAt: null,
+                state: { equals: rawState, mode: 'insensitive' },
+              },
+            },
+          },
+        ],
+      });
+    }
+
+    const where = andFilters.length === 1 ? andFilters[0] : { AND: andFilters };
+
+    const [businesses, total] = await Promise.all([
+      this.prisma.organization.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          businessCategory: true,
+          abn: true,
+          status: true,
+          isPubliclyVisible: true,
+          settings: true,
+          createdAt: true,
+          updatedAt: true,
+          profileCompletion: {
+            select: {
+              overallStatus: true,
+              isCompleted: true,
+              abnExempt: true,
+              abnExemptionStatus: true,
+            },
+          },
+          RetailBranch: {
+            orderBy: { createdAt: 'asc' },
+            take: 3,
+            select: { id: true, name: true, address: true, isActive: true },
+          },
+          offices: {
+            where: { deletedAt: null },
+            take: 2,
+            select: { id: true, name: true, region: true },
+          },
+          credentials: {
+            where: { deletedAt: null },
+            take: 3,
+            select: { state: true },
+          },
+          ...(mode === 'vendors'
+            ? {
+                vendorAccount: {
+                  select: {
+                    id: true,
+                    status: true,
+                    verifiedAt: true,
+                  },
+                },
+              }
+            : {}),
+          _count: {
+            select: {
+              RetailBranch: true,
+              offices: true,
+              staff: true,
+            },
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        skip,
+        take: limit,
+      }),
+      this.prisma.organization.count({ where }),
+    ]);
+
+    const data = businesses.map((org) => {
+      const location = this.extractBusinessLocation(org);
+      const vendorAccount = (org as any).vendorAccount ?? null;
+      return {
+        id: org.id,
+        name: org.name,
+        businessCategory: org.businessCategory,
+        type: org.type,
+        abn: org.abn ?? null,
+        abnExempt: org.profileCompletion?.abnExempt ?? false,
+        abnExemptionStatus:
+          org.profileCompletion?.abnExemptionStatus ??
+          AbnExemptionStatus.NOT_REQUESTED,
+        verificationStatus:
+          org.profileCompletion?.overallStatus ??
+          BusinessVerificationStatus.NOT_SUBMITTED,
+        isProfileCompleted: org.profileCompletion?.isCompleted ?? false,
+        orgStatus: org.status,
+        isPubliclyVisible: org.isPubliclyVisible,
+        state: location.state,
+        city: location.city,
+        branchCount: org._count.RetailBranch,
+        officeCount: org._count.offices,
+        ...(mode === 'vendors'
+          ? {
+              vendorAccountId: vendorAccount?.id ?? null,
+              vendorAccountStatus: vendorAccount?.status ?? null,
+              vendorVerifiedAt: vendorAccount?.verifiedAt ?? null,
+            }
+          : {}),
+        createdAt: org.createdAt,
+      };
+    });
+
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(Math.ceil(total / limit), 1),
+      },
+    };
+  }
+
+  async getBusinessDetails(
+    id: string,
+    actor?: { role?: UserRole | string; permissions?: string[] },
+  ) {
+    return this.getDirectoryDetails(id, 'businesses', actor);
+  }
+
+  async getVendorDetails(
+    id: string,
+    actor?: { role?: UserRole | string; permissions?: string[] },
+  ) {
+    return this.getDirectoryDetails(id, 'vendors', actor);
+  }
+
+  private async getDirectoryDetails(
+    id: string,
+    mode: 'businesses' | 'vendors',
+    actor?: { role?: UserRole | string; permissions?: string[] },
+  ) {
+    const includeSubscription = this.canViewSubscription(actor);
+
+    const org = await this.prisma.organization.findFirst({
+      where: {
+        id,
+        deletedAt: null,
+        ...(mode === 'vendors'
+          ? { vendorAccount: { isNot: null } }
+          : { vendorAccount: { is: null } }),
+      },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        businessCategory: true,
+        abn: true,
+        status: true,
+        isPubliclyVisible: true,
+        timezone: true,
+        settings: true,
+        createdAt: true,
+        updatedAt: true,
+        profileCompletion: {
+          select: {
+            overallStatus: true,
+            isCompleted: true,
+            completedAt: true,
+            currentStep: true,
+            missingRequirementIds: true,
+            abnExempt: true,
+            abnExemptionStatus: true,
+            abnExemptionReason: true,
+            abnExemptionRequestedAt: true,
+            abnExemptionReviewedAt: true,
+            abnExemptionReviewNotes: true,
+            updatedAt: true,
+          },
+        },
+        RetailBranch: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            phone: true,
+            isActive: true,
+            deliveryEnabled: true,
+            takeawayEnabled: true,
+            createdAt: true,
+          },
+        },
+        offices: {
+          where: { deletedAt: null },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            name: true,
+            region: true,
+            createdAt: true,
+          },
+        },
+        credentials: {
+          where: { deletedAt: null },
+          orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
+          select: {
+            id: true,
+            status: true,
+            state: true,
+            issuingAuthority: true,
+            submittedAt: true,
+            verifiedAt: true,
+            rejectionReason: true,
+            reviewerNotes: true,
+            createdAt: true,
+            credentialType: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                category: true,
+              },
+            },
+          },
+        },
+        nameChangeRequests: {
+          orderBy: { createdAt: 'desc' },
+          take: 10,
+          select: {
+            id: true,
+            currentName: true,
+            proposedName: true,
+            status: true,
+            submittedAt: true,
+            reviewedAt: true,
+          },
+        },
+        ...(includeSubscription
+          ? {
+              subscriptions: {
+                orderBy: { createdAt: 'desc' },
+                take: 5,
+                select: {
+                  id: true,
+                  profileType: true,
+                  status: true,
+                  billingInterval: true,
+                  currentPeriodStart: true,
+                  currentPeriodEnd: true,
+                  cancelAtPeriodEnd: true,
+                  createdAt: true,
+                  plan: {
+                    select: {
+                      id: true,
+                      code: true,
+                      name: true,
+                      tier: true,
+                      isFree: true,
+                      isEnterprise: true,
+                    },
+                  },
+                },
+              },
+            }
+          : {}),
+        ...(mode === 'vendors'
+          ? {
+              vendorAccount: {
+                select: {
+                  id: true,
+                  status: true,
+                  allowFirstOrderWithoutRelationship: true,
+                  showExternalContactDetails: true,
+                  verifiedAt: true,
+                  rejectedAt: true,
+                  rejectedReason: true,
+                  suspendedAt: true,
+                  suspendedReason: true,
+                  deactivatedAt: true,
+                  deactivatedReason: true,
+                  createdAt: true,
+                  updatedAt: true,
+                  statusHistory: {
+                    orderBy: { createdAt: 'desc' },
+                    take: 10,
+                    select: {
+                      id: true,
+                      previousStatus: true,
+                      newStatus: true,
+                      reason: true,
+                      createdAt: true,
+                    },
+                  },
+                  _count: {
+                    select: {
+                      offerings: true,
+                      orders: true,
+                    },
+                  },
+                },
+              },
+            }
+          : {}),
+        _count: {
+          select: {
+            staff: { where: { deletedAt: null } },
+            RetailBranch: true,
+            offices: { where: { deletedAt: null } },
+          },
+        },
+      },
+    });
+
+    if (!org) {
+      throw new NotFoundException(
+        mode === 'vendors' ? 'Vendor not found' : 'Business not found',
+      );
+    }
+
+    const location = this.extractBusinessLocation(org);
+    const settings =
+      org.settings && typeof org.settings === 'object'
+        ? (org.settings as Record<string, unknown>)
+        : null;
+
+    const subscriptions = includeSubscription
+      ? ((org as any).subscriptions ?? [])
+      : [];
+
+    return {
+      id: org.id,
+      name: org.name,
+      type: org.type,
+      businessCategory: org.businessCategory,
+      abn: org.abn ?? null,
+      orgStatus: org.status,
+      isPubliclyVisible: org.isPubliclyVisible,
+      timezone: org.timezone ?? null,
+      state: location.state,
+      city: location.city,
+      registrationDetails: {
+        address:
+          typeof settings?.address === 'string' && settings.address.trim()
+            ? settings.address.trim()
+            : org.RetailBranch[0]?.address ?? null,
+        phone:
+          typeof settings?.phone === 'string' && settings.phone.trim()
+            ? settings.phone.trim()
+            : org.RetailBranch[0]?.phone ?? null,
+        createdAt: org.createdAt,
+        updatedAt: org.updatedAt,
+      },
+      profileCompletion: org.profileCompletion
+        ? {
+            overallStatus: org.profileCompletion.overallStatus,
+            isCompleted: org.profileCompletion.isCompleted,
+            completedAt: org.profileCompletion.completedAt,
+            currentStep: org.profileCompletion.currentStep,
+            missingRequirementIds: org.profileCompletion.missingRequirementIds,
+            abnExempt: org.profileCompletion.abnExempt,
+            abnExemptionStatus: org.profileCompletion.abnExemptionStatus,
+            abnExemptionReason: org.profileCompletion.abnExemptionReason,
+            abnExemptionRequestedAt:
+              org.profileCompletion.abnExemptionRequestedAt,
+            abnExemptionReviewedAt:
+              org.profileCompletion.abnExemptionReviewedAt,
+            abnExemptionReviewNotes:
+              org.profileCompletion.abnExemptionReviewNotes,
+            updatedAt: org.profileCompletion.updatedAt,
+          }
+        : {
+            overallStatus: BusinessVerificationStatus.NOT_SUBMITTED,
+            isCompleted: false,
+            completedAt: null,
+            currentStep: 1,
+            missingRequirementIds: [],
+            abnExempt: false,
+            abnExemptionStatus: AbnExemptionStatus.NOT_REQUESTED,
+            abnExemptionReason: null,
+            abnExemptionRequestedAt: null,
+            abnExemptionReviewedAt: null,
+            abnExemptionReviewNotes: null,
+            updatedAt: null,
+          },
+      branches: org.RetailBranch,
+      offices: org.offices,
+      verificationHistory: {
+        credentials: org.credentials,
+        nameChangeRequests: org.nameChangeRequests,
+      },
+      counts: {
+        staff: org._count.staff,
+        branches: org._count.RetailBranch,
+        offices: org._count.offices,
+      },
+      subscriptionAuthorized: includeSubscription,
+      subscription: subscriptions[0] ?? null,
+      subscriptions,
+      ...(mode === 'vendors'
+        ? { vendorAccount: (org as any).vendorAccount ?? null }
+        : {}),
+      createdAt: org.createdAt,
+      updatedAt: org.updatedAt,
+    };
   }
 }

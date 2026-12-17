@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { AdminService } from './admin.service';
 import { BootstrapOrganizationAdminDto } from './dto/bootstrap-org-admin.dto';
+import { ListAdminBusinessesDto } from './dto/list-admin-businesses.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -116,5 +117,23 @@ export class AdminController {
         ipAddress: req.ip,
       },
     );
+  }
+
+  // ─── Businesses Directory ─────────────────────────────────────────────────
+
+  @Get('businesses')
+  async listBusinesses(@Query() query: ListAdminBusinessesDto) {
+    return this.adminService.listBusinesses(query);
+  }
+
+  @Get('businesses/:id')
+  async getBusinessDetails(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Request() req: any,
+  ) {
+    return this.adminService.getBusinessDetails(id, {
+      role: req.user?.role,
+      permissions: req.user?.permissions,
+    });
   }
 }
