@@ -29,6 +29,7 @@ const CompactChatPanel = dynamic(
 );
 import { useUnreadChatCount } from "@/hooks/useUnreadChatCount";
 import { JesmondBusinessLogo } from "../branding/JesmondBusinessLogo";
+import { ReportBugButton } from "../beta/ReportBugButton";
 
 const ANON_SESSION_CHECK_COOLDOWN_MS = 30_000;
 let lastAnonSessionCheckAt = 0;
@@ -428,6 +429,7 @@ export function GlobalNav() {
  </svg>
  </Link>
  <div className="w-px h-5 bg-secondary" />
+ <ReportBugButton variant="navbar" />
  {authStatus.isAuth ? (
  <>
  <div className="relative">
@@ -566,7 +568,9 @@ export function GlobalNav() {
  )}
  </div>
 
- {/* Mobile Menu Trigger */}
+ {/* Mobile Report Bug + Menu Trigger */}
+ <div className="xl:hidden flex items-center gap-2">
+ <ReportBugButton variant="navbar" />
  <button
           ref={mobileMenuTriggerRef}
           aria-label={isMobileMenuOpen ? "Close Navigation Menu" : "Open Navigation Menu"}
@@ -600,6 +604,7 @@ export function GlobalNav() {
  />
  </div>
  </button>
+ </div>
 
  </div>
  </nav>
@@ -738,6 +743,10 @@ export function GlobalNav() {
  </Link>
  </>
  )}
+ <ReportBugButton
+   variant="mobile-menu"
+   onBeforeOpen={() => setIsMobileMenuOpen(false)}
+ />
  </div>
  </div>
  </div>

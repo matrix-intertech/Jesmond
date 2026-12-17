@@ -27,8 +27,8 @@ describe('EmailTemplateService', () => {
   describe('All Events Coverage', () => {
     const allEvents: EmailEvent[] = Object.values(EmailEvent);
 
-    it('should have exactly 22 registered email events', () => {
-      expect(allEvents).toHaveLength(22);
+    it('should have exactly 23 registered email events', () => {
+      expect(allEvents).toHaveLength(23);
     });
 
     it.each(allEvents)('should successfully retrieve template for event %s', (event) => {

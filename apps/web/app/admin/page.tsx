@@ -2,8 +2,9 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { getAccessToken, clearAuth, User, buildAuthHeaders, hasBrowserAuth } from '@/utils/auth';
+import { getAccessToken, clearAuth, getCurrentUser, User, buildAuthHeaders, hasBrowserAuth } from '@/utils/auth';
 import { getApiUrl, fetchFeatureFlag, handleApiError } from '@/utils/api';
+import { useBetaFeedback } from '@/components/beta/BetaFeedbackProvider';
 import ConfirmationDialog from '@/components/ui/ConfirmationDialog';
 import PageHeader from '@/components/ui/PageHeader';
 import StatusBadge from '@/components/ui/StatusBadge';
@@ -11,9 +12,12 @@ import Link from 'next/link';
 
 export default function AdminDashboardPage() {
  const router = useRouter();
+ const { refreshBetaMode } = useBetaFeedback();
 
  const [user, setUser] = useState<User | null>(null);
  const [paymentsEnabled, setPaymentsEnabled] = useState<boolean | null>(null);
+ const [betaModeEnabled, setBetaModeEnabled] = useState<boolean | null>(null);
+ const [betaSubmitting, setBetaSubmitting] = useState(false);
  const [pendingProperties, setPendingProperties] = useState<any[]>([]);
  const [loading, setLoading] = useState(true);
  const [error, setError] = useState('');
@@ -26,6 +30,7 @@ export default function AdminDashboardPage() {
  try {
  const token = getAccessToken();
  if (!hasBrowserAuth()) return;
+ setUser(getCurrentUser());
 
  // Load pending properties with unified error handling
  const pendingRes = await fetch(`${getApiUrl()}/api/v1/admin/properties/pending`, {
@@ -41,9 +46,13 @@ export default function AdminDashboardPage() {
  setError('Failed to load pending properties.');
  }
 
- // Try load feature flag silently
- const flag = await fetchFeatureFlag('PAYMENTS_BOOKING', token, () => { clearAuth(); router.replace('/login'); });
+ // Try load feature flags silently
+ const [flag, betaFlag] = await Promise.all([
+ fetchFeatureFlag('PAYMENTS_BOOKING', token, () => { clearAuth(); router.replace('/login'); }),
+ fetchFeatureFlag('BETA_MODE', token, () => { clearAuth(); router.replace('/login'); }),
+ ]);
  if (flag) setPaymentsEnabled(flag.enabled);
+ if (betaFlag) setBetaModeEnabled(betaFlag.enabled);
 
  } catch (e) {
  setError('An unexpected error occurred while loading the dashboard.');
@@ -65,6 +74,7 @@ export default function AdminDashboardPage() {
  try {
  const token = getAccessToken();
  if (!hasBrowserAuth()) return;
+ setUser(getCurrentUser());
  const res = await fetch(`${getApiUrl()}/api/v1/admin/features/PAYMENTS_BOOKING`, {
  method: 'PATCH',
  headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -86,6 +96,36 @@ export default function AdminDashboardPage() {
  } finally {
  setShowConfirm(false);
  setPendingAction(null);
+ }
+ };
+
+ const toggleBetaMode = async () => {
+ if (betaSubmitting) return;
+ const nextEnabled = !betaModeEnabled;
+ setBetaSubmitting(true);
+ try {
+ if (!hasBrowserAuth()) return;
+ const res = await fetch(`${getApiUrl()}/api/v1/admin/features/BETA_MODE`, {
+ method: 'PATCH',
+ headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+ body: JSON.stringify({ enabled: nextEnabled }),
+ });
+ const status = await handleApiError(res, () => { clearAuth(); router.push('/login'); });
+ if (status === 'ok') {
+ const data = await res.json();
+ setBetaModeEnabled(Boolean(data.enabled));
+ await refreshBetaMode();
+ setToast(`Beta Mode ${data.enabled ? 'enabled' : 'disabled'}.`);
+ setTimeout(() => setToast(''), 3000);
+ } else if (status === 'forbidden') {
+ setError('You do not have permission to modify Beta Mode.');
+ } else {
+ setError('Unable to update Beta Mode.');
+ }
+ } catch {
+ setError('Unable to update Beta Mode.');
+ } finally {
+ setBetaSubmitting(false);
  }
  };
 
@@ -155,6 +195,40 @@ export default function AdminDashboardPage() {
  </div>
  </div>
  )}
+ </section>
+
+ {/* Platform Beta Mode Control – visible to both ADMIN and SUPER_ADMIN */}
+ <section className="bg-surface rounded-2xl shadow-sm border p-6 sm:p-8 mb-8" data-testid="admin-beta-mode-section">
+ <h2 className="text-xl sm:text-2xl font-bold text-primary mb-5 pb-4 border-b">Platform Beta Mode</h2>
+ <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-surface-muted p-5 sm:p-6 rounded-xl border gap-4">
+ <div className="max-w-lg">
+ <h3 className="font-bold text-lg text-primary mb-1.5">Beta Mode Announcement</h3>
+ <p className="text-sm text-text-secondary mb-3">
+ When enabled, visitors and logged-in users across the platform see the Beta Mode announcement popup with a direct Report a Bug option.
+ </p>
+ <div className="flex items-center gap-2">
+ <span className="text-sm font-semibold text-text-secondary">Status:</span>
+ {betaModeEnabled ? (
+ <span className="flex items-center gap-1 text-emerald-700 font-bold bg-emerald-100 px-2 py-1 rounded-md text-xs tracking-wider">
+ <span className="w-2 h-2 rounded-full bg-emerald-500"></span> ENABLED
+ </span>
+ ) : (
+ <span className="flex items-center gap-1 text-text-secondary font-bold bg-secondary px-2 py-1 rounded-md text-xs tracking-wider">
+ <span className="w-2 h-2 rounded-full border-2 border-slate-400"></span> DISABLED
+ </span>
+ )}
+ </div>
+ </div>
+ <button
+ type="button"
+ onClick={toggleBetaMode}
+ disabled={betaSubmitting}
+ data-testid="toggle-beta-mode-button"
+ className={`font-bold py-3 px-6 rounded-xl transition min-w-[140px] disabled:opacity-50 ${betaModeEnabled ? 'bg-rose-100 text-rose-700 hover:bg-rose-200' : 'bg-primary text-white hover:bg-primary-hover'}`}
+ >
+ {betaSubmitting ? 'Updating...' : betaModeEnabled ? 'Disable Beta Mode' : 'Enable Beta Mode'}
+ </button>
+ </div>
  </section>
 
  {/* Feature Controls – only for SUPER_ADMIN */}

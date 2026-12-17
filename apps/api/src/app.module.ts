@@ -35,6 +35,7 @@ import { notificationBullOptions } from './modules/notifications/notification-pr
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { VendorModule } from './modules/vendor/vendor.module';
 import { BuyerModule } from './modules/buyer/buyer.module';
+import { BugReportsModule } from './modules/bug-reports/bug-reports.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 
 export const PINO_HTTP_REDACT_PATHS = [
@@ -114,6 +115,7 @@ export function createPinoHttpConfig(nodeEnv = process.env.NODE_ENV) {
     OnboardingModule,
     VendorModule,
     BuyerModule,
+    BugReportsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

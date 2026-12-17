@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getAccessToken, clearAuth, buildAuthHeaders, hasBrowserAuth } from "@/utils/auth";
 import { getApiUrl, handleApiError } from '@/utils/api';
+import { useBetaFeedback } from '@/components/beta/BetaFeedbackProvider';
 
 export default function FeaturesPage() {
  const router = useRouter();
+ const { refreshBetaMode } = useBetaFeedback();
  const [features, setFeatures] = useState<any[]>([]);
  const [loading, setLoading] = useState(true);
  const [error, setError] = useState("");
@@ -49,6 +51,9 @@ export default function FeaturesPage() {
  });
  if (res.ok) {
  setFeatures(features.map(f => f.key === key ? { ...f, enabled: !currentEnabled } : f));
+ if (key === 'BETA_MODE') {
+ void refreshBetaMode();
+ }
  } else {
  alert('Failed to update feature');
  }

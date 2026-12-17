@@ -24,9 +24,22 @@ export class FeatureFlagService {
   }
 
   async getAllFeatures() {
-    return this.prisma.featureFlag.findMany({
+    const flags = await this.prisma.featureFlag.findMany({
       orderBy: { key: 'asc' },
     });
+    if (!flags.some((flag) => flag.key === 'BETA_MODE')) {
+      const now = new Date();
+      flags.push({
+        id: 'default-beta-mode',
+        key: 'BETA_MODE',
+        enabled: false,
+        updatedBy: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      flags.sort((a, b) => a.key.localeCompare(b.key));
+    }
+    return flags;
   }
 
   async setFeatureState(key: string, enabled: boolean, adminId: string) {
@@ -58,6 +71,12 @@ export class FeatureFlagService {
     }
 
     try {
+      const existing = await this.prisma.featureFlag.findUnique({
+        where: { key },
+      });
+      const previousValue = existing?.enabled ?? false;
+      const now = new Date();
+
       // We use upsert so it gets created if it doesn't exist
       const feature = await this.prisma.featureFlag.upsert({
         where: { key },
@@ -65,7 +84,7 @@ export class FeatureFlagService {
         update: { enabled, updatedBy: adminId },
       });
 
-      // Log in AuditLog
+      // Log in AuditLog with actor, timestamp, previous value and new value
       await this.prisma.auditLog.create({
         data: {
           actorId: adminId,
@@ -73,7 +92,12 @@ export class FeatureFlagService {
           action: 'feature.update',
           resourceType: 'FeatureFlag',
           resourceId: key,
-          changes: { enabled },
+          changes: {
+            previousValue,
+            newValue: enabled,
+            enabled,
+            updatedAt: now.toISOString(),
+          },
         },
       });
 

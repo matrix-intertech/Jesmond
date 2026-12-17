@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
 import { AdminFeaturesController } from './admin-features.controller';
+import { PublicFeaturesController } from './public-features.controller';
 import { FeatureFlagService } from './feature-flag.service';
 import { AdminApplicationsController } from './admin-applications.controller';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -21,6 +22,7 @@ import { PropertiesModule } from '../properties/properties.module';
   controllers: [
     AdminController,
     AdminFeaturesController,
+    PublicFeaturesController,
     AdminApplicationsController,
     AdminSettingsController,
   ],

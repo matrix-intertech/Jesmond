@@ -30,6 +30,9 @@ export enum EmailEvent {
   SERVICE_PROVIDER_APPOINTMENT_CONFIRMED = 'SERVICE_PROVIDER_APPOINTMENT_CONFIRMED',
   SERVICE_PROVIDER_APPOINTMENT_REMINDER = 'SERVICE_PROVIDER_APPOINTMENT_REMINDER',
   SERVICE_PROVIDER_APPOINTMENT_CANCELLED = 'SERVICE_PROVIDER_APPOINTMENT_CANCELLED',
+
+  // Platform Support & Bug Reports
+  BUG_REPORT_SUBMITTED = 'BUG_REPORT_SUBMITTED',
 }
 
 export const EMAIL_QUEUE_NAME = 'email-notifications';
@@ -59,5 +62,12 @@ export const SECURITY_EMAIL_EVENTS = new Set<EmailEvent>([
   EmailEvent.AUTH_REGISTER_OTP,
   EmailEvent.AUTH_LOGIN_OTP,
   EmailEvent.AUTH_PASSWORD_RESET_OTP,
+]);
+
+/**
+ * Internal operational alerts sent to platform support/engineering mailboxes.
+ */
+export const INTERNAL_OPERATIONAL_EMAIL_EVENTS = new Set<EmailEvent>([
+  EmailEvent.BUG_REPORT_SUBMITTED,
 ]);
 

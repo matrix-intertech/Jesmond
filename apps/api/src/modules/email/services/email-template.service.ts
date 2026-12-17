@@ -471,6 +471,37 @@ export class EmailTemplateService {
         <p style="margin: 24px 0 0 0;">Regards,<br><strong>Jesmond Team</strong></p>
       `,
     },
+
+    // 20. BUG_REPORT_SUBMITTED
+    [EmailEvent.BUG_REPORT_SUBMITTED]: {
+      subject: (vars) => `[Jesmond Bug Report] ${vars.title || 'New Issue'}`,
+      requiredVariables: ['report_id', 'title', 'category', 'description', 'submitted_at', 'beta_mode'],
+      renderText: (vars) =>
+        `New Jesmond Bug Report\n\nReport ID: ${vars.report_id}\nTitle: ${vars.title}\nCategory: ${vars.category}\nReporter: ${vars.reporter_summary || 'Anonymous visitor'}\nOrganization / Role: ${vars.org_role_summary || 'N/A'}\nPage URL: ${vars.page_url || 'N/A'}\nSubmitted At: ${vars.submitted_at}\nBeta Mode: ${vars.beta_mode}\nAdmin Link: ${vars.admin_url || ''}\n\nDescription:\n${vars.description}`,
+      renderHtmlBody: (vars, appUrl) => {
+        const adminUrl = vars.admin_url || `${appUrl.replace(/\/$/, '')}/admin/bug-reports/${encodeURIComponent(vars.report_id || '')}`;
+        return `
+        <h2 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 600; color: #0f172a;">New Bug Report Submitted</h2>
+        <table role="presentation" width="100%" cellpadding="6" cellspacing="0" style="border-collapse: collapse; margin-bottom: 18px; font-size: 14px;">
+          <tr><td style="color: #64748b; width: 150px;"><strong>Report ID</strong></td><td style="font-family: monospace;">${escapeHtml(vars.report_id)}</td></tr>
+          <tr><td style="color: #64748b;"><strong>Title</strong></td><td><strong>${escapeHtml(vars.title)}</strong></td></tr>
+          <tr><td style="color: #64748b;"><strong>Category</strong></td><td>${escapeHtml(vars.category)}</td></tr>
+          <tr><td style="color: #64748b;"><strong>Reporter</strong></td><td>${escapeHtml(vars.reporter_summary || 'Anonymous visitor')}</td></tr>
+          <tr><td style="color: #64748b;"><strong>Org / Role</strong></td><td>${escapeHtml(vars.org_role_summary || 'N/A')}</td></tr>
+          <tr><td style="color: #64748b;"><strong>Page URL</strong></td><td>${escapeHtml(vars.page_url || 'N/A')}</td></tr>
+          <tr><td style="color: #64748b;"><strong>Submitted At</strong></td><td>${escapeHtml(vars.submitted_at)}</td></tr>
+          <tr><td style="color: #64748b;"><strong>Beta Mode</strong></td><td>${escapeHtml(vars.beta_mode)}</td></tr>
+        </table>
+        <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; margin-bottom: 20px;">
+          <p style="margin: 0 0 6px 0; font-size: 12px; font-weight: 600; color: #64748b; text-transform: uppercase;">Description</p>
+          <p style="margin: 0; white-space: pre-wrap; color: #1e293b;">${escapeHtml(vars.description)}</p>
+        </div>
+        <p style="margin: 20px 0 0 0;">
+          <a href="${escapeHtml(adminUrl)}" style="display: inline-block; background-color: #4f46e5; color: #ffffff; text-decoration: none; font-weight: 600; padding: 10px 18px; border-radius: 8px;">Open in Admin Dashboard</a>
+        </p>
+      `;
+      },
+    },
   };
 
   /**

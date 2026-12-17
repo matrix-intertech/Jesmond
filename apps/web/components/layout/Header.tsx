@@ -6,6 +6,7 @@ import Link from "next/link";
 import { getCurrentUser, getDashboardHeading, getAccessToken, isAuthenticated, isBusinessHost, User } from "@/utils/auth";
 import { NotificationDropdown } from "../notifications/NotificationDropdown";
 import { QuickstartHeaderButton } from "../quickstart/QuickstartHeaderButton";
+import { ReportBugButton } from "../beta/ReportBugButton";
 import { JesmondBusinessLogo } from "../branding/JesmondBusinessLogo";
 import { Menu, ShieldAlert, ShieldCheck } from "lucide-react";
 import { getCredentialsRequirements } from "@/services/credentials.service";
@@ -117,7 +118,8 @@ export default function Header({ user: propUser, mobileNavOpen = false, onOpenMo
           )
         )}
       </div>
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <ReportBugButton variant="header" />
         <QuickstartHeaderButton />
         <NotificationDropdown
           organizationId={

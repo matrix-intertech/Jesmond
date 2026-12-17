@@ -8,6 +8,7 @@ import {
   EMAIL_JOB_NAME,
   EMAIL_QUEUE_NAME,
   EmailEvent,
+  INTERNAL_OPERATIONAL_EMAIL_EVENTS,
   SECURITY_EMAIL_EVENTS,
 } from './constants/email.constants';
 import {
@@ -109,7 +110,10 @@ export class EmailService {
    * bypass consent checks so users are never locked out of verification flows.
    */
   async canSendToUser(userId: string, event: EmailEvent): Promise<boolean> {
-    if (SECURITY_EMAIL_EVENTS.has(event)) {
+    if (
+      SECURITY_EMAIL_EVENTS.has(event) ||
+      INTERNAL_OPERATIONAL_EMAIL_EVENTS.has(event)
+    ) {
       return true;
     }
 

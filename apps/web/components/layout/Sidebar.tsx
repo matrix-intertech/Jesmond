@@ -1,7 +1,7 @@
 // apps/web/components/layout/Sidebar.tsx
 "use client";
 import { ReactNode } from "react";
-import { Activity, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, ShoppingCart, Store, Users } from "lucide-react";
+import { Activity, Bug, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, ShoppingCart, Store, Users } from "lucide-react";
 
 import Link from "next/link";
 import Image from "next/image";
@@ -161,6 +161,13 @@ const navConfig: NavItem[] = [
     label: "Vendors",
     section: "operations",
     icon: <Store className="w-5 h-5" />,
+    roles: ["SUPER_ADMIN", "ADMIN"],
+  },
+  {
+    href: "/admin/bug-reports",
+    label: "Bug Reports",
+    section: "compliance",
+    icon: <Bug className="w-5 h-5" />,
     roles: ["SUPER_ADMIN", "ADMIN"],
   },
   {

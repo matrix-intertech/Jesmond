@@ -531,6 +531,13 @@ export class StorageService {
     );
   }
 
+  async uploadBugReportAttachment(
+    reportId: string,
+    file: Express.Multer.File,
+  ): Promise<{ key: string; url: string; mimeType: string; sizeBytes: number }> {
+    return this.validateAndUploadVendorFile(`bug-reports/${reportId}`, file);
+  }
+
   async deleteObjectByKey(key: string): Promise<void> {
     if (!this.s3Client || !this.bucketName || !key) return;
     await this.s3Client.send(
