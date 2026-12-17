@@ -137,9 +137,15 @@ export default function BusinessFoodOrdersPage() {
 
   return (
     <div className="p-8">
-      <div className="flex justify-between items-center mb-8">
+      <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
         <h1 className="text-3xl font-bold text-slate-800">Food Orders</h1>
-        <div className="flex gap-4 items-center">
+        <div className="flex flex-wrap gap-3 items-center">
+          <Link
+            href="/portal/business/kitchen"
+            className="rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-amber-300 border border-purple-500/40 hover:bg-slate-800 transition-colors"
+          >
+            Open Kitchen Display
+          </Link>
           {loading && <span className="text-sm text-gray-500">Refreshing...</span>}
           <select 
             className="border rounded p-2" 

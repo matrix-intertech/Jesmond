@@ -1005,7 +1005,8 @@ export const isAuthorizedRouteForUser = (
     // Food business routes
     if (
       route.startsWith('/portal/business/orders') ||
-      route.startsWith('/portal/business/menu')
+      route.startsWith('/portal/business/menu') ||
+      route.startsWith('/portal/business/kitchen')
     ) {
       return category === 'FOOD';
     }

@@ -50,15 +50,19 @@ test.describe('DEF-003: Food Capabilities & Route Authorization', () => {
 
     expect(isAuthorizedRouteForUser(foodAdmin, '/portal/business/orders')).toBe(true);
     expect(isAuthorizedRouteForUser(foodAdmin, '/portal/business/menu')).toBe(true);
+    expect(isAuthorizedRouteForUser(foodAdmin, '/portal/business/kitchen')).toBe(true);
     expect(isAuthorizedRouteForUser(foodAdmin, '/portal/retail')).toBe(false);
 
     expect(isAuthorizedRouteForUser(retailAdmin, '/portal/business/orders')).toBe(false);
     expect(isAuthorizedRouteForUser(retailAdmin, '/portal/business/menu')).toBe(false);
+    expect(isAuthorizedRouteForUser(retailAdmin, '/portal/business/kitchen')).toBe(false);
     expect(isAuthorizedRouteForUser(retailAdmin, '/portal/retail')).toBe(true);
 
     expect(isAuthorizedRouteForUser(servicesAdmin, '/portal/business/orders')).toBe(false);
+    expect(isAuthorizedRouteForUser(servicesAdmin, '/portal/business/kitchen')).toBe(false);
     expect(isAuthorizedRouteForUser(student, '/portal/business/orders')).toBe(false);
     expect(isAuthorizedRouteForUser(student, '/portal/business/menu')).toBe(false);
+    expect(isAuthorizedRouteForUser(student, '/portal/business/kitchen')).toBe(false);
   });
 });
 

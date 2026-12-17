@@ -14,5 +14,8 @@
     "skipLibCheck": true,
     "strict": false
   },
-  "include": ["../../packages/db/prisma/seed-demo-vendor.ts"]
+  "include": [
+    "../../packages/db/prisma/seed-demo-vendor.ts",
+    "../../packages/db/prisma/seed-demo-food-kds.ts"
+  ]
 }

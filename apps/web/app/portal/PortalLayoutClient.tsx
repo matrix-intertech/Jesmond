@@ -89,7 +89,8 @@ export default function PortalLayoutClient({
     const isFoodRoute =
       pathname === "/food" ||
       pathname.startsWith("/portal/business/orders") ||
-      pathname.startsWith("/portal/business/menu");
+      pathname.startsWith("/portal/business/menu") ||
+      pathname.startsWith("/portal/business/kitchen");
     const isAppointmentOrRentalRoute =
       pathname === "/mechanics" ||
       pathname === "/services" ||
