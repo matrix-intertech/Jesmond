@@ -155,8 +155,11 @@ export default function BuyerRfqPage() {
   }
   return (
     <main className="space-y-5 p-4">
-      <Link href="/buyer/vendor/rfqs" className="text-indigo-700 underline">
-        Back to RFQs
+      <Link
+        href="/buyer/vendor/rfqs"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-purple-300 transition-colors hover:text-amber-300"
+      >
+        <span>&larr; Back to RFQs &amp; Quotations</span>
       </Link>
       {loading && <p>Loading RFQ...</p>}
       {error && (
