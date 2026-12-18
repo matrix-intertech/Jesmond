@@ -85,11 +85,47 @@ export class BuyerMarketplaceService {
     return where;
   }
 
+  private computeLocationAvailabilities(offering: {
+    inventoryMode: VendorInventoryMode;
+    inventories?: Array<{
+      locationId?: string | null;
+      location?: { id: string; name: string } | null;
+      onHandQty?: number | null;
+      reservedQty?: number | null;
+    }>;
+  }) {
+    if (offering.inventoryMode !== VendorInventoryMode.FULL_INVENTORY) {
+      return [];
+    }
+    return (offering.inventories ?? []).map((inv) => {
+      const onHand =
+        typeof inv?.onHandQty === 'number' && Number.isFinite(inv.onHandQty)
+          ? inv.onHandQty
+          : 0;
+      const reserved =
+        typeof inv?.reservedQty === 'number' && Number.isFinite(inv.reservedQty)
+          ? inv.reservedQty
+          : 0;
+      const locAvail = Math.max(0, onHand - reserved);
+      return {
+        locationId: inv.location?.id ?? inv.locationId ?? null,
+        locationName: inv.location?.name ?? null,
+        availableQty: locAvail,
+        status: locAvail > 0 ? ('IN_STOCK' as const) : ('OUT_OF_STOCK' as const),
+      };
+    });
+  }
+
   private computeOfferingAvailability(offering: {
     inventoryMode: VendorInventoryMode;
     status: VendorOfferingStatus;
     isActive: boolean;
-    inventories?: Array<{ onHandQty?: number | null; reservedQty?: number | null }>;
+    inventories?: Array<{
+      locationId?: string | null;
+      location?: { id: string; name: string } | null;
+      onHandQty?: number | null;
+      reservedQty?: number | null;
+    }>;
   }) {
     if (offering.inventoryMode === VendorInventoryMode.FULL_INVENTORY) {
       const invs = offering.inventories ?? [];
@@ -866,7 +902,12 @@ export class BuyerMarketplaceService {
             select: { id: true, minQty: true, maxQty: true, unitPriceMinor: true },
           },
           inventories: {
-            select: { onHandQty: true, reservedQty: true },
+            select: {
+              locationId: true,
+              onHandQty: true,
+              reservedQty: true,
+              location: { select: { id: true, name: true } },
+            },
           },
         },
       }),
@@ -896,6 +937,7 @@ export class BuyerMarketplaceService {
         minOrderValueMinor: item.minOrderValueMinor,
         inventoryMode: item.inventoryMode,
         availability: this.computeOfferingAvailability(item),
+        locationAvailabilities: this.computeLocationAvailabilities(item),
         category: item.category,
         media: item.media,
         priceTiers: item.priceTiers,
@@ -988,6 +1030,7 @@ export class BuyerMarketplaceService {
         minOrderValueMinor: offering.minOrderValueMinor,
         inventoryMode: offering.inventoryMode,
         availability: this.computeOfferingAvailability(offering),
+        locationAvailabilities: this.computeLocationAvailabilities(offering),
         category: offering.category,
         media: offering.media,
         priceTiers: offering.priceTiers,

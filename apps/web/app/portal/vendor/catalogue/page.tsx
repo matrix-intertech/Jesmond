@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import PageHeader from "@/components/ui/PageHeader";
 import VendorPortalGuard from "@/components/vendor/VendorPortalGuard";
 import { getApiUrl } from "@/utils/api";
-import { buildAuthHeaders } from "@/utils/auth";
+import { buildAuthHeaders, isBusinessHost } from "@/utils/auth";
 
 export default function VendorCataloguePage() {
   const apiBase = getApiUrl();
@@ -146,10 +147,18 @@ export default function VendorCataloguePage() {
   return (
     <VendorPortalGuard>
       <div className="space-y-6">
-        <PageHeader
-          title="Vendor Catalogue & Inventory"
-          description="Create offerings, manage pricing models, and publish items for B2B buyers."
-        />
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <PageHeader
+            title="Vendor Catalogue & Inventory"
+            description="Create offerings, manage pricing models, and publish items for B2B buyers."
+          />
+          <Link
+            href={isBusinessHost() ? "/vendor/inventory" : "/portal/vendor/inventory"}
+            className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Open Inventory Management
+          </Link>
+        </div>
 
         {error ? (
           <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -258,7 +267,26 @@ export default function VendorCataloguePage() {
                 </p>
               ) : (
                 <div className="mt-4 divide-y divide-slate-100">
-                  {offerings.map((item) => (
+                  {offerings.map((item) => {
+                    const invs: any[] = Array.isArray(item.inventories)
+                      ? item.inventories
+                      : [];
+                    const totalAvailable = invs.reduce(
+                      (acc, inv) => acc + ((inv.onHandQty ?? 0) - (inv.reservedQty ?? 0)),
+                      0,
+                    );
+                    const totalReserved = invs.reduce(
+                      (acc, inv) => acc + (inv.reservedQty ?? 0),
+                      0,
+                    );
+                    const isLowStock = invs.some(
+                      (inv) =>
+                        inv.lowStockThreshold !== null &&
+                        inv.lowStockThreshold !== undefined &&
+                        (inv.onHandQty ?? 0) - (inv.reservedQty ?? 0) <= inv.lowStockThreshold &&
+                        (inv.onHandQty ?? 0) - (inv.reservedQty ?? 0) > 0,
+                    );
+                    return (
                     <div
                       key={item.id}
                       className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
@@ -273,9 +301,41 @@ export default function VendorCataloguePage() {
                             ? `${item.currency} ${(item.basePriceMinor / 100).toFixed(2)}`
                             : "Quote Required"}{" "}
                           · Status: {item.status}
+                          {item.type === "PRODUCT" ? (
+                            <>
+                              {" · "}
+                              {invs.length === 0 ? (
+                                <span className="text-slate-500">
+                                  Stock: Not tracked ({item.inventoryMode})
+                                </span>
+                              ) : totalAvailable <= 0 ? (
+                                <span className="font-medium text-red-700">
+                                  Out of Stock (Reserved: {totalReserved})
+                                </span>
+                              ) : isLowStock ? (
+                                <span className="font-medium text-amber-700">
+                                  Low Stock: {totalAvailable} {item.unitOfMeasure} available
+                                </span>
+                              ) : (
+                                <span className="font-medium text-emerald-700">
+                                  In Stock: {totalAvailable} {item.unitOfMeasure} available
+                                </span>
+                              )}
+                            </>
+                          ) : null}
                         </p>
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {item.type === "PRODUCT" ? (
+                          <Link
+                            href={`${isBusinessHost() ? "/vendor/inventory" : "/portal/vendor/inventory"}?profileId=${encodeURIComponent(
+                              selectedProfileId,
+                            )}&search=${encodeURIComponent(item.name)}`}
+                            className="rounded border border-indigo-300 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
+                          >
+                            Manage Stock
+                          </Link>
+                        ) : null}
                         {item.status !== "PUBLISHED" ? (
                           <button
                             type="button"
@@ -309,7 +369,8 @@ export default function VendorCataloguePage() {
                         ) : null}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

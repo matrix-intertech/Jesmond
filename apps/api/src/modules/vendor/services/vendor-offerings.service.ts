@@ -220,6 +220,17 @@ export class VendorOfferingsService {
         include: {
           category: { select: { id: true, name: true, slug: true } },
           media: { orderBy: { displayOrder: 'asc' }, take: 1 },
+          inventories: {
+            select: {
+              id: true,
+              locationId: true,
+              onHandQty: true,
+              reservedQty: true,
+              lowStockThreshold: true,
+              unitOfMeasure: true,
+              location: { select: { id: true, name: true } },
+            },
+          },
         },
       }),
       this.prisma.vendorOffering.count({ where }),

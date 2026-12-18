@@ -354,15 +354,43 @@ export class VendorOrdersService {
           offering.type === VendorOfferingType.PRODUCT &&
           offering.inventoryMode === VendorInventoryMode.FULL_INVENTORY
         ) {
-          const inv =
-            (dto.locationId
-              ? await tx.vendorInventory.findFirst({
-                  where: { offeringId: offering.id, locationId: dto.locationId },
-                })
-              : null) ||
-            (await tx.vendorInventory.findFirst({
+          let inv = null;
+          if (dto.locationId) {
+            inv = await tx.vendorInventory.findFirst({
+              where: { offeringId: offering.id, locationId: dto.locationId },
+            });
+            if (!inv) {
+              const hasBranchSpecificStock = await tx.vendorInventory.findFirst({
+                where: { offeringId: offering.id, locationId: { not: null } },
+                select: { id: true },
+              });
+              if (hasBranchSpecificStock) {
+                throw new BadRequestException(
+                  `No inventory configured at the selected supplier location for "${offering.name}".`,
+                );
+              }
+              inv = await tx.vendorInventory.findFirst({
+                where: { offeringId: offering.id, locationId: null },
+              });
+            }
+          } else {
+            inv = await tx.vendorInventory.findFirst({
               where: { offeringId: offering.id, locationId: null },
-            }));
+            });
+            if (!inv) {
+              const candidates = await tx.vendorInventory.findMany({
+                where: { offeringId: offering.id },
+                take: 2,
+              });
+              if (candidates.length === 1) {
+                inv = candidates[0];
+              } else if (candidates.length > 1) {
+                throw new BadRequestException(
+                  `Supplier location is required for "${offering.name}" because stock is tracked across multiple locations.`,
+                );
+              }
+            }
+          }
           if (!inv) {
             throw new BadRequestException(
               `Tracked inventory record not configured for "${offering.name}".`,

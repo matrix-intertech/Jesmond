@@ -1207,6 +1207,20 @@ const navConfig: NavItem[] = [
     roles: ["ORG_STAFF"],
   },
   {
+    href: "/vendor/inventory",
+    label: "Inventory",
+    section: "operations",
+    requiresVendorAccount: true,
+    requiredVendorPermission: "vendor.catalogue.view",
+    icon: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 7l9-4 9 4v13H3V7z" />
+        <path d="M9 20v-7h6v7" />
+      </svg>
+    ),
+    roles: ["ORG_STAFF"],
+  },
+  {
     href: "/vendor/orders",
     label: "Procurement Orders",
     section: "operations",

@@ -64,6 +64,12 @@ interface CatalogueOffering {
     status: string;
     availableQty: number | null;
   };
+  locationAvailabilities?: Array<{
+    locationId: string | null;
+    locationName: string | null;
+    availableQty: number;
+    status: string;
+  }>;
   category: { id: string; name: string; slug: string } | null;
   media: Array<{ id: string; url: string; mimeType: string; type: string }>;
   priceTiers: Array<{
@@ -274,6 +280,39 @@ export default function BuyerSupplierProfilePage() {
     setOrderSuccess(null);
   };
 
+  const resolveLocationAvailability = (
+    item: CatalogueOffering,
+    locId: string,
+  ): { status: string; availableQty: number | null } => {
+    if (item.inventoryMode !== "FULL_INVENTORY") {
+      return {
+        status: item.availability.status,
+        availableQty: item.availability.availableQty,
+      };
+    }
+    const locList = item.locationAvailabilities ?? [];
+    if (locList.length === 0) {
+      return {
+        status: item.availability.status,
+        availableQty: item.availability.availableQty,
+      };
+    }
+    if (locId) {
+      const exact = locList.find((l) => l.locationId === locId);
+      if (exact) return { status: exact.status, availableQty: exact.availableQty };
+      const hasBranchSpecific = locList.some((l) => l.locationId !== null);
+      if (!hasBranchSpecific) {
+        const shared = locList.find((l) => l.locationId === null);
+        if (shared) return { status: shared.status, availableQty: shared.availableQty };
+      }
+      return { status: "OUT_OF_STOCK", availableQty: 0 };
+    }
+    return {
+      status: item.availability.status,
+      availableQty: item.availability.availableQty,
+    };
+  };
+
   const resolveUnitPriceMinor = (item: CatalogueOffering, qty: number): number | null => {
     if (item.pricingModel === "QUOTE_REQUIRED") return null;
     if (item.priceTiers && item.priceTiers.length > 0) {
@@ -295,6 +334,24 @@ export default function BuyerSupplierProfilePage() {
         `Quantity must be a whole number of at least ${minQty} ${selectedOffering.unitOfMeasure}.`,
       );
       return;
+    }
+
+    if (
+      selectedOffering.pricingModel !== "QUOTE_REQUIRED" &&
+      selectedOffering.inventoryMode === "FULL_INVENTORY"
+    ) {
+      const locAvail = resolveLocationAvailability(selectedOffering, selectedLocationId);
+      const avail = locAvail.availableQty;
+      if (locAvail.status === "OUT_OF_STOCK" || avail === 0) {
+        setOrderError("This product is currently out of stock at the selected location.");
+        return;
+      }
+      if (typeof avail === "number" && orderQty > avail) {
+        setOrderError(
+          `Requested quantity (${orderQty}) exceeds available vendor stock (${avail} ${selectedOffering.unitOfMeasure}).`,
+        );
+        return;
+      }
     }
 
     const isQuoteOnly = selectedOffering.pricingModel === "QUOTE_REQUIRED";
@@ -726,12 +783,20 @@ export default function BuyerSupplierProfilePage() {
               </div>
               <div>
                 <span className="text-text-secondary">Availability</span>
-                <p className="mt-0.5 font-semibold text-text-primary">
-                  {selectedOffering.availability.status.replace(/_/g, " ")}
-                  {selectedOffering.availability.availableQty !== null
-                    ? ` (${selectedOffering.availability.availableQty} available)`
-                    : ""}
-                </p>
+                {(() => {
+                  const locAvail = resolveLocationAvailability(
+                    selectedOffering,
+                    selectedLocationId,
+                  );
+                  return (
+                    <p className="mt-0.5 font-semibold text-text-primary">
+                      {locAvail.status.replace(/_/g, " ")}
+                      {locAvail.availableQty !== null
+                        ? ` (${locAvail.availableQty} available)`
+                        : ""}
+                    </p>
+                  );
+                })()}
               </div>
             </div>
 
@@ -953,6 +1018,23 @@ export default function BuyerSupplierProfilePage() {
                           `Quantity must be a whole number of at least ${minQty} ${selectedOffering.unitOfMeasure}.`,
                         );
                         return;
+                      }
+                      if (selectedOffering.inventoryMode === "FULL_INVENTORY") {
+                        const locAvail = resolveLocationAvailability(
+                          selectedOffering,
+                          selectedLocationId,
+                        );
+                        const avail = locAvail.availableQty;
+                        if (locAvail.status === "OUT_OF_STOCK" || avail === 0) {
+                          setOrderError("This product is currently out of stock at the selected location.");
+                          return;
+                        }
+                        if (typeof avail === "number" && orderQty > avail) {
+                          setOrderError(
+                            `Requested quantity (${orderQty}) exceeds available vendor stock (${avail} ${selectedOffering.unitOfMeasure}).`,
+                          );
+                          return;
+                        }
                       }
                       setConfirmingOrder(true);
                     }}
