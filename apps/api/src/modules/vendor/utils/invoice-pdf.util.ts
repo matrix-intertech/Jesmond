@@ -45,24 +45,24 @@ export interface InvoicePdfInput {
 }
 
 // A4 Portrait in PDF points (72 dpi)
-const PAGE_W = 595.28;
-const PAGE_H = 841.89;
-const MARGIN_L = 40;
-const MARGIN_R = 40;
-const CONTENT_W = PAGE_W - MARGIN_L - MARGIN_R; // 515.28
-const BOTTOM_MARGIN = 54;
-const MAX_CONTENT_Y = PAGE_H - BOTTOM_MARGIN;
+export const PAGE_W = 595.28;
+export const PAGE_H = 841.89;
+export const MARGIN_L = 40;
+export const MARGIN_R = 40;
+export const CONTENT_W = PAGE_W - MARGIN_L - MARGIN_R; // 515.28
+export const BOTTOM_MARGIN = 54;
+export const MAX_CONTENT_Y = PAGE_H - BOTTOM_MARGIN;
 
 // Jesmond Brand & UI Palette (0..1 RGB)
-type Rgb = readonly [number, number, number];
-const COLOR_INDIGO: Rgb = [0.184, 0.102, 0.659]; // #2F1AA8
-const COLOR_INK: Rgb = [0.09, 0.071, 0.302]; // #17124D
-const COLOR_BODY: Rgb = [0.176, 0.192, 0.259]; // #2D3142
-const COLOR_MUTED: Rgb = [0.392, 0.455, 0.545]; // #64748B
-const COLOR_GOLD: Rgb = [0.773, 0.608, 0.153]; // #C59B27
-const COLOR_LAVENDER_BG: Rgb = [0.961, 0.949, 1.0]; // #F5F2FF
-const COLOR_SURFACE_ALT: Rgb = [0.976, 0.98, 0.992]; // #F9FAFD
-const COLOR_BORDER: Rgb = [0.863, 0.886, 0.922]; // #DCE2EB
+export type Rgb = readonly [number, number, number];
+export const COLOR_INDIGO: Rgb = [0.184, 0.102, 0.659]; // #2F1AA8
+export const COLOR_INK: Rgb = [0.09, 0.071, 0.302]; // #17124D
+export const COLOR_BODY: Rgb = [0.176, 0.192, 0.259]; // #2D3142
+export const COLOR_MUTED: Rgb = [0.392, 0.455, 0.545]; // #64748B
+export const COLOR_GOLD: Rgb = [0.773, 0.608, 0.153]; // #C59B27
+export const COLOR_LAVENDER_BG: Rgb = [0.961, 0.949, 1.0]; // #F5F2FF
+export const COLOR_SURFACE_ALT: Rgb = [0.976, 0.98, 0.992]; // #F9FAFD
+export const COLOR_BORDER: Rgb = [0.863, 0.886, 0.922]; // #DCE2EB
 
 interface StatusStyle {
   label: string;
@@ -220,7 +220,7 @@ function decodePngToPdfStreams(pngBuffer: Buffer): EmbeddedPngXObject | null {
   };
 }
 
-function getJesmondLogoXObject(): EmbeddedPngXObject | null {
+export function getJesmondLogoXObject(): EmbeddedPngXObject | null {
   if (cachedLogoXObject !== undefined) {
     return cachedLogoXObject;
   }
@@ -301,7 +301,7 @@ function measureTextWidth(text: string, fontSize: number, bold = false): number 
   return (total * fontSize) / 1000;
 }
 
-function wrapText(text: string, maxWidth: number, fontSize: number, bold = false): string[] {
+export function wrapText(text: string, maxWidth: number, fontSize: number, bold = false): string[] {
   const clean = sanitizePdfText(text).trim();
   if (!clean) return [];
   const words = clean.split(/\s+/);
@@ -337,7 +337,7 @@ function wrapText(text: string, maxWidth: number, fontSize: number, bold = false
   return lines;
 }
 
-function formatMoney(minor: number, currency: string): string {
+export function formatMoney(minor: number, currency: string): string {
   const neg = minor < 0 ? '-' : '';
   const abs = Math.abs(minor);
   const fixed = (abs / 100).toFixed(2);
@@ -348,7 +348,7 @@ function formatMoney(minor: number, currency: string): string {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function formatDisplayDate(val: Date | string): string {
+export function formatDisplayDate(val: Date | string): string {
   const d = val instanceof Date ? val : new Date(val);
   if (Number.isNaN(d.getTime())) return String(val);
   const day = String(d.getUTCDate()).padStart(2, '0');
@@ -357,7 +357,7 @@ function formatDisplayDate(val: Date | string): string {
   return `${day} ${mon} ${year}`;
 }
 
-function formatPaymentMethod(method: string): string {
+export function formatPaymentMethod(method: string): string {
   return method
     .replace(/_/g, ' ')
     .toLowerCase()
@@ -373,7 +373,7 @@ function fmtRgb(rgb: Rgb): string {
   return `${rgb[0].toFixed(3)} ${rgb[1].toFixed(3)} ${rgb[2].toFixed(3)}`;
 }
 
-class PdfPageCanvas {
+export class PdfPageCanvas {
   readonly ops: string[] = [];
 
   rectFill(x: number, topY: number, w: number, h: number, fill: Rgb): void {
@@ -940,6 +940,13 @@ export function buildVendorInvoicePdfBuffer(input: InvoicePdfInput): Buffer {
   // =========================================================================
   // 7. ASSEMBLE MULTI-PAGE PDF 1.4 DOCUMENT (Binary-safe Buffer assembly)
   // =========================================================================
+  return assemblePdfDocument(pages, logo);
+}
+
+export function assemblePdfDocument(
+  pages: PdfPageCanvas[],
+  logo: EmbeddedPngXObject | null,
+): Buffer {
   // Fixed object IDs:
   // 1: Catalog
   // 2: Pages

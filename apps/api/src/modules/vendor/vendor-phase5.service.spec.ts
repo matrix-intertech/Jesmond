@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   BusinessCategory,
@@ -19,6 +20,7 @@ import {
 import { VendorAccessService } from './services/vendor-access.service';
 import { VendorPaymentsService } from './services/vendor-payments.service';
 import { VendorReviewsService } from './services/vendor-reviews.service';
+import { buildVendorPaymentReceiptPdfBuffer } from './utils/payment-receipt-pdf.util';
 
 describe('Vendor Phase 5 — Offline Payments, Refunds, Reviews & Moderation', () => {
   const buyerOrgId = '11111111-1111-4111-8111-111111111111';
@@ -951,6 +953,208 @@ describe('Vendor Phase 5 — Offline Payments, Refunds, Reviews & Moderation', (
         { responseText: 'Thank you!' },
       );
       expect(resp.responseText).toBe('Thank you!');
+    });
+  });
+
+  describe('Vendor Payment Details & PDF Receipt', () => {
+    it('returns full payment details with partial invoice balance and blocks cross-vendor / unauthorized access', async () => {
+      const prisma: any = {
+        vendorOrderPayment: {
+          findUnique: jest.fn(),
+          findMany: jest.fn(),
+        },
+        vendorOrderRefundRecord: {
+          findMany: jest.fn().mockResolvedValue([]),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amountMinor: 0 } }),
+        },
+        vendorBusinessProfile: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: profileId,
+            deletedAt: null,
+            vendorAccount: { id: vendorAccountId, organizationId: vendorOrgId },
+            categories: [],
+            locations: [],
+          }),
+        },
+        orgStaff: { findUnique: jest.fn() },
+        vendorProfileStaff: { findMany: jest.fn() },
+      };
+
+      const accessService = new VendorAccessService(prisma);
+      const service = new VendorPaymentsService(
+        prisma,
+        { getSignedDownloadUrl: jest.fn() } as any,
+        accessService,
+        makeMockNotifications(),
+      );
+
+      prisma.vendorOrderPayment.findUnique.mockResolvedValue({
+        id: paymentId,
+        orderId,
+        invoiceId: 'inv-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId,
+        amountMinor: 4000,
+        currency: 'AUD',
+        paymentMethod: VendorOfflinePaymentMethod.BANK_TRANSFER,
+        paymentSource: VendorPaymentSource.BUYER_SUBMITTED,
+        status: VendorOrderPaymentStatus.CONFIRMED,
+        externalReference: 'TXN-9001',
+        paidAt: new Date('2026-12-18T01:00:00Z'),
+        verifiedAt: new Date('2026-12-18T02:00:00Z'),
+        disputedAt: null,
+        disputeReason: null,
+        proofKey: 'private/proof.png',
+        createdAt: new Date('2026-12-18T01:00:00Z'),
+        buyerOrganization: { id: buyerOrgId, name: 'Buyer Supermart Pty Ltd' },
+        verifiedByUser: { id: 'u-ver', firstName: 'Sam', lastName: 'Vendor' },
+        recordedByUser: { id: 'u-rec', firstName: 'Pat', lastName: 'Buyer' },
+        order: {
+          id: orderId,
+          orderNumber: 'VO-2026-009',
+          status: VendorOrderStatus.ACCEPTED,
+          currency: 'AUD',
+          totalMinor: 15000,
+          createdAt: new Date('2026-12-17T00:00:00Z'),
+          profileId,
+          locationId: null,
+          profile: { id: profileId, name: 'Wholesale Foods Co' },
+          location: null,
+          buyerBranch: { id: 'br-1', name: 'CBD Branch', address: '100 Pitt St' },
+        },
+        invoice: {
+          id: 'inv-1',
+          invoiceNumber: 'INV-2026-001',
+          status: VendorInvoiceStatus.PARTIALLY_PAID,
+          invoiceDate: new Date('2026-12-17T00:00:00Z'),
+          dueDate: new Date('2026-12-31T00:00:00Z'),
+          currency: 'AUD',
+          subtotalMinor: 10000,
+          taxMinor: 0,
+          totalMinor: 10000,
+        },
+        statusHistory: [
+          {
+            id: 'sh-1',
+            previousStatus: VendorOrderPaymentStatus.PENDING_VERIFICATION,
+            newStatus: VendorOrderPaymentStatus.CONFIRMED,
+            reason: 'Matched bank statement',
+            createdAt: new Date('2026-12-18T02:00:00Z'),
+            actorUser: { id: 'u-ver', firstName: 'Sam', lastName: 'Vendor' },
+          },
+        ],
+      });
+
+      prisma.vendorOrderPayment.findMany
+        // 1st call: computeSummary for order
+        .mockResolvedValueOnce([
+          { status: VendorOrderPaymentStatus.CONFIRMED, amountMinor: 4000 },
+        ])
+        // 2nd call: invoice aggregate
+        .mockResolvedValueOnce([
+          { status: VendorOrderPaymentStatus.CONFIRMED, amountMinor: 4000 },
+        ]);
+
+      const detail = await service.getVendorPayment(
+        vendorUser,
+        vendorAccountId,
+        paymentId,
+      );
+
+      expect(detail.hasProof).toBe(true);
+      expect((detail as any).proofKey).toBeUndefined();
+      expect(detail.buyerOrganization?.name).toBe('Buyer Supermart Pty Ltd');
+      expect(detail.orderSummary.outstandingMinor).toBe(11000);
+      expect(detail.invoiceSummary).toMatchObject({
+        invoiceNumber: 'INV-2026-001',
+        totalMinor: 10000,
+        coveredByThisPaymentMinor: 4000,
+        remainingBalanceMinor: 6000,
+        isConfirmedContribution: true,
+      });
+      expect(detail.verifiedBy?.name).toBe('Sam Vendor');
+
+      // Cross-vendor access must be denied
+      await expect(
+        service.getVendorPayment(vendorUser, otherVendorAccountId, paymentId),
+      ).rejects.toThrow(NotFoundException);
+
+      // Unauthorized staff without profile assignment must be denied
+      prisma.orgStaff.findUnique.mockResolvedValue({
+        id: 'staff-unassigned',
+        deletedAt: null,
+        permissions: ['vendor.payments.view'],
+      });
+      prisma.vendorProfileStaff.findMany.mockResolvedValue([]);
+      await expect(
+        service.getVendorPayment(
+          {
+            id: 'unauth-u',
+            email: 'u@vendor.test',
+            role: 'ORG_STAFF',
+            organizationId: vendorOrgId,
+            orgRole: 'ORG_STAFF',
+            permissions: ['vendor.payments.view'],
+          } as any,
+          vendorAccountId,
+          paymentId,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // PDF receipt generation
+      prisma.vendorOrderPayment.findMany
+        .mockResolvedValueOnce([
+          { status: VendorOrderPaymentStatus.CONFIRMED, amountMinor: 4000 },
+        ])
+        .mockResolvedValueOnce([
+          { status: VendorOrderPaymentStatus.CONFIRMED, amountMinor: 4000 },
+        ]);
+      const pdfRes = await service.getVendorPaymentReceiptPdf(
+        vendorUser,
+        vendorAccountId,
+        paymentId,
+      );
+      expect(pdfRes.filename).toBe('Jesmond-Payment-Receipt-TXN-9001.pdf');
+      expect(pdfRes.buffer.subarray(0, 8).toString('utf8')).toContain('%PDF-1.4');
+    });
+
+    it('renders disputed payment notice and wraps long business names cleanly in PDF receipt', () => {
+      const pdf = buildVendorPaymentReceiptPdfBuffer({
+        paymentId,
+        receiptReference: 'VO-100-66666666',
+        amountMinor: 25000,
+        currency: 'AUD',
+        paymentMethod: 'BANK_TRANSFER',
+        paymentSource: 'BUYER_SUBMITTED',
+        status: 'DISPUTED',
+        externalReference: 'BANK-DISP-42',
+        paidAt: new Date('2026-12-18T00:00:00Z'),
+        createdAt: new Date('2026-12-18T00:00:00Z'),
+        vendorProfileName:
+          'Jesmond Extraordinarily Long Wholesale Food & Beverage Distribution Partners Australia Pty Ltd',
+        buyerOrganizationName:
+          'Metropolitan Hospitality & Accommodation Procurement Group International Pty Ltd',
+        order: {
+          orderNumber: 'VO-100',
+          status: 'ACCEPTED',
+          orderDate: new Date('2026-12-17T00:00:00Z'),
+          totalMinor: 50000,
+          outstandingMinor: 50000,
+          currency: 'AUD',
+        },
+        linkedInvoice: null,
+        verification: { status: 'DISPUTED' },
+        dispute: {
+          disputeReason: 'Bank reference not found in vendor settlement account',
+          disputedAt: new Date('2026-12-18T03:00:00Z'),
+        },
+      });
+      const text = pdf.toString('latin1');
+      expect(text.startsWith('%PDF-1.4')).toBe(true);
+      expect(text).toContain('PAYMENT RECEIPT');
+      expect(text).toContain('DISPUTED PAYMENT NOTICE');
+      expect(text).toContain('does not replace a tax invoice');
+      expect(text).not.toContain('TAX INVOICE');
     });
   });
 });

@@ -20,6 +20,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../properties/core/storage.service';
+import { buildVendorPaymentReceiptPdfBuffer } from '../utils/payment-receipt-pdf.util';
 import {
   CancelVendorPaymentDto,
   ConfirmVendorPaymentDto,
@@ -723,6 +724,17 @@ export class VendorPaymentsService {
     };
   }
 
+  private formatDisplayUser(
+    u: { id: string; firstName: string; lastName: string } | null | undefined,
+  ) {
+    if (!u) return null;
+    const fullName = [u.firstName, u.lastName].filter(Boolean).join(' ').trim();
+    return {
+      id: u.id,
+      name: fullName || 'Authorized User',
+    };
+  }
+
   async getVendorPayment(
     user: AuthenticatedOrgUser,
     vendorAccountId: string,
@@ -731,8 +743,44 @@ export class VendorPaymentsService {
     const payment = await this.prisma.vendorOrderPayment.findUnique({
       where: { id: paymentId },
       include: {
-        order: { select: { id: true, orderNumber: true, profileId: true, locationId: true } },
-        statusHistory: { orderBy: { createdAt: 'desc' } },
+        buyerOrganization: { select: { id: true, name: true } },
+        verifiedByUser: { select: { id: true, firstName: true, lastName: true } },
+        recordedByUser: { select: { id: true, firstName: true, lastName: true } },
+        order: {
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            currency: true,
+            totalMinor: true,
+            createdAt: true,
+            profileId: true,
+            locationId: true,
+            profile: { select: { id: true, name: true } },
+            location: {
+              select: { id: true, name: true, address: true, postcode: true },
+            },
+            buyerBranch: { select: { id: true, name: true, address: true } },
+          },
+        },
+        invoice: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            status: true,
+            invoiceDate: true,
+            dueDate: true,
+            currency: true,
+            subtotalMinor: true,
+            totalMinor: true,
+          },
+        },
+        statusHistory: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            actorUser: { select: { id: true, firstName: true, lastName: true } },
+          },
+        },
       },
     });
     if (!payment || payment.vendorAccountId !== vendorAccountId) {
@@ -743,7 +791,212 @@ export class VendorPaymentsService {
       user,
       { locationId: payment.order.locationId ?? undefined },
     );
-    return this.sanitizePayment(payment);
+
+    const orderSummary = await this.computeSummary(this.prisma, {
+      id: payment.order.id,
+      orderNumber: payment.order.orderNumber,
+      status: payment.order.status,
+      currency: payment.order.currency,
+      totalMinor: payment.order.totalMinor,
+    });
+
+    let invoiceSummary: {
+      id: string;
+      invoiceNumber: string;
+      status: string;
+      invoiceDate: Date;
+      dueDate: Date;
+      currency: string;
+      totalMinor: number;
+      confirmedPaidMinor: number;
+      confirmedRefundedMinor: number;
+      pendingVerificationMinor: number;
+      remainingBalanceMinor: number;
+      coveredByThisPaymentMinor: number;
+      isConfirmedContribution: boolean;
+    } | null = null;
+
+    if (payment.invoice) {
+      const [invPayAgg, invRefundAgg] = await Promise.all([
+        this.prisma.vendorOrderPayment.findMany({
+          where: {
+            invoiceId: payment.invoice.id,
+            status: {
+              in: [
+                VendorOrderPaymentStatus.CONFIRMED,
+                VendorOrderPaymentStatus.PENDING_VERIFICATION,
+              ],
+            },
+          },
+          select: { status: true, amountMinor: true },
+        }),
+        this.prisma.vendorOrderRefundRecord.aggregate({
+          where: {
+            invoiceId: payment.invoice.id,
+            status: VendorOrderRefundStatus.CONFIRMED_BY_BUYER,
+          },
+          _sum: { amountMinor: true },
+        }),
+      ]);
+
+      let invConfirmed = 0;
+      let invPending = 0;
+      for (const row of invPayAgg) {
+        if (row.status === VendorOrderPaymentStatus.CONFIRMED) {
+          invConfirmed += row.amountMinor;
+        } else {
+          invPending += row.amountMinor;
+        }
+      }
+      const invRefunded = invRefundAgg._sum.amountMinor ?? 0;
+      const effectivePaid = Math.max(0, invConfirmed - invRefunded);
+      const remainingBalanceMinor = Math.max(
+        0,
+        payment.invoice.totalMinor - effectivePaid,
+      );
+
+      invoiceSummary = {
+        id: payment.invoice.id,
+        invoiceNumber: payment.invoice.invoiceNumber,
+        status: payment.invoice.status,
+        invoiceDate: payment.invoice.invoiceDate,
+        dueDate: payment.invoice.dueDate,
+        currency: payment.invoice.currency,
+        totalMinor: payment.invoice.totalMinor,
+        confirmedPaidMinor: invConfirmed,
+        confirmedRefundedMinor: invRefunded,
+        pendingVerificationMinor: invPending,
+        remainingBalanceMinor,
+        coveredByThisPaymentMinor: payment.amountMinor,
+        isConfirmedContribution:
+          payment.status === VendorOrderPaymentStatus.CONFIRMED,
+      };
+    }
+
+    // Derive dispute resolution info from statusHistory if a DISPUTED entry was later CONFIRMED/CANCELLED/REVERSED
+    const history = payment.statusHistory ?? [];
+    const resolutionEntry = history.find(
+      (h) =>
+        h.previousStatus === VendorOrderPaymentStatus.DISPUTED &&
+        h.newStatus !== VendorOrderPaymentStatus.DISPUTED,
+    );
+
+    const sanitized = this.sanitizePayment(payment);
+    return {
+      ...sanitized,
+      verifiedBy: this.formatDisplayUser(payment.verifiedByUser),
+      recordedBy: this.formatDisplayUser(payment.recordedByUser),
+      orderSummary: {
+        orderNumber: orderSummary.orderNumber,
+        status: orderSummary.orderStatus,
+        orderDate: payment.order.createdAt,
+        totalMinor: orderSummary.orderTotalMinor,
+        confirmedPaidMinor: orderSummary.confirmedPaidMinor,
+        confirmedRefundedMinor: orderSummary.refundedMinor,
+        effectivePaidMinor: orderSummary.netConfirmedPaidMinor,
+        pendingVerificationMinor: orderSummary.pendingVerificationMinor,
+        outstandingMinor: orderSummary.outstandingMinor,
+        currency: orderSummary.currency,
+      },
+      invoiceSummary,
+      disputeInfo:
+        payment.status === VendorOrderPaymentStatus.DISPUTED ||
+        payment.disputeReason ||
+        payment.disputedAt ||
+        resolutionEntry
+          ? {
+              status: payment.status,
+              disputeReason: payment.disputeReason,
+              disputedAt: payment.disputedAt,
+              resolutionReason: resolutionEntry?.reason ?? null,
+              resolvedAt: resolutionEntry?.createdAt ?? null,
+              resolvedBy: this.formatDisplayUser(resolutionEntry?.actorUser),
+            }
+          : null,
+      statusHistory: history.map((h) => ({
+        id: h.id,
+        previousStatus: h.previousStatus,
+        newStatus: h.newStatus,
+        reason: h.reason,
+        createdAt: h.createdAt,
+        actor: this.formatDisplayUser(h.actorUser),
+      })),
+    };
+  }
+
+  async getVendorPaymentReceiptPdf(
+    user: AuthenticatedOrgUser,
+    vendorAccountId: string,
+    paymentId: string,
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const detail = await this.getVendorPayment(user, vendorAccountId, paymentId);
+    const shortId = detail.id.slice(0, 8).toUpperCase();
+    const rawRef =
+      detail.externalReference?.trim() ||
+      `${detail.order.orderNumber}-${shortId}`;
+    const safeFilenameRef = rawRef
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || shortId;
+
+    const buffer = buildVendorPaymentReceiptPdfBuffer({
+      paymentId: detail.id,
+      receiptReference: rawRef,
+      amountMinor: detail.amountMinor,
+      currency: detail.currency,
+      paymentMethod: detail.paymentMethod,
+      paymentSource: detail.paymentSource,
+      status: detail.status,
+      externalReference: detail.externalReference,
+      paidAt: detail.paidAt,
+      createdAt: detail.createdAt,
+      vendorProfileName: detail.order.profile?.name || 'Vendor Business',
+      vendorLocationName: detail.order.location?.name ?? null,
+      vendorLocationAddress: detail.order.location?.address ?? null,
+      vendorPostcode: detail.order.location?.postcode ?? null,
+      buyerOrganizationName: detail.buyerOrganization?.name || 'Buyer Organization',
+      buyerBranchName: detail.order.buyerBranch?.name ?? null,
+      buyerBranchAddress: detail.order.buyerBranch?.address ?? null,
+      order: {
+        orderNumber: detail.orderSummary.orderNumber,
+        status: detail.orderSummary.status,
+        orderDate: detail.orderSummary.orderDate,
+        totalMinor: detail.orderSummary.totalMinor,
+        outstandingMinor: detail.orderSummary.outstandingMinor,
+        currency: detail.orderSummary.currency,
+      },
+      linkedInvoice: detail.invoiceSummary
+        ? {
+            invoiceNumber: detail.invoiceSummary.invoiceNumber,
+            status: detail.invoiceSummary.status,
+            invoiceDate: detail.invoiceSummary.invoiceDate,
+            totalMinor: detail.invoiceSummary.totalMinor,
+            coveredByThisPaymentMinor:
+              detail.invoiceSummary.coveredByThisPaymentMinor,
+            remainingBalanceMinor: detail.invoiceSummary.remainingBalanceMinor,
+            currency: detail.invoiceSummary.currency,
+          }
+        : null,
+      verification: {
+        status: detail.status,
+        verifiedAt: detail.verifiedAt,
+        verifiedByName: detail.verifiedBy?.name ?? null,
+      },
+      dispute: detail.disputeInfo
+        ? {
+            disputeReason: detail.disputeInfo.disputeReason,
+            disputedAt: detail.disputeInfo.disputedAt,
+            resolutionReason: detail.disputeInfo.resolutionReason,
+            resolvedAt: detail.disputeInfo.resolvedAt,
+            resolvedByName: detail.disputeInfo.resolvedBy?.name ?? null,
+          }
+        : null,
+    });
+
+    return {
+      filename: `Jesmond-Payment-Receipt-${safeFilenameRef}.pdf`,
+      buffer,
+    };
   }
 
   async getVendorProofDownloadUrl(

@@ -6,8 +6,10 @@ import {
   Post,
   Query,
   Request,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole, VendorAccount } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
@@ -68,6 +70,24 @@ export class VendorPaymentsReviewsController {
       req.vendorAccount.id,
       paymentId,
     );
+  }
+
+  @Get('payments/:paymentId/receipt/pdf')
+  @RequireVendorPermission('vendor.payments.view')
+  async downloadPaymentReceiptPdf(
+    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Param('paymentId') paymentId: string,
+    @Res() res: Response,
+  ) {
+    const { filename, buffer } =
+      await this.paymentsService.getVendorPaymentReceiptPdf(
+        req.user,
+        req.vendorAccount.id,
+        paymentId,
+      );
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   }
 
   @Get('payments/:paymentId/proof/download')
