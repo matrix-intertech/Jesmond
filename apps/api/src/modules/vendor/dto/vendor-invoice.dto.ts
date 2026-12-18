@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  VendorInvoiceDisputeCategory,
   VendorInvoiceStatus,
   VendorOfflinePaymentMethod,
 } from '@prisma/client';
@@ -8,6 +10,7 @@ import {
   IsDateString,
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
@@ -181,4 +184,29 @@ export class ListVendorCreditSalesQueryDto {
   @IsOptional()
   @IsString()
   overdueOnly?: string;
+}
+
+export class RaiseInvoiceDisputeDto {
+  @ApiProperty({ enum: VendorInvoiceDisputeCategory })
+  @IsEnum(VendorInvoiceDisputeCategory)
+  category!: VendorInvoiceDisputeCategory;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(3000)
+  description?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  disputedAmountMinor?: number;
 }

@@ -36,6 +36,19 @@ interface VendorInvoiceRow {
   notes?: string | null;
   buyerOrganization?: { id: string; name: string; abn?: string | null };
   order?: { id: string; orderNumber: string; status: string };
+  activeDispute?: {
+    id: string;
+    status: string;
+    category: string;
+    reason: string;
+    description?: string | null;
+    disputedAmountMinor?: number | null;
+    vendorResponse?: string | null;
+    respondedAt?: string | null;
+    resolutionReason?: string | null;
+    closedReason?: string | null;
+    createdAt: string;
+  } | null;
 }
 
 interface InvoiceSummaryCounts {
@@ -210,6 +223,15 @@ export default function VendorInvoicesPage() {
     new Date().toISOString().slice(0, 10),
   );
   const [recordPayError, setRecordPayError] = useState("");
+
+  // Invoice dispute details & response modal
+  const [disputeInvoice, setDisputeInvoice] = useState<VendorInvoiceRow | null>(null);
+  const [invoiceDispute, setInvoiceDispute] = useState<any>(null);
+  const [invoiceDisputeLoading, setInvoiceDisputeLoading] = useState(false);
+  const [invoiceDisputeError, setInvoiceDisputeError] = useState("");
+  const [vendorDisputeResponse, setVendorDisputeResponse] = useState("");
+  const [invResolveChoice, setInvResolveChoice] = useState<"RESOLVED" | "CLOSED">("RESOLVED");
+  const [invResolveReason, setInvResolveReason] = useState("");
 
   const selectedOrder =
     eligibleOrders.find((o) => o.id === selectedOrderId) || null;
@@ -555,6 +577,128 @@ export default function VendorInvoicesPage() {
       setRecordPayError(err?.message || "Unable to record payment");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openInvoiceDisputeModal = async (inv: VendorInvoiceRow) => {
+    setDisputeInvoice(inv);
+    setInvoiceDispute(null);
+    setInvoiceDisputeError("");
+    setVendorDisputeResponse("");
+    setInvResolveReason("");
+    setInvoiceDisputeLoading(true);
+    try {
+      const res = await fetch(
+        `${apiBase}/api/v1/vendor/invoices/${inv.id}/dispute`,
+        { headers: buildAuthHeaders() },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.message || "Failed to load invoice dispute");
+      }
+      setInvoiceDispute(json);
+    } catch (err: any) {
+      setInvoiceDisputeError(err?.message || "Unable to load invoice dispute");
+    } finally {
+      setInvoiceDisputeLoading(false);
+    }
+  };
+
+  const handleInvoiceDisputeReview = async () => {
+    if (!disputeInvoice) return;
+    setBusy(true);
+    setInvoiceDisputeError("");
+    try {
+      const res = await fetch(
+        `${apiBase}/api/v1/vendor/invoices/${disputeInvoice.id}/dispute/review`,
+        {
+          method: "POST",
+          headers: { ...buildAuthHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.message || "Failed to mark under review");
+      setInvoiceDispute(json);
+      await loadInvoices();
+    } catch (err: any) {
+      setInvoiceDisputeError(err?.message || "Action failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInvoiceDisputeRespond = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disputeInvoice || !vendorDisputeResponse.trim()) return;
+    setBusy(true);
+    setInvoiceDisputeError("");
+    try {
+      const res = await fetch(
+        `${apiBase}/api/v1/vendor/invoices/${disputeInvoice.id}/dispute/respond`,
+        {
+          method: "POST",
+          headers: { ...buildAuthHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({ response: vendorDisputeResponse.trim() }),
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.message || "Failed to submit response");
+      setInvoiceDispute(json);
+      setVendorDisputeResponse("");
+      setMessage("Invoice dispute response sent to buyer.");
+      await loadInvoices();
+    } catch (err: any) {
+      setInvoiceDisputeError(err?.message || "Failed to submit response");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInvoiceDisputeResolve = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disputeInvoice || !invResolveReason.trim()) return;
+    setBusy(true);
+    setInvoiceDisputeError("");
+    try {
+      const res = await fetch(
+        `${apiBase}/api/v1/vendor/invoices/${disputeInvoice.id}/dispute/resolve`,
+        {
+          method: "POST",
+          headers: { ...buildAuthHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            resolution: invResolveChoice,
+            reason: invResolveReason.trim(),
+          }),
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.message || "Failed to resolve dispute");
+      setInvoiceDispute(json);
+      setInvResolveReason("");
+      setMessage(`Invoice dispute ${invResolveChoice.toLowerCase()}.`);
+      await loadInvoices();
+    } catch (err: any) {
+      setInvoiceDisputeError(err?.message || "Resolution failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadInvoiceDisputeEvidence = async (invoiceId: string) => {
+    setInvoiceDisputeError("");
+    try {
+      const res = await fetch(
+        `${apiBase}/api/v1/vendor/invoices/${invoiceId}/dispute/evidence/download`,
+        { headers: buildAuthHeaders() },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.downloadUrl) {
+        throw new Error(json?.message || "Unable to download evidence");
+      }
+      window.open(json.downloadUrl, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      setInvoiceDisputeError(err?.message || "Unable to download evidence");
     }
   };
 
@@ -1172,6 +1316,13 @@ export default function VendorInvoicesPage() {
                       >
                         {inv.effectiveStatus.replace(/_/g, " ")}
                       </span>
+                      {inv.activeDispute ? (
+                        <div className="mt-1">
+                          <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                            Dispute: {inv.activeDispute.status.replace(/_/g, " ")}
+                          </span>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1188,6 +1339,15 @@ export default function VendorInvoicesPage() {
                         >
                           PDF
                         </button>
+                        {inv.activeDispute ? (
+                          <button
+                            type="button"
+                            onClick={() => void openInvoiceDisputeModal(inv)}
+                            className="rounded border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            View Dispute
+                          </button>
+                        ) : null}
                         {inv.status !== "CANCELLED" && inv.balanceDueMinor > 0 && (
                           <button
                             type="button"
@@ -1418,6 +1578,194 @@ export default function VendorInvoicesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {/* Vendor Invoice Dispute Details & Response Modal */}
+        {disputeInvoice && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+            onClick={() => setDisputeInvoice(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vendor-invoice-dispute-title"
+          >
+            <div
+              className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3
+                    id="vendor-invoice-dispute-title"
+                    className="text-lg font-semibold text-slate-900"
+                  >
+                    Invoice Dispute — {disputeInvoice.invoiceNumber}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Buyer: {disputeInvoice.buyerOrganization?.name || "Buyer"} · Order #
+                    {disputeInvoice.order?.orderNumber || disputeInvoice.orderId} · Total:{" "}
+                    {formatMoney(disputeInvoice.totalMinor, disputeInvoice.currency)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDisputeInvoice(null)}
+                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700"
+                >
+                  Close
+                </button>
+              </div>
+
+              {invoiceDisputeError ? (
+                <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {invoiceDisputeError}
+                </div>
+              ) : null}
+
+              {invoiceDisputeLoading ? (
+                <div className="mt-4 h-32 animate-pulse rounded-xl bg-slate-100" />
+              ) : !invoiceDispute ? (
+                <p className="mt-4 text-sm text-slate-500">
+                  No dispute details found for this invoice.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-4 text-xs">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900">
+                        Category: {invoiceDispute.category?.replace(/_/g, " ")}
+                      </span>
+                      <span className="rounded-full bg-rose-100 px-2.5 py-0.5 font-semibold text-rose-800">
+                        {invoiceDispute.status?.replace(/_/g, " ")}
+                      </span>
+                    </div>
+                    <p className="text-slate-800">
+                      <strong>Buyer Reason:</strong> {invoiceDispute.reason}
+                    </p>
+                    {invoiceDispute.description ? (
+                      <p className="text-slate-700">{invoiceDispute.description}</p>
+                    ) : null}
+                    {invoiceDispute.disputedAmountMinor ? (
+                      <p className="text-slate-700">
+                        <strong>Disputed Amount:</strong>{" "}
+                        {formatMoney(invoiceDispute.disputedAmountMinor, disputeInvoice.currency)}
+                      </p>
+                    ) : null}
+                    {invoiceDispute.hasEvidence ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadInvoiceDisputeEvidence(disputeInvoice.id)}
+                        className="font-medium text-indigo-600 hover:underline"
+                      >
+                        Download Evidence ({invoiceDispute.evidenceFileName || "attachment"})
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {invoiceDispute.vendorResponse ? (
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+                      <p className="font-semibold text-indigo-900">Vendor Response</p>
+                      <p className="mt-1 text-indigo-800">{invoiceDispute.vendorResponse}</p>
+                    </div>
+                  ) : null}
+
+                  {invoiceDispute.status === "OPEN" ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleInvoiceDisputeReview()}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      Mark Under Review
+                    </button>
+                  ) : null}
+
+                  {(invoiceDispute.status === "OPEN" ||
+                    invoiceDispute.status === "UNDER_REVIEW") && (
+                    <form onSubmit={handleInvoiceDisputeRespond} className="space-y-2 border-t border-slate-200 pt-3">
+                      <label className="block font-semibold text-slate-900">
+                        Respond to Buyer Dispute
+                      </label>
+                      <textarea
+                        rows={2}
+                        required
+                        value={vendorDisputeResponse}
+                        onChange={(e) => setVendorDisputeResponse(e.target.value)}
+                        placeholder="Provide clarification or supporting explanation..."
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !vendorDisputeResponse.trim()}
+                        className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        Send Response
+                      </button>
+                    </form>
+                  )}
+
+                  {invoiceDispute.status !== "RESOLVED" &&
+                  invoiceDispute.status !== "CLOSED" ? (
+                    <form onSubmit={handleInvoiceDisputeResolve} className="space-y-2 border-t border-slate-200 pt-3">
+                      <p className="font-semibold text-slate-900">Resolve or Close Dispute</p>
+                      <div className="flex gap-2">
+                        <select
+                          value={invResolveChoice}
+                          onChange={(e) => setInvResolveChoice(e.target.value as any)}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="RESOLVED">Resolve</option>
+                          <option value="CLOSED">Close</option>
+                        </select>
+                        <input
+                          type="text"
+                          required
+                          value={invResolveReason}
+                          onChange={(e) => setInvResolveReason(e.target.value)}
+                          placeholder="Resolution / closure note..."
+                          className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="rounded-lg bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          Submit
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                      <p className="font-semibold text-emerald-900">
+                        {invoiceDispute.status} Note
+                      </p>
+                      <p className="mt-1 text-emerald-800">
+                        {invoiceDispute.resolutionReason || invoiceDispute.closedReason}
+                      </p>
+                    </div>
+                  )}
+
+                  {Array.isArray(invoiceDispute.history) && invoiceDispute.history.length > 0 ? (
+                    <div className="border-t border-slate-200 pt-3">
+                      <p className="font-semibold text-slate-700">Audit History</p>
+                      <ul className="mt-2 space-y-1.5">
+                        {invoiceDispute.history.map((h: any) => (
+                          <li key={h.id} className="flex justify-between gap-2 text-slate-600">
+                            <span>
+                              <strong>{h.newStatus?.replace(/_/g, " ")}</strong>
+                              {h.note ? ` — ${h.note}` : ""}
+                              {h.actor?.name ? ` (${h.actor.name})` : ""}
+                            </span>
+                            <span>{new Date(h.createdAt).toLocaleString()}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

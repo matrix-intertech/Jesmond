@@ -12,11 +12,13 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   VendorOfflinePaymentMethod,
   VendorOrderPaymentStatus,
   VendorOrderRefundStatus,
+  VendorPaymentDisputeCategory,
   VendorReviewModerationStatus,
 } from '@prisma/client';
 
@@ -70,6 +72,52 @@ export class ConfirmVendorPaymentDto {
 }
 
 export class DisputeVendorPaymentDto {
+  @ApiPropertyOptional({ enum: VendorPaymentDisputeCategory })
+  @IsOptional()
+  @IsEnum(VendorPaymentDisputeCategory)
+  category?: VendorPaymentDisputeCategory;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(3000)
+  description?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  disputedAmountMinor?: number;
+}
+
+export class UpdateDisputeReviewDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
+export class RespondToDisputeDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(3000)
+  response!: string;
+}
+
+export class ResolveDisputeDto {
+  @ApiProperty({ enum: ['RESOLVED', 'CLOSED'] })
+  @IsIn(['RESOLVED', 'CLOSED'])
+  resolution!: 'RESOLVED' | 'CLOSED';
+
   @ApiProperty()
   @IsString()
   @IsNotEmpty()

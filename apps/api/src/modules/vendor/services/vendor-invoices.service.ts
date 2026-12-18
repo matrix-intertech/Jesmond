@@ -10,6 +10,8 @@ import {
   ActorType,
   Prisma,
   VendorAccountStatus,
+  VendorDisputeWorkflowStatus,
+  VendorInvoiceDisputeCategory,
   VendorInvoiceStatus,
   VendorOfflinePaymentMethod,
   VendorOrderPaymentStatus,
@@ -20,6 +22,7 @@ import {
 } from '@prisma/client';
 import { BuyerBranchScope } from '../guards/buyer-adjacent-branch.guard';
 import { PrismaService } from '../../prisma/prisma.service';
+import { StorageService } from '../../properties/core/storage.service';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
 import { VendorNotificationsService } from './vendor-notifications.service';
@@ -31,9 +34,15 @@ import {
   CreateVendorInvoiceDto,
   ListVendorCreditSalesQueryDto,
   ListVendorInvoicesQueryDto,
+  RaiseInvoiceDisputeDto,
   RecordInvoiceDirectPaymentDto,
   UpdateVendorInvoiceDto,
 } from '../dto/vendor-invoice.dto';
+import {
+  ResolveDisputeDto,
+  RespondToDisputeDto,
+  UpdateDisputeReviewDto,
+} from '../dto/vendor-phase5.dto';
 import { buildVendorInvoicePdfBuffer } from '../utils/invoice-pdf.util';
 
 const INVOICE_ELIGIBLE_ORDER_STATUSES: VendorOrderStatus[] = [
@@ -48,6 +57,7 @@ export class VendorInvoicesService {
     private readonly prisma: PrismaService,
     @Optional() private readonly accessService?: VendorAccessService,
     @Optional() private readonly vendorNotifications?: VendorNotificationsService,
+    @Optional() private readonly storage?: StorageService,
   ) {}
 
   private assertOrgContext(user: AuthenticatedOrgUser): string {
@@ -373,6 +383,9 @@ export class VendorInvoicesService {
       balanceDueMinor: computed.balanceDueMinor,
       latestPaymentReference: computed.latestPaymentReference,
       latestPaymentDate: computed.latestPaymentDate,
+      ...(Array.isArray((invoice as any).disputes)
+        ? { activeDispute: (invoice as any).disputes[0] ?? null }
+        : {}),
     };
   }
 
@@ -783,6 +796,26 @@ export class VendorInvoicesService {
             refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
           },
         },
+        disputes: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            status: true,
+            category: true,
+            reason: true,
+            description: true,
+            disputedAmountMinor: true,
+            evidenceFileName: true,
+            vendorResponse: true,
+            respondedAt: true,
+            resolutionReason: true,
+            resolvedAt: true,
+            closedReason: true,
+            closedAt: true,
+            createdAt: true,
+          },
+        },
       },
     });
 
@@ -888,6 +921,26 @@ export class VendorInvoicesService {
               },
             },
             refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
+          },
+        },
+        disputes: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            status: true,
+            category: true,
+            reason: true,
+            description: true,
+            disputedAmountMinor: true,
+            evidenceFileName: true,
+            vendorResponse: true,
+            respondedAt: true,
+            resolutionReason: true,
+            resolvedAt: true,
+            closedReason: true,
+            closedAt: true,
+            createdAt: true,
           },
         },
       },
@@ -1157,6 +1210,26 @@ export class VendorInvoicesService {
               },
             },
             refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
+          },
+        },
+        disputes: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            status: true,
+            category: true,
+            reason: true,
+            description: true,
+            disputedAmountMinor: true,
+            evidenceFileName: true,
+            vendorResponse: true,
+            respondedAt: true,
+            resolutionReason: true,
+            resolvedAt: true,
+            closedReason: true,
+            closedAt: true,
+            createdAt: true,
           },
         },
       },
@@ -1696,6 +1769,26 @@ export class VendorInvoicesService {
             refunds: { select: { invoiceId: true, amountMinor: true, currency: true, status: true } },
           },
         },
+        disputes: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            status: true,
+            category: true,
+            reason: true,
+            description: true,
+            disputedAmountMinor: true,
+            evidenceFileName: true,
+            vendorResponse: true,
+            respondedAt: true,
+            resolutionReason: true,
+            resolvedAt: true,
+            closedReason: true,
+            closedAt: true,
+            createdAt: true,
+          },
+        },
       },
     });
 
@@ -1802,6 +1895,597 @@ export class VendorInvoicesService {
     return {
       filename: `${invoice.invoiceNumber}.pdf`,
       buffer,
+    };
+  }
+
+  private async enrichInvoiceDispute(dispute: any) {
+    const actorIds = Array.from(
+      new Set(
+        [
+          dispute.raisedByUserId,
+          dispute.respondedByUserId,
+          dispute.resolvedByUserId,
+          dispute.closedByUserId,
+          ...(Array.isArray(dispute.history)
+            ? dispute.history.map((h: any) => h.actorUserId)
+            : []),
+        ].filter(Boolean),
+      ),
+    ) as string[];
+
+    const users =
+      actorIds.length > 0 && typeof this.prisma.user?.findMany === 'function'
+        ? await this.prisma.user.findMany({
+            where: { id: { in: actorIds } },
+            select: { id: true, firstName: true, lastName: true },
+          })
+        : [];
+    const userMap = new Map(
+      users.map((u) => {
+        const name = [u.firstName, u.lastName].filter(Boolean).join(' ').trim();
+        return [u.id, { id: u.id, name: name || 'Authorized User' }];
+      }),
+    );
+
+    const { evidenceKey, ...rest } = dispute;
+    return {
+      ...rest,
+      hasEvidence: Boolean(evidenceKey),
+      raisedBy: userMap.get(dispute.raisedByUserId) ?? null,
+      respondedBy: dispute.respondedByUserId
+        ? (userMap.get(dispute.respondedByUserId) ?? null)
+        : null,
+      resolvedBy: dispute.resolvedByUserId
+        ? (userMap.get(dispute.resolvedByUserId) ?? null)
+        : null,
+      closedBy: dispute.closedByUserId
+        ? (userMap.get(dispute.closedByUserId) ?? null)
+        : null,
+      history: Array.isArray(dispute.history)
+        ? dispute.history.map((h: any) => ({
+            ...h,
+            actor: userMap.get(h.actorUserId) ?? null,
+          }))
+        : [],
+    };
+  }
+
+  async raiseBuyerInvoiceDispute(
+    user: AuthenticatedOrgUser,
+    invoiceId: string,
+    dto: RaiseInvoiceDisputeDto,
+    evidenceFile?: Express.Multer.File,
+  ) {
+    const buyerOrgId = this.assertOrgContext(user);
+    const trimmedReason = dto.reason?.trim();
+    if (!trimmedReason) {
+      throw new BadRequestException('A dispute explanation is required.');
+    }
+
+    let uploadedEvidence: {
+      key: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+    } | null = null;
+    if (evidenceFile) {
+      if (evidenceFile.size > 10 * 1024 * 1024) {
+        throw new BadRequestException(
+          'Evidence attachment must be 10 MB or smaller.',
+        );
+      }
+      if (!this.storage) {
+        throw new BadRequestException('Attachment storage is not configured.');
+      }
+      const res = await this.storage.uploadVendorPaymentProof(
+        buyerOrgId,
+        invoiceId,
+        evidenceFile,
+      );
+      uploadedEvidence = {
+        key: res.key,
+        fileName: evidenceFile.originalname,
+        mimeType: res.mimeType,
+        sizeBytes: res.sizeBytes,
+      };
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorInvoice" WHERE id = ${invoiceId} FOR UPDATE`;
+      }
+      const invoice = await tx.vendorInvoice.findUnique({
+        where: { id: invoiceId },
+        include: {
+          vendorAccount: { select: { organizationId: true } },
+        },
+      });
+      if (!invoice) {
+        throw new NotFoundException('Invoice not found.');
+      }
+      if (invoice.buyerOrganizationId !== buyerOrgId) {
+        throw new ForbiddenException(
+          'Only the buyer organization for this invoice may raise an invoice dispute.',
+        );
+      }
+      if (
+        invoice.status === VendorInvoiceStatus.DRAFT ||
+        invoice.status === VendorInvoiceStatus.CANCELLED
+      ) {
+        throw new BadRequestException(
+          `Invoices in ${invoice.status} status cannot be disputed.`,
+        );
+      }
+      if (
+        dto.disputedAmountMinor !== undefined &&
+        dto.disputedAmountMinor > invoice.totalMinor
+      ) {
+        throw new BadRequestException(
+          `Disputed amount (${dto.disputedAmountMinor}) cannot exceed invoice total (${invoice.totalMinor}).`,
+        );
+      }
+
+      const existingActive = await tx.vendorInvoiceDispute.findFirst({
+        where: {
+          invoiceId: invoice.id,
+          status: {
+            in: [
+              VendorDisputeWorkflowStatus.OPEN,
+              VendorDisputeWorkflowStatus.UNDER_REVIEW,
+              VendorDisputeWorkflowStatus.RESPONDED,
+            ],
+          },
+        },
+        select: { id: true },
+      });
+      if (existingActive) {
+        throw new ConflictException(
+          'An active dispute already exists for this invoice.',
+        );
+      }
+
+      const created = await tx.vendorInvoiceDispute.create({
+        data: {
+          invoiceId: invoice.id,
+          orderId: invoice.orderId,
+          buyerOrganizationId: invoice.buyerOrganizationId,
+          vendorAccountId: invoice.vendorAccountId,
+          raisedByUserId: user.id,
+          raisedByOrganizationId: buyerOrgId,
+          category: dto.category ?? VendorInvoiceDisputeCategory.OTHER,
+          reason: trimmedReason,
+          description: dto.description?.trim() || null,
+          disputedAmountMinor: dto.disputedAmountMinor ?? null,
+          evidenceFileName: uploadedEvidence?.fileName ?? null,
+          evidenceKey: uploadedEvidence?.key ?? null,
+          evidenceMimeType: uploadedEvidence?.mimeType ?? null,
+          evidenceSizeBytes: uploadedEvidence?.sizeBytes ?? null,
+          status: VendorDisputeWorkflowStatus.OPEN,
+        },
+        include: { history: { orderBy: { createdAt: 'desc' } } },
+      });
+
+      await tx.vendorInvoiceDisputeHistory.create({
+        data: {
+          disputeId: created.id,
+          previousStatus: null,
+          newStatus: VendorDisputeWorkflowStatus.OPEN,
+          note: trimmedReason,
+          actorUserId: user.id,
+          actorOrganizationId: buyerOrgId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          actorType: ActorType.USER,
+          action: 'vendor.invoice.disputed',
+          resourceType: 'VendorInvoiceDispute',
+          resourceId: created.id,
+          changes: {
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            category: created.category,
+            reason: trimmedReason,
+            disputedAmountMinor: created.disputedAmountMinor,
+          },
+        },
+      });
+
+      return {
+        created,
+        invoiceNumber: invoice.invoiceNumber,
+        vendorOrgId: invoice.vendorAccount.organizationId,
+      };
+    });
+
+    await this.vendorNotifications?.notifyOrganizationAdmins({
+      organizationId: result.vendorOrgId,
+      type: 'VENDOR_INVOICE_DISPUTED',
+      title: `Invoice Disputed: ${result.invoiceNumber}`,
+      body: `Buyer raised a dispute on invoice ${result.invoiceNumber}: ${trimmedReason}`,
+      actionUrl: `/vendor/invoices/${invoiceId}`,
+      metadata: { invoiceId, disputeId: result.created.id },
+      idempotencyPrefix: `vendor-inv-disp:${result.created.id}`,
+    });
+
+    return this.enrichInvoiceDispute(result.created);
+  }
+
+  async getVendorInvoiceDispute(user: AuthenticatedOrgUser, invoiceId: string) {
+    const invoice = await this.getVendorInvoice(user, invoiceId);
+    const dispute = await this.prisma.vendorInvoiceDispute.findFirst({
+      where: { invoiceId: invoice.id },
+      orderBy: { createdAt: 'desc' },
+      include: { history: { orderBy: { createdAt: 'desc' } } },
+    });
+    if (!dispute) {
+      throw new NotFoundException('No dispute record found for this invoice.');
+    }
+    return this.enrichInvoiceDispute(dispute);
+  }
+
+  async getBuyerInvoiceDispute(user: AuthenticatedOrgUser, invoiceId: string) {
+    const invoice = await this.getBuyerInvoice(user, invoiceId);
+    const dispute = await this.prisma.vendorInvoiceDispute.findFirst({
+      where: { invoiceId: invoice.id },
+      orderBy: { createdAt: 'desc' },
+      include: { history: { orderBy: { createdAt: 'desc' } } },
+    });
+    if (!dispute) {
+      throw new NotFoundException('No dispute record found for this invoice.');
+    }
+    return this.enrichInvoiceDispute(dispute);
+  }
+
+  async markInvoiceDisputeUnderReview(
+    user: AuthenticatedOrgUser,
+    invoiceId: string,
+    dto: UpdateDisputeReviewDto,
+  ) {
+    const { organizationId } = await this.assertVendorOrgContext(user);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorInvoice" WHERE id = ${invoiceId} FOR UPDATE`;
+      }
+      const invoice = await tx.vendorInvoice.findUnique({
+        where: { id: invoiceId },
+        include: {
+          vendorAccount: { select: { organizationId: true } },
+          order: { select: { profileId: true, locationId: true } },
+        },
+      });
+      if (!invoice || invoice.vendorAccount.organizationId !== organizationId) {
+        throw new NotFoundException('Invoice not found.');
+      }
+      if (this.accessService) {
+        await this.accessService.assertStaffHasProfileAccess(
+          invoice.order.profileId,
+          user,
+          { locationId: invoice.order.locationId ?? undefined },
+        );
+      }
+
+      const dispute = await tx.vendorInvoiceDispute.findFirst({
+        where: { invoiceId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!dispute) {
+        throw new NotFoundException('Invoice dispute not found.');
+      }
+      if (dispute.status !== VendorDisputeWorkflowStatus.OPEN) {
+        throw new BadRequestException(
+          `Only OPEN disputes can be moved to UNDER_REVIEW (current: ${dispute.status}).`,
+        );
+      }
+
+      const saved = await tx.vendorInvoiceDispute.update({
+        where: { id: dispute.id },
+        data: {
+          status: VendorDisputeWorkflowStatus.UNDER_REVIEW,
+          assignedToUserId: user.id,
+        },
+        include: { history: { orderBy: { createdAt: 'desc' } } },
+      });
+
+      await tx.vendorInvoiceDisputeHistory.create({
+        data: {
+          disputeId: dispute.id,
+          previousStatus: dispute.status,
+          newStatus: VendorDisputeWorkflowStatus.UNDER_REVIEW,
+          note: dto?.note?.trim() || 'Invoice dispute placed under review',
+          actorUserId: user.id,
+          actorOrganizationId: organizationId,
+        },
+      });
+
+      return saved;
+    });
+
+    return this.enrichInvoiceDispute(updated);
+  }
+
+  async respondToInvoiceDispute(
+    user: AuthenticatedOrgUser,
+    invoiceId: string,
+    dto: RespondToDisputeDto,
+  ) {
+    const { organizationId } = await this.assertVendorOrgContext(user);
+    const responseText = dto.response?.trim();
+    if (!responseText) {
+      throw new BadRequestException('Response text is required.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorInvoice" WHERE id = ${invoiceId} FOR UPDATE`;
+      }
+      const invoice = await tx.vendorInvoice.findUnique({
+        where: { id: invoiceId },
+        include: {
+          vendorAccount: { select: { organizationId: true } },
+          order: { select: { profileId: true, locationId: true } },
+        },
+      });
+      if (!invoice || invoice.vendorAccount.organizationId !== organizationId) {
+        throw new NotFoundException('Invoice not found.');
+      }
+      if (this.accessService) {
+        await this.accessService.assertStaffHasProfileAccess(
+          invoice.order.profileId,
+          user,
+          { locationId: invoice.order.locationId ?? undefined },
+        );
+      }
+
+      const dispute = await tx.vendorInvoiceDispute.findFirst({
+        where: { invoiceId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!dispute) {
+        throw new NotFoundException('Invoice dispute not found.');
+      }
+      if (
+        dispute.status !== VendorDisputeWorkflowStatus.OPEN &&
+        dispute.status !== VendorDisputeWorkflowStatus.UNDER_REVIEW
+      ) {
+        throw new BadRequestException(
+          `Cannot respond to an invoice dispute in ${dispute.status} status.`,
+        );
+      }
+
+      const saved = await tx.vendorInvoiceDispute.update({
+        where: { id: dispute.id },
+        data: {
+          status: VendorDisputeWorkflowStatus.RESPONDED,
+          vendorResponse: responseText,
+          respondedByUserId: user.id,
+          respondedAt: new Date(),
+        },
+        include: { history: { orderBy: { createdAt: 'desc' } } },
+      });
+
+      await tx.vendorInvoiceDisputeHistory.create({
+        data: {
+          disputeId: dispute.id,
+          previousStatus: dispute.status,
+          newStatus: VendorDisputeWorkflowStatus.RESPONDED,
+          note: responseText,
+          actorUserId: user.id,
+          actorOrganizationId: organizationId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          actorType: ActorType.USER,
+          action: 'vendor.invoice_dispute.responded',
+          resourceType: 'VendorInvoiceDispute',
+          resourceId: dispute.id,
+          changes: {
+            previousStatus: dispute.status,
+            newStatus: VendorDisputeWorkflowStatus.RESPONDED,
+          },
+        },
+      });
+
+      return {
+        saved,
+        invoiceNumber: invoice.invoiceNumber,
+        buyerOrgId: invoice.buyerOrganizationId,
+        orderId: invoice.orderId,
+      };
+    });
+
+    await this.vendorNotifications?.notifyOrganizationAdmins({
+      organizationId: result.buyerOrgId,
+      type: 'VENDOR_INVOICE_DISPUTED',
+      title: `Vendor Responded to Dispute on ${result.invoiceNumber}`,
+      body: responseText,
+      actionUrl: `/buyer/vendor/orders`,
+      metadata: {
+        invoiceId,
+        orderId: result.orderId,
+        disputeId: result.saved.id,
+      },
+      idempotencyPrefix: `vendor-inv-disp-resp:${result.saved.id}:${result.saved.respondedAt?.toISOString() ?? ''}`,
+    });
+
+    return this.enrichInvoiceDispute(result.saved);
+  }
+
+  async resolveInvoiceDispute(
+    user: AuthenticatedOrgUser,
+    side: 'BUYER' | 'VENDOR',
+    invoiceId: string,
+    dto: ResolveDisputeDto,
+  ) {
+    const orgId = this.assertOrgContext(user);
+    const reasonText = dto.reason?.trim();
+    if (!reasonText) {
+      throw new BadRequestException('A resolution reason is required.');
+    }
+
+    const targetStatus =
+      dto.resolution === 'CLOSED'
+        ? VendorDisputeWorkflowStatus.CLOSED
+        : VendorDisputeWorkflowStatus.RESOLVED;
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorInvoice" WHERE id = ${invoiceId} FOR UPDATE`;
+      }
+      const invoice = await tx.vendorInvoice.findUnique({
+        where: { id: invoiceId },
+        include: {
+          vendorAccount: { select: { organizationId: true } },
+          order: { select: { profileId: true, locationId: true } },
+        },
+      });
+      if (!invoice) {
+        throw new NotFoundException('Invoice not found.');
+      }
+
+      if (side === 'BUYER') {
+        if (invoice.buyerOrganizationId !== orgId) {
+          throw new ForbiddenException(
+            'You do not have access to resolve this invoice dispute.',
+          );
+        }
+      } else {
+        if (invoice.vendorAccount.organizationId !== orgId) {
+          throw new ForbiddenException(
+            'You do not have access to resolve this invoice dispute.',
+          );
+        }
+        if (this.accessService) {
+          await this.accessService.assertStaffHasProfileAccess(
+            invoice.order.profileId,
+            user,
+            { locationId: invoice.order.locationId ?? undefined },
+          );
+        }
+      }
+
+      const dispute = await tx.vendorInvoiceDispute.findFirst({
+        where: { invoiceId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!dispute) {
+        throw new NotFoundException('Invoice dispute not found.');
+      }
+      if (
+        dispute.status === VendorDisputeWorkflowStatus.RESOLVED ||
+        dispute.status === VendorDisputeWorkflowStatus.CLOSED
+      ) {
+        throw new BadRequestException(
+          `Invoice dispute is already ${dispute.status}.`,
+        );
+      }
+
+      const now = new Date();
+      const saved = await tx.vendorInvoiceDispute.update({
+        where: { id: dispute.id },
+        data: {
+          status: targetStatus,
+          ...(targetStatus === VendorDisputeWorkflowStatus.RESOLVED
+            ? {
+                resolutionReason: reasonText,
+                resolvedByUserId: user.id,
+                resolvedAt: now,
+              }
+            : {
+                closedReason: reasonText,
+                closedByUserId: user.id,
+                closedAt: now,
+              }),
+        },
+        include: { history: { orderBy: { createdAt: 'desc' } } },
+      });
+
+      await tx.vendorInvoiceDisputeHistory.create({
+        data: {
+          disputeId: dispute.id,
+          previousStatus: dispute.status,
+          newStatus: targetStatus,
+          note: reasonText,
+          actorUserId: user.id,
+          actorOrganizationId: orgId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          actorType: ActorType.USER,
+          action:
+            targetStatus === VendorDisputeWorkflowStatus.RESOLVED
+              ? 'vendor.invoice_dispute.resolved'
+              : 'vendor.invoice_dispute.closed',
+          resourceType: 'VendorInvoiceDispute',
+          resourceId: dispute.id,
+          changes: {
+            previousStatus: dispute.status,
+            newStatus: targetStatus,
+            reason: reasonText,
+          },
+        },
+      });
+
+      return {
+        saved,
+        invoiceNumber: invoice.invoiceNumber,
+        notifyOrgId:
+          side === 'BUYER'
+            ? invoice.vendorAccount.organizationId
+            : invoice.buyerOrganizationId,
+        actionUrl: side === 'BUYER' ? `/vendor/invoices/${invoiceId}` : `/buyer/vendor/orders`,
+      };
+    });
+
+    await this.vendorNotifications?.notifyOrganizationAdmins({
+      organizationId: result.notifyOrgId,
+      type: 'VENDOR_INVOICE_DISPUTED',
+      title: `Invoice Dispute ${targetStatus}: ${result.invoiceNumber}`,
+      body: reasonText,
+      actionUrl: result.actionUrl,
+      metadata: { invoiceId, disputeId: result.saved.id },
+      idempotencyPrefix: `vendor-inv-disp-res:${result.saved.id}:${targetStatus}`,
+    });
+
+    return this.enrichInvoiceDispute(result.saved);
+  }
+
+  async getInvoiceDisputeEvidenceDownloadUrl(
+    user: AuthenticatedOrgUser,
+    side: 'BUYER' | 'VENDOR',
+    invoiceId: string,
+  ) {
+    const dispute =
+      side === 'BUYER'
+        ? await this.getBuyerInvoiceDispute(user, invoiceId)
+        : await this.getVendorInvoiceDispute(user, invoiceId);
+
+    const raw = await this.prisma.vendorInvoiceDispute.findUnique({
+      where: { id: dispute.id },
+      select: { evidenceKey: true, evidenceFileName: true },
+    });
+    if (!raw?.evidenceKey) {
+      throw new NotFoundException('No evidence attachment uploaded for this dispute.');
+    }
+    if (!this.storage) {
+      throw new BadRequestException('Attachment storage is not configured.');
+    }
+    const downloadUrl = await this.storage.getSignedDownloadUrl(
+      raw.evidenceKey,
+      900,
+    );
+    return {
+      disputeId: dispute.id,
+      fileName: raw.evidenceFileName,
+      downloadUrl,
     };
   }
 }

@@ -8,8 +8,11 @@ import {
   Query,
   Request,
   Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
@@ -37,9 +40,15 @@ import {
   CreateVendorInvoiceDto,
   ListVendorCreditSalesQueryDto,
   ListVendorInvoicesQueryDto,
+  RaiseInvoiceDisputeDto,
   RecordInvoiceDirectPaymentDto,
   UpdateVendorInvoiceDto,
 } from '../dto/vendor-invoice.dto';
+import {
+  ResolveDisputeDto,
+  RespondToDisputeDto,
+  UpdateDisputeReviewDto,
+} from '../dto/vendor-phase5.dto';
 
 @Controller('vendor/invoices')
 @UseGuards(JwtAuthGuard, RolesGuard, VendorAccountGuard, VendorPermissionGuard)
@@ -166,6 +175,66 @@ export class VendorInvoicesController {
     );
     res.send(buffer);
   }
+
+  @Get(':id/dispute')
+  @RequireVendorPermission('vendor.invoices.view')
+  async getInvoiceDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+  ) {
+    return this.invoicesService.getVendorInvoiceDispute(req.user, id);
+  }
+
+  @Get(':id/dispute/evidence/download')
+  @RequireVendorPermission('vendor.invoices.view')
+  async downloadInvoiceDisputeEvidence(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+  ) {
+    return this.invoicesService.getInvoiceDisputeEvidenceDownloadUrl(
+      req.user,
+      'VENDOR',
+      id,
+    );
+  }
+
+  @Post(':id/dispute/review')
+  @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.invoices.update')
+  async reviewInvoiceDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+    @Body() dto: UpdateDisputeReviewDto,
+  ) {
+    return this.invoicesService.markInvoiceDisputeUnderReview(req.user, id, dto);
+  }
+
+  @Post(':id/dispute/respond')
+  @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.invoices.update')
+  async respondToInvoiceDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+    @Body() dto: RespondToDisputeDto,
+  ) {
+    return this.invoicesService.respondToInvoiceDispute(req.user, id, dto);
+  }
+
+  @Post(':id/dispute/resolve')
+  @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.invoices.update')
+  async resolveInvoiceDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+    @Body() dto: ResolveDisputeDto,
+  ) {
+    return this.invoicesService.resolveInvoiceDispute(
+      req.user,
+      'VENDOR',
+      id,
+      dto,
+    );
+  }
 }
 
 @Controller('procurement/invoices')
@@ -204,5 +273,59 @@ export class BuyerInvoicesController {
       `attachment; filename="${filename}"`,
     );
     res.send(buffer);
+  }
+
+  @Post(':id/dispute')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  @UseInterceptors(
+    FileInterceptor('evidence', { limits: { fileSize: 10 * 1024 * 1024 } }),
+  )
+  async raiseInvoiceDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+    @Body() dto: RaiseInvoiceDisputeDto,
+    @UploadedFile() evidence?: Express.Multer.File,
+  ) {
+    return this.invoicesService.raiseBuyerInvoiceDispute(
+      req.user,
+      id,
+      dto,
+      evidence,
+    );
+  }
+
+  @Get(':id/dispute')
+  async getBuyerInvoiceDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+  ) {
+    return this.invoicesService.getBuyerInvoiceDispute(req.user, id);
+  }
+
+  @Get(':id/dispute/evidence/download')
+  async downloadBuyerInvoiceDisputeEvidence(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+  ) {
+    return this.invoicesService.getInvoiceDisputeEvidenceDownloadUrl(
+      req.user,
+      'BUYER',
+      id,
+    );
+  }
+
+  @Post(':id/dispute/resolve')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  async resolveBuyerInvoiceDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('id') id: string,
+    @Body() dto: ResolveDisputeDto,
+  ) {
+    return this.invoicesService.resolveInvoiceDispute(
+      req.user,
+      'BUYER',
+      id,
+      dto,
+    );
   }
 }

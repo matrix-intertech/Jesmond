@@ -81,6 +81,24 @@ export default function BuyerOrdersPage() {
   const [payError, setPayError] = useState<string | null>(null);
   const [paySuccess, setPaySuccess] = useState<string | null>(null);
 
+  // Buyer Invoice Dispute modal state
+  const [disputingInvoice, setDisputingInvoice] = useState<any | null>(null);
+  const [invDispCategory, setInvDispCategory] = useState("INCORRECT_INVOICE_AMOUNT");
+  const [invDispReason, setInvDispReason] = useState("");
+  const [invDispDesc, setInvDispDesc] = useState("");
+  const [invDispEvidence, setInvDispEvidence] = useState<File | null>(null);
+  const [invDispBusy, setInvDispBusy] = useState(false);
+  const [invDispError, setInvDispError] = useState<string | null>(null);
+
+  const [viewingInvDispute, setViewingInvDispute] = useState<any | null>(null);
+  const [invDisputeDetail, setInvDisputeDetail] = useState<any | null>(null);
+  const [buyerResolveReason, setBuyerResolveReason] = useState("");
+
+  // Buyer Payment Dispute response modal state
+  const [respondingPayment, setRespondingPayment] = useState<any | null>(null);
+  const [payDisputeDetail, setPayDisputeDetail] = useState<any | null>(null);
+  const [buyerPayRespText, setBuyerPayRespText] = useState("");
+
   const loadOrders = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -516,8 +534,13 @@ export default function BuyerOrdersPage() {
                             <span className="ml-2 rounded-full border border-border-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-semibold">
                               {String(inv.effectiveStatus || inv.status).replace(/_/g, " ")}
                             </span>
+                            {inv.activeDispute ? (
+                              <span className="ml-1.5 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                                Dispute: {String(inv.activeDispute.status).replace(/_/g, " ")}
+                              </span>
+                            ) : null}
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => void handleDownloadBuyerInvoicePdf(inv)}
@@ -525,6 +548,42 @@ export default function BuyerOrdersPage() {
                             >
                               PDF
                             </button>
+                            {inv.activeDispute ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setViewingInvDispute(inv);
+                                  setInvDisputeDetail(null);
+                                  setInvDispError(null);
+                                  const res = await fetch(
+                                    `${getApiUrl()}/api/v1/procurement/invoices/${inv.id}/dispute`,
+                                    { headers: buildAuthHeaders(), credentials: "include" },
+                                  );
+                                  const json = await res.json().catch(() => ({}));
+                                  if (res.ok) setInvDisputeDetail(json);
+                                  else setInvDispError(json?.message || "Unable to load dispute");
+                                }}
+                                className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                View Dispute
+                              </button>
+                            ) : inv.status !== "DRAFT" && inv.status !== "CANCELLED" ? (
+                              <button
+                                type="button"
+                                data-testid={`raise-invoice-dispute-btn-${inv.id}`}
+                                onClick={() => {
+                                  setDisputingInvoice(inv);
+                                  setInvDispCategory("INCORRECT_INVOICE_AMOUNT");
+                                  setInvDispReason("");
+                                  setInvDispDesc("");
+                                  setInvDispEvidence(null);
+                                  setInvDispError(null);
+                                }}
+                                className="rounded-lg border border-rose-300 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-50"
+                              >
+                                Raise Dispute
+                              </button>
+                            ) : null}
                             {inv.balanceDueMinor > 0 && inv.status !== "CANCELLED" && (
                               <button
                                 type="button"
@@ -682,12 +741,346 @@ export default function BuyerOrdersPage() {
                             </div>
                           </form>
                         )}
+                        {invPayments.some((p: any) => p.status === "DISPUTED") ? (
+                          <div className="mt-2 space-y-1 border-t border-border-subtle pt-2">
+                            {invPayments
+                              .filter((p: any) => p.status === "DISPUTED")
+                              .map((p: any) => (
+                                <div
+                                  key={p.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5"
+                                >
+                                  <span className="text-red-800">
+                                    Payment {formatMoney(p.amountMinor, p.currency)} disputed
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      setRespondingPayment(p);
+                                      setPayDisputeDetail(null);
+                                      setBuyerPayRespText("");
+                                      setInvDispError(null);
+                                      const res = await fetch(
+                                        `${getApiUrl()}/api/v1/buyer/vendor/payments/${p.id}/dispute`,
+                                        { headers: buildAuthHeaders(), credentials: "include" },
+                                      );
+                                      const json = await res.json().catch(() => ({}));
+                                      if (res.ok) setPayDisputeDetail(json);
+                                      else setInvDispError(json?.message || "Unable to load payment dispute");
+                                    }}
+                                    className="rounded border border-red-300 bg-white px-2 py-0.5 font-semibold text-red-700 hover:bg-red-50"
+                                  >
+                                    Respond to Payment Dispute
+                                  </button>
+                                </div>
+                              ))}
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })}
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Raise Invoice Dispute Modal */}
+      {disputingInvoice && selectedOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setDisputingInvoice(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold text-text-primary">
+              Raise Invoice Dispute — {disputingInvoice.invoiceNumber}
+            </h3>
+            <p className="mt-1 text-xs text-text-secondary">
+              Vendor: {disputingInvoice.profile?.name || selectedOrder.profile?.name || "Vendor"} · Order #
+              {selectedOrder.orderNumber} · Total:{" "}
+              {formatMoney(disputingInvoice.totalMinor, disputingInvoice.currency)} · Paid:{" "}
+              {formatMoney(disputingInvoice.amountPaidMinor, disputingInvoice.currency)} · Balance:{" "}
+              {formatMoney(disputingInvoice.balanceDueMinor, disputingInvoice.currency)}
+            </p>
+            {invDispError ? (
+              <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {invDispError}
+              </div>
+            ) : null}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!invDispReason.trim()) {
+                  setInvDispError("Explanation is required.");
+                  return;
+                }
+                setInvDispBusy(true);
+                setInvDispError(null);
+                try {
+                  const fd = new FormData();
+                  fd.append("category", invDispCategory);
+                  fd.append("reason", invDispReason.trim());
+                  if (invDispDesc.trim()) fd.append("description", invDispDesc.trim());
+                  if (invDispEvidence) fd.append("evidence", invDispEvidence);
+                  const res = await fetch(
+                    `${getApiUrl()}/api/v1/procurement/invoices/${disputingInvoice.id}/dispute`,
+                    {
+                      method: "POST",
+                      headers: buildAuthHeaders(),
+                      credentials: "include",
+                      body: fd,
+                    },
+                  );
+                  const json = await res.json().catch(() => ({}));
+                  if (!res.ok) throw new Error(json?.message || "Failed to submit invoice dispute");
+                  setPaySuccess(`Dispute raised on ${disputingInvoice.invoiceNumber}.`);
+                  setDisputingInvoice(null);
+                  await loadOrderInvoices(selectedOrder.id);
+                } catch (err: any) {
+                  setInvDispError(err?.message || "Unable to submit invoice dispute");
+                } finally {
+                  setInvDispBusy(false);
+                }
+              }}
+              className="mt-4 space-y-3 text-xs"
+            >
+              <div>
+                <label className="block font-semibold text-text-secondary">Category</label>
+                <select
+                  value={invDispCategory}
+                  onChange={(e) => setInvDispCategory(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-border-subtle px-3 py-2 text-sm"
+                >
+                  <option value="INCORRECT_INVOICE_AMOUNT">Incorrect Invoice Amount</option>
+                  <option value="INCORRECT_QUANTITY">Incorrect Quantity</option>
+                  <option value="MISSING_ITEMS">Missing Items</option>
+                  <option value="INCORRECT_PRODUCT_OR_SERVICE">Incorrect Product or Service</option>
+                  <option value="DUPLICATE_INVOICE">Duplicate Invoice</option>
+                  <option value="INCORRECT_TAX_OR_CHARGES">Incorrect Tax or Charges</option>
+                  <option value="SUPPORTING_DOCUMENTS_MISSING">Supporting Documents Missing</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-text-secondary">Explanation *</label>
+                <input
+                  type="text"
+                  required
+                  value={invDispReason}
+                  onChange={(e) => setInvDispReason(e.target.value)}
+                  placeholder="Summary of invoice discrepancy"
+                  className="mt-1 w-full rounded-lg border border-border-subtle px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-secondary">Detailed Description</label>
+                <textarea
+                  rows={3}
+                  value={invDispDesc}
+                  onChange={(e) => setInvDispDesc(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-border-subtle px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-secondary">Supporting Evidence (optional)</label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  onChange={(e) => setInvDispEvidence(e.target.files?.[0] ?? null)}
+                  className="mt-1 block w-full text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDisputingInvoice(null)}
+                  className="rounded-lg border border-border-subtle px-4 py-2 font-semibold text-text-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={invDispBusy}
+                  className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {invDispBusy ? "Submitting..." : "Submit Dispute"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Buyer View & Resolve Invoice Dispute Modal */}
+      {viewingInvDispute && selectedOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setViewingInvDispute(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between">
+              <h3 className="text-base font-bold text-text-primary">
+                Invoice Dispute — {viewingInvDispute.invoiceNumber}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setViewingInvDispute(null)}
+                className="rounded border border-border-subtle px-2 py-1 font-semibold"
+              >
+                Close
+              </button>
+            </div>
+            {invDisputeDetail ? (
+              <div className="mt-3 space-y-3">
+                <p><strong>Status:</strong> {invDisputeDetail.status}</p>
+                <p><strong>Category:</strong> {String(invDisputeDetail.category).replace(/_/g, " ")}</p>
+                <p><strong>Reason:</strong> {invDisputeDetail.reason}</p>
+                {invDisputeDetail.vendorResponse ? (
+                  <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3">
+                    <p className="font-semibold text-indigo-900">Vendor Response</p>
+                    <p className="mt-1 text-indigo-800">{invDisputeDetail.vendorResponse}</p>
+                  </div>
+                ) : null}
+                {invDisputeDetail.status !== "RESOLVED" && invDisputeDetail.status !== "CLOSED" ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!buyerResolveReason.trim()) return;
+                      setInvDispBusy(true);
+                      const res = await fetch(
+                        `${getApiUrl()}/api/v1/procurement/invoices/${viewingInvDispute.id}/dispute/resolve`,
+                        {
+                          method: "POST",
+                          headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+                          credentials: "include",
+                          body: JSON.stringify({ resolution: "RESOLVED", reason: buyerResolveReason.trim() }),
+                        },
+                      );
+                      const json = await res.json().catch(() => ({}));
+                      setInvDispBusy(false);
+                      if (res.ok) {
+                        setInvDisputeDetail(json);
+                        setBuyerResolveReason("");
+                        await loadOrderInvoices(selectedOrder.id);
+                      } else {
+                        setInvDispError(json?.message || "Unable to resolve");
+                      }
+                    }}
+                    className="flex gap-2 border-t border-border-subtle pt-3"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={buyerResolveReason}
+                      onChange={(e) => setBuyerResolveReason(e.target.value)}
+                      placeholder="Resolution note..."
+                      className="flex-1 rounded-lg border border-border-subtle px-3 py-1.5"
+                    />
+                    <button
+                      type="submit"
+                      disabled={invDispBusy}
+                      className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white"
+                    >
+                      Mark Resolved
+                    </button>
+                  </form>
+                ) : null}
+              </div>
+            ) : (
+              <p className="mt-3 text-text-secondary">Loading dispute...</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Buyer Respond to Payment Dispute Modal */}
+      {respondingPayment && selectedOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setRespondingPayment(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between">
+              <h3 className="text-base font-bold text-text-primary">
+                Payment Dispute Details
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRespondingPayment(null)}
+                className="rounded border border-border-subtle px-2 py-1 font-semibold"
+              >
+                Close
+              </button>
+            </div>
+            {payDisputeDetail ? (
+              <div className="mt-3 space-y-3">
+                <p><strong>Status:</strong> {payDisputeDetail.status}</p>
+                <p><strong>Reason:</strong> {payDisputeDetail.reason}</p>
+                {payDisputeDetail.description ? <p>{payDisputeDetail.description}</p> : null}
+                {(payDisputeDetail.status === "OPEN" || payDisputeDetail.status === "UNDER_REVIEW") ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!buyerPayRespText.trim()) return;
+                      setInvDispBusy(true);
+                      const res = await fetch(
+                        `${getApiUrl()}/api/v1/buyer/vendor/payments/${respondingPayment.id}/dispute/respond`,
+                        {
+                          method: "POST",
+                          headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+                          credentials: "include",
+                          body: JSON.stringify({ response: buyerPayRespText.trim() }),
+                        },
+                      );
+                      const json = await res.json().catch(() => ({}));
+                      setInvDispBusy(false);
+                      if (res.ok) {
+                        setPayDisputeDetail(json);
+                        setBuyerPayRespText("");
+                        await loadOrderInvoices(selectedOrder.id);
+                      } else {
+                        setInvDispError(json?.message || "Unable to submit response");
+                      }
+                    }}
+                    className="space-y-2 border-t border-border-subtle pt-3"
+                  >
+                    <textarea
+                      rows={2}
+                      required
+                      value={buyerPayRespText}
+                      onChange={(e) => setBuyerPayRespText(e.target.value)}
+                      placeholder="Explain bank transfer reference or attach clarification..."
+                      className="w-full rounded-lg border border-border-subtle px-3 py-2"
+                    />
+                    <button
+                      type="submit"
+                      disabled={invDispBusy}
+                      className="rounded-lg bg-primary px-3 py-1.5 font-semibold text-white"
+                    >
+                      Send Response
+                    </button>
+                  </form>
+                ) : null}
+              </div>
+            ) : (
+              <p className="mt-3 text-text-secondary">Loading payment dispute...</p>
+            )}
           </div>
         </div>
       )}

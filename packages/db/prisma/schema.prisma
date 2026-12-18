@@ -4027,6 +4027,7 @@ model VendorOrderPayment {
 
   statusHistory VendorOrderPaymentStatusHistory[]
   refunds       VendorOrderRefundRecord[]
+  disputes      VendorPaymentDispute[]
 
   @@index([orderId, status])
   @@index([invoiceId])
@@ -4323,12 +4324,149 @@ model VendorInvoice {
   submittedByUser     User?                 @relation("VendorInvoiceSubmitter", fields: [submittedByUserId], references: [id], onDelete: SetNull)
   payments            VendorOrderPayment[]
   refunds             VendorOrderRefundRecord[]
+  disputes            VendorInvoiceDispute[]
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
 
   @@index([vendorAccountId, status, invoiceDate(sort: Desc)])
   @@index([buyerOrganizationId, status, invoiceDate(sort: Desc)])
   @@index([orderId, status])
+}
+
+enum VendorDisputeWorkflowStatus {
+  OPEN
+  UNDER_REVIEW
+  RESPONDED
+  RESOLVED
+  CLOSED
+}
+
+enum VendorPaymentDisputeCategory {
+  INCORRECT_PAYMENT_AMOUNT
+  TRANSACTION_REFERENCE_MISMATCH
+  PAYMENT_NOT_RECEIVED
+  DUPLICATE_PAYMENT
+  INCORRECT_PAYMENT_METHOD
+  OTHER
+}
+
+enum VendorInvoiceDisputeCategory {
+  INCORRECT_INVOICE_AMOUNT
+  INCORRECT_QUANTITY
+  MISSING_ITEMS
+  INCORRECT_PRODUCT_OR_SERVICE
+  DUPLICATE_INVOICE
+  INCORRECT_TAX_OR_CHARGES
+  SUPPORTING_DOCUMENTS_MISSING
+  OTHER
+}
+
+model VendorPaymentDispute {
+  id                     String                       @id @default(uuid())
+  paymentId              String
+  payment                VendorOrderPayment           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  orderId                String
+  buyerOrganizationId    String
+  vendorAccountId        String
+  raisedByUserId         String
+  raisedByOrganizationId String
+  assignedToUserId       String?
+  category               VendorPaymentDisputeCategory @default(OTHER)
+  reason                 String
+  description            String?
+  disputedAmountMinor    Int?
+  evidenceFileName       String?
+  evidenceKey            String?
+  evidenceMimeType       String?
+  evidenceSizeBytes      Int?
+  status                 VendorDisputeWorkflowStatus  @default(OPEN)
+  buyerResponse          String?
+  respondedByUserId      String?
+  respondedAt            DateTime?
+  resolutionReason       String?
+  resolvedByUserId       String?
+  resolvedAt             DateTime?
+  closedReason           String?
+  closedByUserId         String?
+  closedAt               DateTime?
+  createdAt              DateTime                     @default(now())
+  updatedAt              DateTime                     @updatedAt
+
+  history VendorPaymentDisputeHistory[]
+
+  @@index([paymentId, status])
+  @@index([orderId, status])
+  @@index([vendorAccountId, status, createdAt(sort: Desc)])
+  @@index([buyerOrganizationId, status, createdAt(sort: Desc)])
+}
+
+model VendorPaymentDisputeHistory {
+  id                  String                       @id @default(uuid())
+  disputeId           String
+  dispute             VendorPaymentDispute         @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  previousStatus      VendorDisputeWorkflowStatus?
+  newStatus           VendorDisputeWorkflowStatus
+  note                String?
+  actorUserId         String
+  actorOrganizationId String?
+  createdAt           DateTime                     @default(now())
+
+  @@index([disputeId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+}
+
+model VendorInvoiceDispute {
+  id                     String                       @id @default(uuid())
+  invoiceId              String
+  invoice                VendorInvoice                @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  orderId                String
+  buyerOrganizationId    String
+  vendorAccountId        String
+  raisedByUserId         String
+  raisedByOrganizationId String
+  assignedToUserId       String?
+  category               VendorInvoiceDisputeCategory @default(OTHER)
+  reason                 String
+  description            String?
+  disputedAmountMinor    Int?
+  evidenceFileName       String?
+  evidenceKey            String?
+  evidenceMimeType       String?
+  evidenceSizeBytes      Int?
+  status                 VendorDisputeWorkflowStatus  @default(OPEN)
+  vendorResponse         String?
+  respondedByUserId      String?
+  respondedAt            DateTime?
+  resolutionReason       String?
+  resolvedByUserId       String?
+  resolvedAt             DateTime?
+  closedReason           String?
+  closedByUserId         String?
+  closedAt               DateTime?
+  createdAt              DateTime                     @default(now())
+  updatedAt              DateTime                     @updatedAt
+
+  history VendorInvoiceDisputeHistory[]
+
+  @@index([invoiceId, status])
+  @@index([orderId, status])
+  @@index([buyerOrganizationId, status, createdAt(sort: Desc)])
+  @@index([vendorAccountId, status, createdAt(sort: Desc)])
+}
+
+model VendorInvoiceDisputeHistory {
+  id                  String                       @id @default(uuid())
+  disputeId           String
+  dispute             VendorInvoiceDispute         @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  previousStatus      VendorDisputeWorkflowStatus?
+  newStatus           VendorDisputeWorkflowStatus
+  note                String?
+  actorUserId         String
+  actorOrganizationId String?
+  createdAt           DateTime                     @default(now())
+
+  @@index([disputeId, createdAt(sort: Desc)])
+  @@index([actorUserId])
 }
 
 enum VendorEmployeeStatus {

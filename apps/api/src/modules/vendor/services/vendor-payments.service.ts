@@ -11,10 +11,12 @@ import {
   Prisma,
   UserRole,
   VendorAccountStatus,
+  VendorDisputeWorkflowStatus,
   VendorInvoiceStatus,
   VendorOrderPaymentStatus,
   VendorOrderRefundStatus,
   VendorOrderStatus,
+  VendorPaymentDisputeCategory,
   VendorPaymentSource,
   VendorProcurementPaymentStatus,
 } from '@prisma/client';
@@ -31,7 +33,10 @@ import {
   ListVendorRefundsQueryDto,
   RecordVendorPaymentDto,
   RecordVendorRefundDto,
+  ResolveDisputeDto,
   ResolveDisputedPaymentDto,
+  RespondToDisputeDto,
+  UpdateDisputeReviewDto,
 } from '../dto/vendor-phase5.dto';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
@@ -170,10 +175,28 @@ export class VendorPaymentsService {
     }
   }
 
-  private sanitizePayment<T extends { proofKey?: string | null }>(payment: T) {
-    const { proofKey, ...rest } = payment;
+  private sanitizeDispute<T extends { evidenceKey?: string | null }>(
+    dispute: T,
+  ) {
+    const { evidenceKey, ...rest } = dispute;
     return {
       ...rest,
+      hasEvidence: Boolean(evidenceKey),
+    };
+  }
+
+  private sanitizePayment<
+    T extends { proofKey?: string | null; disputes?: Array<Record<string, any>> },
+  >(payment: T) {
+    const { proofKey, disputes, ...rest } = payment;
+    return {
+      ...rest,
+      ...(Array.isArray(disputes)
+        ? {
+            disputes: disputes.map((d) => this.sanitizeDispute(d)),
+            activeDispute: disputes[0] ? this.sanitizeDispute(disputes[0]) : null,
+          }
+        : {}),
       hasProof: Boolean(proofKey),
     };
   }
@@ -708,6 +731,18 @@ export class VendorPaymentsService {
         include: {
           order: { select: { id: true, orderNumber: true, totalMinor: true } },
           buyerOrganization: { select: { id: true, name: true } },
+          disputes: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              status: true,
+              category: true,
+              reason: true,
+              disputedAmountMinor: true,
+              createdAt: true,
+            },
+          },
         },
       }),
       this.prisma.vendorOrderPayment.count({ where }),
@@ -779,6 +814,13 @@ export class VendorPaymentsService {
           orderBy: { createdAt: 'desc' },
           include: {
             actorUser: { select: { id: true, firstName: true, lastName: true } },
+          },
+        },
+        disputes: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          include: {
+            history: { orderBy: { createdAt: 'desc' } },
           },
         },
       },
@@ -1214,7 +1256,39 @@ export class VendorPaymentsService {
     vendorAccountId: string,
     paymentId: string,
     dto: DisputeVendorPaymentDto,
+    evidenceFile?: Express.Multer.File,
   ) {
+    const trimmedReason = dto.reason?.trim();
+    if (!trimmedReason) {
+      throw new BadRequestException('A dispute reason is required.');
+    }
+
+    let uploadedEvidence: {
+      key: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+    } | null = null;
+
+    if (evidenceFile) {
+      if (evidenceFile.size > 10 * 1024 * 1024) {
+        throw new BadRequestException(
+          'Evidence attachment must be 10 MB or smaller.',
+        );
+      }
+      const res = await this.storage.uploadVendorPaymentProof(
+        user.organizationId ?? vendorAccountId,
+        paymentId,
+        evidenceFile,
+      );
+      uploadedEvidence = {
+        key: res.key,
+        fileName: evidenceFile.originalname,
+        mimeType: res.mimeType,
+        sizeBytes: res.sizeBytes,
+      };
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       if (typeof (tx as any).$queryRaw === 'function') {
         await tx.$queryRaw`SELECT id FROM "VendorOrderPayment" WHERE id = ${paymentId} FOR UPDATE`;
@@ -1241,21 +1315,86 @@ export class VendorPaymentsService {
         );
       }
 
+      if (
+        dto.disputedAmountMinor !== undefined &&
+        dto.disputedAmountMinor > payment.amountMinor
+      ) {
+        throw new BadRequestException(
+          `Disputed amount (${dto.disputedAmountMinor}) cannot exceed payment amount (${payment.amountMinor}).`,
+        );
+      }
+
+      if (typeof (tx as any).vendorPaymentDispute?.findFirst === 'function') {
+        const existingActive = await tx.vendorPaymentDispute.findFirst({
+          where: {
+            paymentId: payment.id,
+            status: {
+              in: [
+                VendorDisputeWorkflowStatus.OPEN,
+                VendorDisputeWorkflowStatus.UNDER_REVIEW,
+                VendorDisputeWorkflowStatus.RESPONDED,
+              ],
+            },
+          },
+          select: { id: true },
+        });
+        if (existingActive) {
+          throw new ConflictException(
+            'An active dispute already exists for this payment.',
+          );
+        }
+      }
+
+      const now = new Date();
       const saved = await tx.vendorOrderPayment.update({
         where: { id: payment.id },
         data: {
           status: VendorOrderPaymentStatus.DISPUTED,
-          disputeReason: dto.reason.trim(),
-          disputedAt: new Date(),
+          disputeReason: trimmedReason,
+          disputedAt: now,
         },
       });
+
+      let disputeRecord: any = null;
+      if (typeof (tx as any).vendorPaymentDispute?.create === 'function') {
+        disputeRecord = await tx.vendorPaymentDispute.create({
+          data: {
+            paymentId: payment.id,
+            orderId: payment.orderId,
+            buyerOrganizationId: payment.buyerOrganizationId,
+            vendorAccountId: payment.vendorAccountId,
+            raisedByUserId: user.id,
+            raisedByOrganizationId: user.organizationId ?? vendorAccountId,
+            category: dto.category ?? VendorPaymentDisputeCategory.OTHER,
+            reason: trimmedReason,
+            description: dto.description?.trim() || null,
+            disputedAmountMinor: dto.disputedAmountMinor ?? null,
+            evidenceFileName: uploadedEvidence?.fileName ?? null,
+            evidenceKey: uploadedEvidence?.key ?? null,
+            evidenceMimeType: uploadedEvidence?.mimeType ?? null,
+            evidenceSizeBytes: uploadedEvidence?.sizeBytes ?? null,
+            status: VendorDisputeWorkflowStatus.OPEN,
+          },
+        });
+
+        await tx.vendorPaymentDisputeHistory.create({
+          data: {
+            disputeId: disputeRecord.id,
+            previousStatus: null,
+            newStatus: VendorDisputeWorkflowStatus.OPEN,
+            note: trimmedReason,
+            actorUserId: user.id,
+            actorOrganizationId: user.organizationId ?? null,
+          },
+        });
+      }
 
       await tx.vendorOrderPaymentStatusHistory.create({
         data: {
           paymentId: saved.id,
           previousStatus: payment.status,
           newStatus: VendorOrderPaymentStatus.DISPUTED,
-          reason: dto.reason.trim(),
+          reason: trimmedReason,
           actorUserId: user.id,
         },
       });
@@ -1270,25 +1409,466 @@ export class VendorPaymentsService {
           changes: {
             previousStatus: payment.status,
             newStatus: VendorOrderPaymentStatus.DISPUTED,
-            reason: dto.reason.trim(),
+            category: dto.category ?? VendorPaymentDisputeCategory.OTHER,
+            reason: trimmedReason,
+            disputeId: disputeRecord?.id ?? null,
           },
         },
       });
 
-      return { saved, orderNumber: payment.order.orderNumber };
+      return { saved, orderNumber: payment.order.orderNumber, disputeRecord };
     });
 
     await this.vendorNotifications.notifyOrganizationAdmins({
       organizationId: updated.saved.buyerOrganizationId,
       type: 'VENDOR_PAYMENT_DISPUTED',
       title: `Payment Disputed for Order ${updated.orderNumber}`,
-      body: `Vendor disputed your payment of ${updated.saved.amountMinor} ${updated.saved.currency}: ${dto.reason.trim()}`,
-      actionUrl: `/buyer/vendor/payments/${updated.saved.id}`,
-      metadata: { paymentId: updated.saved.id, orderId: updated.saved.orderId },
+      body: `Vendor disputed your payment of ${updated.saved.amountMinor} ${updated.saved.currency}: ${trimmedReason}`,
+      actionUrl: `/buyer/vendor/orders/${updated.saved.orderId}`,
+      metadata: {
+        paymentId: updated.saved.id,
+        orderId: updated.saved.orderId,
+        disputeId: updated.disputeRecord?.id ?? null,
+      },
       idempotencyPrefix: `vendor-pay-disp:${updated.saved.id}`,
     });
 
-    return this.sanitizePayment(updated.saved);
+    return {
+      ...this.sanitizePayment(updated.saved),
+      ...(updated.disputeRecord
+        ? { activeDispute: this.sanitizeDispute(updated.disputeRecord) }
+        : {}),
+    };
+  }
+
+  private async enrichPaymentDispute<T extends Record<string, any>>(dispute: T) {
+    const actorIds = Array.from(
+      new Set(
+        [
+          dispute.raisedByUserId,
+          dispute.respondedByUserId,
+          dispute.resolvedByUserId,
+          dispute.closedByUserId,
+          ...(Array.isArray(dispute.history)
+            ? dispute.history.map((h: any) => h.actorUserId)
+            : []),
+        ].filter(Boolean),
+      ),
+    ) as string[];
+
+    const users =
+      actorIds.length > 0 && typeof this.prisma.user?.findMany === 'function'
+        ? await this.prisma.user.findMany({
+            where: { id: { in: actorIds } },
+            select: { id: true, firstName: true, lastName: true },
+          })
+        : [];
+    const userMap = new Map(
+      users.map((u) => [u.id, this.formatDisplayUser(u)]),
+    );
+
+    const sanitized = this.sanitizeDispute(dispute);
+    return {
+      ...sanitized,
+      raisedBy: userMap.get(dispute.raisedByUserId) ?? null,
+      respondedBy: dispute.respondedByUserId
+        ? (userMap.get(dispute.respondedByUserId) ?? null)
+        : null,
+      resolvedBy: dispute.resolvedByUserId
+        ? (userMap.get(dispute.resolvedByUserId) ?? null)
+        : null,
+      closedBy: dispute.closedByUserId
+        ? (userMap.get(dispute.closedByUserId) ?? null)
+        : null,
+      history: Array.isArray(dispute.history)
+        ? dispute.history.map((h: any) => ({
+            ...h,
+            actor: userMap.get(h.actorUserId) ?? null,
+          }))
+        : [],
+    };
+  }
+
+  async getVendorPaymentDispute(
+    user: AuthenticatedOrgUser,
+    vendorAccountId: string,
+    paymentId: string,
+  ) {
+    const payment = await this.prisma.vendorOrderPayment.findUnique({
+      where: { id: paymentId },
+      include: {
+        order: { select: { id: true, orderNumber: true, profileId: true, locationId: true } },
+        buyerOrganization: { select: { id: true, name: true } },
+      },
+    });
+    if (!payment || payment.vendorAccountId !== vendorAccountId) {
+      throw new NotFoundException('Payment record not found.');
+    }
+    await this.accessService.assertStaffHasProfileAccess(
+      payment.order.profileId,
+      user,
+      { locationId: payment.order.locationId ?? undefined },
+    );
+
+    const dispute = await this.prisma.vendorPaymentDispute.findFirst({
+      where: { paymentId },
+      orderBy: { createdAt: 'desc' },
+      include: { history: { orderBy: { createdAt: 'desc' } } },
+    });
+    if (!dispute) {
+      throw new NotFoundException('No dispute record found for this payment.');
+    }
+    return this.enrichPaymentDispute(dispute);
+  }
+
+  async getBuyerPaymentDispute(user: AuthenticatedOrgUser, paymentId: string) {
+    if (!user?.organizationId) {
+      throw new ForbiddenException('Organization context is required.');
+    }
+    const payment = await this.prisma.vendorOrderPayment.findUnique({
+      where: { id: paymentId },
+      select: { id: true, buyerOrganizationId: true },
+    });
+    if (!payment) {
+      throw new NotFoundException('Payment record not found.');
+    }
+    if (payment.buyerOrganizationId !== user.organizationId) {
+      throw new ForbiddenException('You do not have access to this payment dispute.');
+    }
+    const dispute = await this.prisma.vendorPaymentDispute.findFirst({
+      where: { paymentId },
+      orderBy: { createdAt: 'desc' },
+      include: { history: { orderBy: { createdAt: 'desc' } } },
+    });
+    if (!dispute) {
+      throw new NotFoundException('No dispute record found for this payment.');
+    }
+    return this.enrichPaymentDispute(dispute);
+  }
+
+  async markPaymentDisputeUnderReview(
+    user: AuthenticatedOrgUser,
+    vendorAccountId: string,
+    paymentId: string,
+    dto: UpdateDisputeReviewDto,
+  ) {
+    const saved = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorOrderPayment" WHERE id = ${paymentId} FOR UPDATE`;
+      }
+      const payment = await tx.vendorOrderPayment.findUnique({
+        where: { id: paymentId },
+        include: {
+          order: { select: { id: true, profileId: true, locationId: true } },
+        },
+      });
+      if (!payment || payment.vendorAccountId !== vendorAccountId) {
+        throw new NotFoundException('Payment record not found.');
+      }
+      await this.accessService.assertStaffHasProfileAccess(
+        payment.order.profileId,
+        user,
+        { locationId: payment.order.locationId ?? undefined },
+      );
+
+      const dispute = await tx.vendorPaymentDispute.findFirst({
+        where: { paymentId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!dispute) {
+        throw new NotFoundException('Payment dispute not found.');
+      }
+      if (dispute.status !== VendorDisputeWorkflowStatus.OPEN) {
+        throw new BadRequestException(
+          `Only OPEN disputes can be moved to UNDER_REVIEW (current: ${dispute.status}).`,
+        );
+      }
+
+      const updated = await tx.vendorPaymentDispute.update({
+        where: { id: dispute.id },
+        data: {
+          status: VendorDisputeWorkflowStatus.UNDER_REVIEW,
+          assignedToUserId: user.id,
+        },
+        include: { history: { orderBy: { createdAt: 'desc' } } },
+      });
+
+      await tx.vendorPaymentDisputeHistory.create({
+        data: {
+          disputeId: dispute.id,
+          previousStatus: dispute.status,
+          newStatus: VendorDisputeWorkflowStatus.UNDER_REVIEW,
+          note: dto?.note?.trim() || 'Dispute placed under review',
+          actorUserId: user.id,
+          actorOrganizationId: user.organizationId ?? null,
+        },
+      });
+
+      return updated;
+    });
+
+    return this.enrichPaymentDispute(saved);
+  }
+
+  async respondToPaymentDispute(
+    user: AuthenticatedOrgUser,
+    paymentId: string,
+    dto: RespondToDisputeDto,
+  ) {
+    if (!user?.organizationId) {
+      throw new ForbiddenException('Organization context is required.');
+    }
+    const responseText = dto.response?.trim();
+    if (!responseText) {
+      throw new BadRequestException('Response text is required.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorOrderPayment" WHERE id = ${paymentId} FOR UPDATE`;
+      }
+      const payment = await tx.vendorOrderPayment.findUnique({
+        where: { id: paymentId },
+        include: {
+          order: { select: { id: true, orderNumber: true } },
+          vendorAccount: { select: { organizationId: true } },
+        },
+      });
+      if (!payment) {
+        throw new NotFoundException('Payment record not found.');
+      }
+      if (payment.buyerOrganizationId !== user.organizationId) {
+        throw new ForbiddenException(
+          'You do not have permission to respond to this payment dispute.',
+        );
+      }
+
+      const dispute = await tx.vendorPaymentDispute.findFirst({
+        where: { paymentId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!dispute) {
+        throw new NotFoundException('Payment dispute not found.');
+      }
+      if (
+        dispute.status !== VendorDisputeWorkflowStatus.OPEN &&
+        dispute.status !== VendorDisputeWorkflowStatus.UNDER_REVIEW
+      ) {
+        throw new BadRequestException(
+          `Cannot respond to a payment dispute in ${dispute.status} status.`,
+        );
+      }
+
+      const updated = await tx.vendorPaymentDispute.update({
+        where: { id: dispute.id },
+        data: {
+          status: VendorDisputeWorkflowStatus.RESPONDED,
+          buyerResponse: responseText,
+          respondedByUserId: user.id,
+          respondedAt: new Date(),
+        },
+        include: { history: { orderBy: { createdAt: 'desc' } } },
+      });
+
+      await tx.vendorPaymentDisputeHistory.create({
+        data: {
+          disputeId: dispute.id,
+          previousStatus: dispute.status,
+          newStatus: VendorDisputeWorkflowStatus.RESPONDED,
+          note: responseText,
+          actorUserId: user.id,
+          actorOrganizationId: user.organizationId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          actorType: ActorType.USER,
+          action: 'vendor.payment_dispute.responded',
+          resourceType: 'VendorPaymentDispute',
+          resourceId: dispute.id,
+          changes: {
+            previousStatus: dispute.status,
+            newStatus: VendorDisputeWorkflowStatus.RESPONDED,
+          },
+        },
+      });
+
+      return {
+        updated,
+        vendorOrgId: payment.vendorAccount.organizationId,
+        orderNumber: payment.order.orderNumber,
+      };
+    });
+
+    await this.vendorNotifications.notifyOrganizationAdmins({
+      organizationId: result.vendorOrgId,
+      type: 'VENDOR_PAYMENT_DISPUTED',
+      title: `Buyer Responded to Payment Dispute (${result.orderNumber})`,
+      body: responseText,
+      actionUrl: `/vendor/payments`,
+      metadata: { paymentId, disputeId: result.updated.id },
+      idempotencyPrefix: `vendor-pay-disp-resp:${result.updated.id}:${result.updated.respondedAt?.toISOString() ?? ''}`,
+    });
+
+    return this.enrichPaymentDispute(result.updated);
+  }
+
+  async resolvePaymentDispute(
+    user: AuthenticatedOrgUser,
+    vendorAccountId: string,
+    paymentId: string,
+    dto: ResolveDisputeDto,
+  ) {
+    const reasonText = dto.reason?.trim();
+    if (!reasonText) {
+      throw new BadRequestException('A resolution reason is required.');
+    }
+
+    const targetStatus =
+      dto.resolution === 'CLOSED'
+        ? VendorDisputeWorkflowStatus.CLOSED
+        : VendorDisputeWorkflowStatus.RESOLVED;
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "VendorOrderPayment" WHERE id = ${paymentId} FOR UPDATE`;
+      }
+      const payment = await tx.vendorOrderPayment.findUnique({
+        where: { id: paymentId },
+        include: {
+          order: {
+            select: {
+              id: true,
+              orderNumber: true,
+              profileId: true,
+              locationId: true,
+            },
+          },
+        },
+      });
+      if (!payment || payment.vendorAccountId !== vendorAccountId) {
+        throw new NotFoundException('Payment record not found.');
+      }
+      await this.accessService.assertStaffHasProfileAccess(
+        payment.order.profileId,
+        user,
+        { locationId: payment.order.locationId ?? undefined },
+      );
+
+      const dispute = await tx.vendorPaymentDispute.findFirst({
+        where: { paymentId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!dispute) {
+        throw new NotFoundException('Payment dispute not found.');
+      }
+      if (
+        dispute.status === VendorDisputeWorkflowStatus.RESOLVED ||
+        dispute.status === VendorDisputeWorkflowStatus.CLOSED
+      ) {
+        throw new BadRequestException(
+          `Payment dispute is already ${dispute.status}.`,
+        );
+      }
+
+      const now = new Date();
+      const updated = await tx.vendorPaymentDispute.update({
+        where: { id: dispute.id },
+        data: {
+          status: targetStatus,
+          ...(targetStatus === VendorDisputeWorkflowStatus.RESOLVED
+            ? {
+                resolutionReason: reasonText,
+                resolvedByUserId: user.id,
+                resolvedAt: now,
+              }
+            : {
+                closedReason: reasonText,
+                closedByUserId: user.id,
+                closedAt: now,
+              }),
+        },
+        include: { history: { orderBy: { createdAt: 'desc' } } },
+      });
+
+      await tx.vendorPaymentDisputeHistory.create({
+        data: {
+          disputeId: dispute.id,
+          previousStatus: dispute.status,
+          newStatus: targetStatus,
+          note: reasonText,
+          actorUserId: user.id,
+          actorOrganizationId: user.organizationId ?? null,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          actorType: ActorType.USER,
+          action:
+            targetStatus === VendorDisputeWorkflowStatus.RESOLVED
+              ? 'vendor.payment_dispute.resolved'
+              : 'vendor.payment_dispute.closed',
+          resourceType: 'VendorPaymentDispute',
+          resourceId: dispute.id,
+          changes: {
+            previousStatus: dispute.status,
+            newStatus: targetStatus,
+            reason: reasonText,
+          },
+        },
+      });
+
+      return {
+        updated,
+        buyerOrganizationId: payment.buyerOrganizationId,
+        orderNumber: payment.order.orderNumber,
+      };
+    });
+
+    await this.vendorNotifications.notifyOrganizationAdmins({
+      organizationId: result.buyerOrganizationId,
+      type: 'VENDOR_PAYMENT_DISPUTED',
+      title: `Payment Dispute ${targetStatus} (${result.orderNumber})`,
+      body: reasonText,
+      actionUrl: `/buyer/vendor/orders`,
+      metadata: { paymentId, disputeId: result.updated.id },
+      idempotencyPrefix: `vendor-pay-disp-res:${result.updated.id}:${targetStatus}`,
+    });
+
+    return this.enrichPaymentDispute(result.updated);
+  }
+
+  async getPaymentDisputeEvidenceDownloadUrl(
+    user: AuthenticatedOrgUser,
+    side: 'VENDOR' | 'BUYER',
+    paymentId: string,
+    vendorAccountId?: string,
+  ) {
+    const dispute =
+      side === 'VENDOR'
+        ? await this.getVendorPaymentDispute(user, vendorAccountId!, paymentId)
+        : await this.getBuyerPaymentDispute(user, paymentId);
+
+    const rawDispute = await this.prisma.vendorPaymentDispute.findUnique({
+      where: { id: dispute.id },
+      select: { evidenceKey: true, evidenceFileName: true },
+    });
+    if (!rawDispute?.evidenceKey) {
+      throw new NotFoundException('No evidence attachment uploaded for this dispute.');
+    }
+    const downloadUrl = await this.storage.getSignedDownloadUrl(
+      rawDispute.evidenceKey,
+      900,
+    );
+    return {
+      disputeId: dispute.id,
+      fileName: rawDispute.evidenceFileName,
+      downloadUrl,
+    };
   }
 
   async recordRefund(

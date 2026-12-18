@@ -7,8 +7,11 @@ import {
   Query,
   Request,
   Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole, VendorAccount } from '@prisma/client';
@@ -30,6 +33,8 @@ import {
   ListVendorPaymentsQueryDto,
   ListVendorReviewsQueryDto,
   RecordVendorRefundDto,
+  ResolveDisputeDto,
+  UpdateDisputeReviewDto,
 } from '../dto/vendor-phase5.dto';
 import { AuthenticatedOrgUser } from '../services/vendor-onboarding.service';
 import { VendorPaymentsService } from '../services/vendor-payments.service';
@@ -122,12 +127,76 @@ export class VendorPaymentsReviewsController {
   @Post('payments/:paymentId/dispute')
   @RequireApprovedVendor()
   @RequireVendorPermission('vendor.payments.dispute')
+  @UseInterceptors(
+    FileInterceptor('evidence', { limits: { fileSize: 10 * 1024 * 1024 } }),
+  )
   async disputePayment(
     @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
     @Param('paymentId') paymentId: string,
     @Body() dto: DisputeVendorPaymentDto,
+    @UploadedFile() evidence?: Express.Multer.File,
   ) {
     return this.paymentsService.disputePayment(
+      req.user,
+      req.vendorAccount.id,
+      paymentId,
+      dto,
+      evidence,
+    );
+  }
+
+  @Get('payments/:paymentId/dispute')
+  @RequireVendorPermission('vendor.payments.view')
+  async getPaymentDispute(
+    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Param('paymentId') paymentId: string,
+  ) {
+    return this.paymentsService.getVendorPaymentDispute(
+      req.user,
+      req.vendorAccount.id,
+      paymentId,
+    );
+  }
+
+  @Get('payments/:paymentId/dispute/evidence/download')
+  @RequireVendorPermission('vendor.payments.view')
+  async downloadPaymentDisputeEvidence(
+    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Param('paymentId') paymentId: string,
+  ) {
+    return this.paymentsService.getPaymentDisputeEvidenceDownloadUrl(
+      req.user,
+      'VENDOR',
+      paymentId,
+      req.vendorAccount.id,
+    );
+  }
+
+  @Post('payments/:paymentId/dispute/review')
+  @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.payments.dispute')
+  async reviewPaymentDispute(
+    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Param('paymentId') paymentId: string,
+    @Body() dto: UpdateDisputeReviewDto,
+  ) {
+    return this.paymentsService.markPaymentDisputeUnderReview(
+      req.user,
+      req.vendorAccount.id,
+      paymentId,
+      dto,
+    );
+  }
+
+  @Post('payments/:paymentId/dispute/resolve')
+  @RequireApprovedVendor()
+  @RequireVendorPermission('vendor.payments.dispute')
+  async resolvePaymentDispute(
+    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Param('paymentId') paymentId: string,
+    @Body() dto: ResolveDisputeDto,
+  ) {
+    return this.paymentsService.resolvePaymentDispute(
       req.user,
       req.vendorAccount.id,
       paymentId,

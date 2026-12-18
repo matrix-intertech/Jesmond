@@ -29,6 +29,7 @@ import {
   DisputeVendorRefundDto,
   ListVendorReviewsQueryDto,
   RecordVendorPaymentDto,
+  RespondToDisputeDto,
   SubmitVendorReviewDto,
   UpdateVendorReviewDto,
 } from '../dto/vendor-phase5.dto';
@@ -84,6 +85,40 @@ export class BuyerPaymentsReviewsController {
     @Param('paymentId') paymentId: string,
   ) {
     return this.paymentsService.getBuyerProofDownloadUrl(req.user, paymentId);
+  }
+
+  @Get('payments/:paymentId/dispute')
+  async getPaymentDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('paymentId') paymentId: string,
+  ) {
+    return this.paymentsService.getBuyerPaymentDispute(req.user, paymentId);
+  }
+
+  @Get('payments/:paymentId/dispute/evidence/download')
+  async downloadPaymentDisputeEvidence(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('paymentId') paymentId: string,
+  ) {
+    return this.paymentsService.getPaymentDisputeEvidenceDownloadUrl(
+      req.user,
+      'BUYER',
+      paymentId,
+    );
+  }
+
+  @Post('payments/:paymentId/dispute/respond')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.ORDERS_CREATE)
+  async respondToPaymentDispute(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Param('paymentId') paymentId: string,
+    @Body() dto: RespondToDisputeDto,
+  ) {
+    return this.paymentsService.respondToPaymentDispute(
+      req.user,
+      paymentId,
+      dto,
+    );
   }
 
   @Post('payments/:paymentId/cancel')
