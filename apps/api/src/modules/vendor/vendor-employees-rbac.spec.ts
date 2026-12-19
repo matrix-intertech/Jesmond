@@ -213,7 +213,7 @@ describe('Vendor Employee Management & Granular RBAC Security', () => {
         getVendorOrder: jest.fn().mockResolvedValue({ id: 'ord-b', locationId: 'loc-b' }),
       };
       const ordersController = new VendorOrdersController(ordersService);
-      const ordersRes = await ordersController.listOrders(
+      await ordersController.listOrders(
         {
           user: ownerUser,
           vendorAccount: vendorAccount as any,
@@ -221,7 +221,12 @@ describe('Vendor Employee Management & Granular RBAC Security', () => {
         },
         {} as any,
       );
-      expect(ordersRes.items.map((o: any) => o.id)).toEqual(['ord-a']);
+      expect(ordersService.listVendorOrders).toHaveBeenCalledWith(
+        ownerUser,
+        vendorAccount.id,
+        {},
+        restrictedCtx,
+      );
 
       await expect(
         ordersController.getOrder(

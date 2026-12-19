@@ -13,6 +13,10 @@ import {
 } from '../dto/vendor.dto';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
+import {
+  isBusinessRestricted,
+  VendorAccessContext,
+} from '../guards/vendor-permission.guard';
 
 @Injectable()
 export class VendorProfilesService {
@@ -54,27 +58,38 @@ export class VendorProfilesService {
     });
   }
 
-  async listProfiles(user: AuthenticatedOrgUser) {
+  async listProfiles(
+    user: AuthenticatedOrgUser,
+    accessCtx?: VendorAccessContext,
+  ) {
     const account = await this.resolveVendorAccount(user);
     const isAdmin = this.accessService.isOrgAdminOrVendorAdmin(user);
+    const isVendorEmployee = Boolean(accessCtx?.employeeId);
+    const businessRestricted = isBusinessRestricted(accessCtx);
+
+    if (businessRestricted && accessCtx!.assignedProfileIds.length === 0) {
+      return [];
+    }
 
     const profiles = await this.prisma.vendorBusinessProfile.findMany({
       where: {
         vendorAccountId: account.id,
         deletedAt: null,
-        ...(isAdmin
+        ...(isAdmin || (isVendorEmployee && !businessRestricted)
           ? {}
-          : {
-              staffAssignments: {
-                some: {
-                  orgStaff: {
-                    userId: user.id,
-                    organizationId: user.organizationId,
-                    deletedAt: null,
+          : isVendorEmployee
+            ? { id: { in: accessCtx!.assignedProfileIds } }
+            : {
+                staffAssignments: {
+                  some: {
+                    orgStaff: {
+                      userId: user.id,
+                      organizationId: user.organizationId,
+                      deletedAt: null,
+                    },
                   },
                 },
-              },
-            }),
+              }),
       },
       orderBy: { createdAt: 'desc' },
       include: {

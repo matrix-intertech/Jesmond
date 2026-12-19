@@ -26,6 +26,7 @@ import {
 } from '../dto/vendor.dto';
 import { VendorAccountGuard } from '../guards/vendor-account.guard';
 import {
+  assertVendorProfileAccess,
   RequireVendorPermission,
   VendorAccessContext,
   VendorPermissionGuard,
@@ -53,8 +54,11 @@ export class VendorProfilesController {
   @Get('profiles')
   @UseGuards(VendorAccountGuard, VendorPermissionGuard)
   @RequireVendorPermission('vendor.profile.view')
-  async listProfiles(@Request() req: { user: AuthenticatedOrgUser }) {
-    return this.profilesService.listProfiles(req.user);
+  async listProfiles(
+    @Request()
+    req: { user: AuthenticatedOrgUser; vendorAccessContext?: VendorAccessContext },
+  ) {
+    return this.profilesService.listProfiles(req.user, req.vendorAccessContext);
   }
 
   @Post('profiles')
@@ -72,8 +76,10 @@ export class VendorProfilesController {
   @RequireVendorPermission('vendor.profile.view')
   async getProfile(
     @Param('id') id: string,
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: { user: AuthenticatedOrgUser; vendorAccessContext?: VendorAccessContext },
   ) {
+    assertVendorProfileAccess(req.vendorAccessContext, id);
     return this.profilesService.getProfile(id, req.user);
   }
 
@@ -82,9 +88,11 @@ export class VendorProfilesController {
   @RequireVendorPermission('vendor.profile.update')
   async updateProfile(
     @Param('id') id: string,
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: { user: AuthenticatedOrgUser; vendorAccessContext?: VendorAccessContext },
     @Body() dto: UpdateVendorProfileDto,
   ) {
+    assertVendorProfileAccess(req.vendorAccessContext, id);
     return this.profilesService.updateProfile(id, req.user, dto);
   }
 
@@ -93,9 +101,11 @@ export class VendorProfilesController {
   @RequireVendorPermission('vendor.profile.update')
   async setProfileCategories(
     @Param('id') id: string,
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: { user: AuthenticatedOrgUser; vendorAccessContext?: VendorAccessContext },
     @Body() dto: SetProfileCategoriesDto,
   ) {
+    assertVendorProfileAccess(req.vendorAccessContext, id);
     return this.profilesService.setProfileCategories(
       id,
       req.user,
@@ -108,9 +118,11 @@ export class VendorProfilesController {
   @RequireVendorPermission('vendor.profile.update')
   async setProfileActive(
     @Param('id') id: string,
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: { user: AuthenticatedOrgUser; vendorAccessContext?: VendorAccessContext },
     @Body() dto: SetProfileActiveDto,
   ) {
+    assertVendorProfileAccess(req.vendorAccessContext, id);
     return this.profilesService.setProfileActive(id, req.user, dto.isActive);
   }
 
@@ -125,6 +137,7 @@ export class VendorProfilesController {
       vendorAccessContext?: VendorAccessContext;
     },
   ) {
+    assertVendorProfileAccess(req.vendorAccessContext, id);
     const locations = await this.locationsService.listLocations(id, req.user);
     const ctx = req.vendorAccessContext;
     if (ctx && !ctx.isOwner && ctx.branchScope === 'ASSIGNED_BRANCHES') {
@@ -139,9 +152,11 @@ export class VendorProfilesController {
   @RequireVendorPermission('vendor.branches.create')
   async createLocation(
     @Param('id') id: string,
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: { user: AuthenticatedOrgUser; vendorAccessContext?: VendorAccessContext },
     @Body() dto: CreateVendorLocationDto,
   ) {
+    assertVendorProfileAccess(req.vendorAccessContext, id);
     return this.locationsService.createLocation(id, req.user, dto);
   }
 
@@ -158,6 +173,7 @@ export class VendorProfilesController {
     },
     @Body() dto: UpdateVendorLocationDto,
   ) {
+    assertVendorProfileAccess(req.vendorAccessContext, id);
     const ctx = req.vendorAccessContext;
     if (
       ctx &&

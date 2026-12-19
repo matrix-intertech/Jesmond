@@ -3,6 +3,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import {
+  VendorBranchScope,
+  VendorBusinessScope,
+  VendorEmployeeStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface VendorActorUser {
@@ -66,6 +71,64 @@ export class VendorAccessService {
     return profile;
   }
 
+  private async resolveEmployeeProfileScope(
+    vendorAccountId: string,
+    profileId: string,
+    userId: string,
+    locationId?: string,
+  ): Promise<ProfileAccessScope | null> {
+    if (typeof this.prisma.vendorEmployee?.findFirst !== 'function') {
+      return null;
+    }
+    const employee = await this.prisma.vendorEmployee.findFirst({
+      where: {
+        vendorAccountId,
+        userId,
+      },
+      include: {
+        branches: { select: { locationId: true } },
+        businesses: { select: { profileId: true } },
+      },
+    });
+    if (!employee) return null;
+    if (employee.status !== VendorEmployeeStatus.ACTIVE) {
+      throw new ForbiddenException('Active vendor employee membership required.');
+    }
+    if (employee.isOwner) {
+      return {
+        isOrgAdmin: true,
+        hasGlobalProfileAccess: true,
+        allowedLocationIds: [],
+      };
+    }
+    if (
+      employee.businessScope === VendorBusinessScope.ASSIGNED_BUSINESSES &&
+      !employee.businesses.some((b) => b.profileId === profileId)
+    ) {
+      throw new ForbiddenException(
+        'You do not have access to this vendor business.',
+      );
+    }
+    if (employee.branchScope === VendorBranchScope.ASSIGNED_BRANCHES) {
+      const allowedLocationIds = employee.branches.map((b) => b.locationId);
+      if (locationId && !allowedLocationIds.includes(locationId)) {
+        throw new ForbiddenException(
+          'You do not have access to this vendor branch.',
+        );
+      }
+      return {
+        isOrgAdmin: false,
+        hasGlobalProfileAccess: false,
+        allowedLocationIds,
+      };
+    }
+    return {
+      isOrgAdmin: false,
+      hasGlobalProfileAccess: true,
+      allowedLocationIds: [],
+    };
+  }
+
   async getStaffScopeForProfile(
     profileId: string,
     user: VendorActorUser,
@@ -73,7 +136,10 @@ export class VendorAccessService {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
     }
-    await this.assertProfileOwnedByOrg(profileId, user.organizationId);
+    const profile = await this.assertProfileOwnedByOrg(
+      profileId,
+      user.organizationId,
+    );
 
     if (this.isOrgAdminOrVendorAdmin(user)) {
       return {
@@ -81,6 +147,15 @@ export class VendorAccessService {
         hasGlobalProfileAccess: true,
         allowedLocationIds: [],
       };
+    }
+
+    const employeeScope = await this.resolveEmployeeProfileScope(
+      profile.vendorAccount.id,
+      profileId,
+      user.id,
+    );
+    if (employeeScope) {
+      return employeeScope;
     }
 
     const orgStaff = await this.prisma.orgStaff.findUnique({
@@ -143,7 +218,10 @@ export class VendorAccessService {
     if (!user?.organizationId) {
       throw new ForbiddenException('Organization context is required.');
     }
-    await this.assertProfileOwnedByOrg(profileId, user.organizationId);
+    const profile = await this.assertProfileOwnedByOrg(
+      profileId,
+      user.organizationId,
+    );
 
     if (this.isOrgAdminOrVendorAdmin(user)) {
       return {
@@ -151,6 +229,16 @@ export class VendorAccessService {
         hasGlobalProfileAccess: true,
         allowedLocationIds: [],
       };
+    }
+
+    const employeeScope = await this.resolveEmployeeProfileScope(
+      profile.vendorAccount.id,
+      profileId,
+      user.id,
+      options?.locationId,
+    );
+    if (employeeScope) {
+      return employeeScope;
     }
 
     const orgStaff = await this.prisma.orgStaff.findUnique({

@@ -85,6 +85,43 @@ export default function VendorRfqsPage() {
     }
   };
 
+  const handleQuotationPdf = async (
+    quotationId: string,
+    quoteNumber: string,
+    disposition: "inline" | "attachment",
+  ) => {
+    setError("");
+    try {
+      const res = await fetch(
+        `${apiBase}/api/v1/vendor/quotations/${quotationId}/pdf?disposition=${disposition}`,
+        {
+          headers: buildAuthHeaders(),
+          credentials: "include",
+        },
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.message || "Failed to generate quotation PDF");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (disposition === "inline") {
+        window.open(url, "_blank", "noopener,noreferrer");
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${quoteNumber || "quotation"}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch (err: any) {
+      setError(err?.message || "Unable to open quotation PDF");
+    }
+  };
+
   const handleQuotationAction = async (
     quotationId: string,
     action: "submit" | "withdraw",
@@ -222,7 +259,33 @@ export default function VendorRfqsPage() {
                         Total: {q.currency}{" "}
                         {q.currency === "AUD" ? ((q.totalMinor || 0) / 100).toFixed(2) : `${q.totalMinor || 0} minor units (unsupported currency)`}
                       </p>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleQuotationPdf(
+                              q.id,
+                              q.quoteNumber || q.id.slice(0, 8),
+                              "inline",
+                            )
+                          }
+                          className="rounded border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          View PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleQuotationPdf(
+                              q.id,
+                              q.quoteNumber || q.id.slice(0, 8),
+                              "attachment",
+                            )
+                          }
+                          className="rounded border border-indigo-300 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                        >
+                          Download PDF
+                        </button>
                         {q.status === "DRAFT" ? (
                           <button
                             type="button"

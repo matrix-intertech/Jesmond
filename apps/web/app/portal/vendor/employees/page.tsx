@@ -15,6 +15,7 @@ interface EmployeeRow {
   status: "INVITED" | "ACTIVE" | "DEACTIVATED";
   isOwner: boolean;
   branchScope: "ALL_BRANCHES" | "ASSIGNED_BRANCHES";
+  businessScope?: "ALL_BUSINESSES" | "ASSIGNED_BUSINESSES";
   lastActiveAt?: string | null;
   lastLoginAt?: string | null;
   vendorRole?: { id: string; name: string; slug: string };
@@ -24,6 +25,7 @@ interface EmployeeRow {
     lastLoginAt?: string | null;
   } | null;
   branches?: Array<{ locationId: string; location?: { id: string; name: string } }>;
+  businesses?: Array<{ profileId: string; profile?: { id: string; name: string } }>;
 }
 
 const STATUS_BADGE: Record<string, string> = {
@@ -152,6 +154,7 @@ export default function VendorEmployeesPage() {
                   <th className="px-4 py-3">Name</th>
                   <th className="px-4 py-3">Email</th>
                   <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">Assigned Businesses</th>
                   <th className="px-4 py-3">Branch Access</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Last Active</th>
@@ -169,6 +172,11 @@ export default function VendorEmployeesPage() {
                       .join(" ") || "—";
                   const lastActive =
                     emp.lastActiveAt || emp.lastLoginAt || emp.user?.lastLoginAt;
+                  const assignedBusinesses = emp.businesses || [];
+                  const hasNoBusinessAssigned =
+                    !emp.isOwner &&
+                    emp.businessScope === "ASSIGNED_BUSINESSES" &&
+                    assignedBusinesses.length === 0;
                   const branchSummary =
                     emp.isOwner || emp.branchScope === "ALL_BRANCHES"
                       ? "All branches"
@@ -189,6 +197,26 @@ export default function VendorEmployeesPage() {
                       <td className="px-4 py-3 text-slate-700">{emp.email}</td>
                       <td className="px-4 py-3 text-slate-700">
                         {emp.vendorRole?.name || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {emp.isOwner || emp.businessScope !== "ASSIGNED_BUSINESSES" ? (
+                          <span className="text-slate-600">All businesses</span>
+                        ) : hasNoBusinessAssigned ? (
+                          <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
+                            No business assigned
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1">
+                            {assignedBusinesses.map((b) => (
+                              <span
+                                key={b.profileId}
+                                className="inline-flex rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-800"
+                              >
+                                {b.profile?.name || b.profileId}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-600">{branchSummary}</td>
                       <td className="px-4 py-3">

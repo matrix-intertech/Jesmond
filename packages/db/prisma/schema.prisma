@@ -3175,6 +3175,7 @@ model VendorBusinessProfile {
   conversations    VendorConversation[]
   invoices         VendorInvoice[]
   savedByBuyers    BuyerSavedSupplier[]
+  employeeBusinesses VendorEmployeeBusiness[]
 
   @@unique([id, vendorAccountId])
   @@index([vendorAccountId, isActive])
@@ -4480,6 +4481,11 @@ enum VendorBranchScope {
   ASSIGNED_BRANCHES
 }
 
+enum VendorBusinessScope {
+  ALL_BUSINESSES
+  ASSIGNED_BUSINESSES
+}
+
 model VendorRole {
   id              String           @id @default(uuid())
   vendorAccountId String
@@ -4516,6 +4522,7 @@ model VendorEmployee {
   status            VendorEmployeeStatus @default(INVITED)
   isOwner           Boolean              @default(false)
   branchScope       VendorBranchScope    @default(ALL_BRANCHES)
+  businessScope     VendorBusinessScope  @default(ASSIGNED_BUSINESSES)
   invitedByUserId   String?
   invitedByUser     User?                @relation("VendorEmployeeInviter", fields: [invitedByUserId], references: [id], onDelete: SetNull)
   inviteTokenHash   String?              @unique
@@ -4529,7 +4536,8 @@ model VendorEmployee {
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
-  branches VendorEmployeeBranch[]
+  branches   VendorEmployeeBranch[]
+  businesses VendorEmployeeBusiness[]
 
   @@unique([vendorAccountId, email])
   @@unique([vendorAccountId, userId])
@@ -4547,6 +4555,18 @@ model VendorEmployeeBranch {
 
   @@unique([vendorEmployeeId, locationId])
   @@index([locationId])
+}
+
+model VendorEmployeeBusiness {
+  id               String                @id @default(uuid())
+  vendorEmployeeId String
+  vendorEmployee   VendorEmployee        @relation(fields: [vendorEmployeeId], references: [id], onDelete: Cascade)
+  profileId        String
+  profile          VendorBusinessProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  createdAt        DateTime              @default(now())
+
+  @@unique([vendorEmployeeId, profileId])
+  @@index([profileId])
 }
 
 model BuyerSavedSupplier {

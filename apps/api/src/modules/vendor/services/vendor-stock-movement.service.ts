@@ -6,7 +6,11 @@ import {
 import { Prisma, VendorBranchScope } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ListVendorMovementsQueryDto } from '../dto/vendor-catalogue.dto';
-import { VendorAccessContext } from '../guards/vendor-permission.guard';
+import {
+  assertVendorProfileAccess,
+  isBusinessRestricted,
+  VendorAccessContext,
+} from '../guards/vendor-permission.guard';
 import { VendorAccessService } from './vendor-access.service';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 
@@ -44,12 +48,22 @@ export class VendorStockMovementService {
     }
 
     if (query.profileId) {
+      assertVendorProfileAccess(
+        accessCtx,
+        query.profileId,
+        'You do not have access to stock movements for this vendor business.',
+      );
       await this.accessService.assertStaffHasProfileAccess(
         query.profileId,
         user,
         { allowLocationScopedRead: true },
       );
     }
+
+    const businessRestricted = isBusinessRestricted(accessCtx);
+    const allowedProfileIds = businessRestricted
+      ? accessCtx!.assignedProfileIds
+      : undefined;
 
     const parsedPage = query.page ? Number.parseInt(query.page, 10) : 1;
     const parsedLimit = query.limit ? Number.parseInt(query.limit, 10) : 20;
@@ -59,6 +73,18 @@ export class VendorStockMovementService {
       Number.isFinite(parsedLimit) && parsedLimit >= 1
         ? Math.min(100, parsedLimit)
         : 20;
+
+    if (businessRestricted && allowedProfileIds!.length === 0) {
+      return {
+        items: [],
+        pagination: {
+          page: safePage,
+          limit: safeLimit,
+          total: 0,
+          totalPages: 0,
+        },
+      };
+    }
 
     let locationWhere: Prisma.VendorInventoryWhereInput | undefined;
     if (
@@ -113,7 +139,11 @@ export class VendorStockMovementService {
         offering: {
           vendorAccountId,
           deletedAt: null,
-          ...(query.profileId ? { profileId: query.profileId } : {}),
+          ...(query.profileId
+            ? { profileId: query.profileId }
+            : businessRestricted
+              ? { profileId: { in: allowedProfileIds! } }
+              : {}),
         },
       },
       ...(search

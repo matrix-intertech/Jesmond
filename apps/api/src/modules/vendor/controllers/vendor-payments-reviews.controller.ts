@@ -24,6 +24,7 @@ import {
 } from '../guards/vendor-account.guard';
 import {
   RequireVendorPermission,
+  VendorAccessContext,
   VendorPermissionGuard,
 } from '../guards/vendor-permission.guard';
 import {
@@ -54,13 +55,19 @@ export class VendorPaymentsReviewsController {
   @Get('payments')
   @RequireVendorPermission('vendor.payments.view')
   async listPayments(
-    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccount: VendorAccount;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Query() query: ListVendorPaymentsQueryDto,
   ) {
     return this.paymentsService.listVendorPayments(
       req.user,
       req.vendorAccount.id,
       query,
+      req.vendorAccessContext,
     );
   }
 
@@ -249,13 +256,19 @@ export class VendorPaymentsReviewsController {
   @Get('reviews')
   @RequireVendorPermission('vendor.reviews.view')
   async listReviews(
-    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccount: VendorAccount;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Query() query: ListVendorReviewsQueryDto,
   ) {
     return this.reviewsService.listVendorReviews(
       req.user,
       req.vendorAccount.id,
       query,
+      req.vendorAccessContext,
     );
   }
 

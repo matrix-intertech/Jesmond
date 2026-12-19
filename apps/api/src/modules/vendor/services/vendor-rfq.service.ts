@@ -19,6 +19,10 @@ import {
 import { randomBytes } from 'crypto';
 import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
 import { assertBuyerRfqBranchAccess } from '../guards/buyer-rfq-branch.guard';
+import {
+  isBusinessRestricted,
+  VendorAccessContext,
+} from '../guards/vendor-permission.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../properties/core/storage.service';
 import {
@@ -994,14 +998,52 @@ export class VendorRfqService {
     user: AuthenticatedOrgUser,
     vendorAccountId: string,
     query: ListVendorRfqsQueryDto,
+    accessCtx?: VendorAccessContext,
   ) {
     const { safePage, safeLimit } = this.parsePagination(
       query.page,
       query.limit,
     );
 
+    const businessRestricted = isBusinessRestricted(accessCtx);
+    const branchRestricted = Boolean(
+      accessCtx &&
+        !accessCtx.isOwner &&
+        accessCtx.branchScope === 'ASSIGNED_BRANCHES',
+    );
+    if (
+      (businessRestricted && accessCtx!.assignedProfileIds.length === 0) ||
+      (branchRestricted && accessCtx!.assignedLocationIds.length === 0)
+    ) {
+      return {
+        items: [],
+        pagination: {
+          page: safePage,
+          limit: safeLimit,
+          total: 0,
+          totalPages: 0,
+        },
+      };
+    }
+
     let locationFilter: Prisma.VendorRfqRecipientWhereInput = {};
-    if (!this.accessService.isOrgAdminOrVendorAdmin(user)) {
+    if (accessCtx?.employeeId) {
+      const andFilters: Prisma.VendorRfqRecipientWhereInput[] = [];
+      if (businessRestricted) {
+        andFilters.push({ profileId: { in: accessCtx.assignedProfileIds } });
+      }
+      if (branchRestricted) {
+        andFilters.push({
+          OR: [
+            { locationId: null },
+            { locationId: { in: accessCtx.assignedLocationIds } },
+          ],
+        });
+      }
+      if (andFilters.length > 0) {
+        locationFilter = { AND: andFilters };
+      }
+    } else if (!this.accessService.isOrgAdminOrVendorAdmin(user)) {
       const orgStaff = await this.prisma.orgStaff.findUnique({
         where: {
           userId_organizationId: {

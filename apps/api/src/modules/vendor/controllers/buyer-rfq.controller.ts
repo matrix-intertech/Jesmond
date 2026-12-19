@@ -9,10 +9,12 @@ import {
   Post,
   Query,
   Request,
+  Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
@@ -227,6 +229,28 @@ export class BuyerRfqController {
       rfqId,
       req.buyerContext,
     );
+  }
+
+  @Get(':rfqId/quotations/:quotationId/pdf')
+  @RequireBuyerPermission(BUYER_PERMISSIONS.MARKETPLACE_VIEW)
+  async downloadQuotationPdf(
+    @Request() req: { user: AuthenticatedOrgUser; buyerContext: BuyerAccessContext },
+    @Param('rfqId') rfqId: string,
+    @Param('quotationId') quotationId: string,
+    @Query('disposition') disposition: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { filename, buffer } =
+      await this.quotationsService.getBuyerQuotationPdf(
+        req.user,
+        rfqId,
+        quotationId,
+        req.buyerContext,
+      );
+    const disp = disposition === 'inline' ? 'inline' : 'attachment';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${disp}; filename="${filename}"`);
+    res.send(buffer);
   }
 
   @Get(':rfqId/quotations/:quotationId')

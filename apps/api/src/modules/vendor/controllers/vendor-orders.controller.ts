@@ -20,6 +20,7 @@ import {
   VendorAccountGuard,
 } from '../guards/vendor-account.guard';
 import {
+  assertVendorProfileAccess,
   RequireVendorPermission,
   VendorAccessContext,
   VendorPermissionGuard,
@@ -56,20 +57,12 @@ export class VendorOrdersController {
     },
     @Query() query: ListVendorOrdersQueryDto,
   ) {
-    const res = await this.ordersService.listVendorOrders(
+    return this.ordersService.listVendorOrders(
       req.user,
       req.vendorAccount.id,
       query,
+      req.vendorAccessContext,
     );
-    const ctx = req.vendorAccessContext;
-    if (ctx && !ctx.isOwner && ctx.branchScope === 'ASSIGNED_BRANCHES') {
-      const allowed = new Set(ctx.assignedLocationIds);
-      const filtered = (res.items || []).filter(
-        (o: any) => !o.locationId || allowed.has(o.locationId),
-      );
-      return { ...res, items: filtered, total: filtered.length };
-    }
-    return res;
   }
 
   @Get(':orderId')
@@ -89,6 +82,11 @@ export class VendorOrdersController {
       orderId,
     );
     const ctx = req.vendorAccessContext;
+    assertVendorProfileAccess(
+      ctx,
+      (order as any)?.profileId,
+      'You do not have business access to this procurement order.',
+    );
     if (
       ctx &&
       !ctx.isOwner &&

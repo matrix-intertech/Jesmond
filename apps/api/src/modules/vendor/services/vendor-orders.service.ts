@@ -23,6 +23,10 @@ import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
 import {
+  isBusinessRestricted,
+  VendorAccessContext,
+} from '../guards/vendor-permission.guard';
+import {
   AcceptVendorOrderDto,
   CancelVendorOrderDto,
   CompleteVendorOrderDto,
@@ -680,8 +684,30 @@ export class VendorOrdersService {
     user: AuthenticatedOrgUser,
     vendorAccountId: string,
     query: ListVendorOrdersQueryDto,
+    accessCtx?: VendorAccessContext,
   ) {
     const { safePage, safeLimit } = this.parsePagination(query.page, query.limit);
+
+    const businessRestricted = isBusinessRestricted(accessCtx);
+    const branchRestricted = Boolean(
+      accessCtx &&
+        !accessCtx.isOwner &&
+        accessCtx.branchScope === 'ASSIGNED_BRANCHES',
+    );
+    if (
+      (businessRestricted && accessCtx!.assignedProfileIds.length === 0) ||
+      (branchRestricted && accessCtx!.assignedLocationIds.length === 0)
+    ) {
+      return {
+        items: [],
+        pagination: {
+          page: safePage,
+          limit: safeLimit,
+          total: 0,
+          totalPages: 0,
+        },
+      };
+    }
 
     let locationFilter: Prisma.VendorOrderWhereInput = {};
     if (query.profileId) {
@@ -692,6 +718,22 @@ export class VendorOrdersService {
       );
       if (!scope.hasGlobalProfileAccess) {
         locationFilter = { locationId: { in: scope.allowedLocationIds } };
+      }
+    } else if (accessCtx?.employeeId) {
+      const andFilters: Prisma.VendorOrderWhereInput[] = [];
+      if (businessRestricted) {
+        andFilters.push({ profileId: { in: accessCtx.assignedProfileIds } });
+      }
+      if (branchRestricted) {
+        andFilters.push({
+          OR: [
+            { locationId: null },
+            { locationId: { in: accessCtx.assignedLocationIds } },
+          ],
+        });
+      }
+      if (andFilters.length > 0) {
+        locationFilter = { AND: andFilters };
       }
     } else if (!this.accessService.isOrgAdminOrVendorAdmin(user)) {
       const orgStaff = await this.prisma.orgStaff.findUnique({

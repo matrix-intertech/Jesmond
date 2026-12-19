@@ -25,6 +25,10 @@ import {
 } from '../dto/vendor-phase5.dto';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 import { VendorAccessService } from './vendor-access.service';
+import {
+  isBusinessRestricted,
+  VendorAccessContext,
+} from '../guards/vendor-permission.guard';
 import { VendorNotificationsService } from './vendor-notifications.service';
 
 @Injectable()
@@ -361,11 +365,25 @@ export class VendorReviewsService {
     user: AuthenticatedOrgUser,
     vendorAccountId: string,
     query: ListVendorReviewsQueryDto,
+    accessCtx?: VendorAccessContext,
   ) {
     const { safePage, safeLimit } = this.parsePagination(
       query.page,
       query.limit,
     );
+
+    const businessRestricted = isBusinessRestricted(accessCtx);
+    if (businessRestricted && accessCtx!.assignedProfileIds.length === 0) {
+      return {
+        items: [],
+        pagination: {
+          page: safePage,
+          limit: safeLimit,
+          total: 0,
+          totalPages: 0,
+        },
+      };
+    }
 
     let profileFilter: Prisma.VendorReviewWhereInput = {};
     if (query.profileId) {
@@ -375,6 +393,12 @@ export class VendorReviewsService {
         { allowLocationScopedRead: true },
       );
       profileFilter = { vendorProfileId: query.profileId };
+    } else if (accessCtx?.employeeId) {
+      if (businessRestricted) {
+        profileFilter = {
+          vendorProfileId: { in: accessCtx.assignedProfileIds },
+        };
+      }
     } else if (!this.accessService.isOrgAdminOrVendorAdmin(user)) {
       const orgStaff = await this.prisma.orgStaff.findUnique({
         where: {

@@ -19,11 +19,16 @@ export default function VendorEmployeeDetailPage() {
   const [message, setMessage] = useState("");
   const [employee, setEmployee] = useState<any>(null);
   const [roles, setRoles] = useState<any[]>([]);
+  const [profiles, setProfiles] = useState<any[]>([]);
   const [locations, setLocations] = useState<any[]>([]);
 
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [vendorRoleId, setVendorRoleId] = useState("");
+  const [businessScope, setBusinessScope] = useState<
+    "ALL_BUSINESSES" | "ASSIGNED_BUSINESSES"
+  >("ALL_BUSINESSES");
+  const [selectedProfileIds, setSelectedProfileIds] = useState<string[]>([]);
   const [branchScope, setBranchScope] = useState<"ALL_BRANCHES" | "ASSIGNED_BRANCHES">(
     "ALL_BRANCHES",
   );
@@ -62,6 +67,10 @@ export default function VendorEmployeeDetailPage() {
       setFirstName(emp.firstName || "");
       setLastName(emp.lastName || "");
       setVendorRoleId(emp.vendorRoleId || "");
+      setBusinessScope(emp.businessScope || "ALL_BUSINESSES");
+      setSelectedProfileIds(
+        (emp.businesses || []).map((b: any) => b.profileId),
+      );
       setBranchScope(emp.branchScope || "ALL_BRANCHES");
       setSelectedLocationIds(
         (emp.branches || []).map((b: any) => b.locationId),
@@ -73,8 +82,13 @@ export default function VendorEmployeeDetailPage() {
       }
       if (profRes.ok) {
         const pJson = await profRes.json();
-        const profiles = Array.isArray(pJson) ? pJson : pJson?.items ?? [];
-        setLocations(profiles.flatMap((p: any) => p.locations || []));
+        const profList = Array.isArray(pJson) ? pJson : pJson?.items ?? [];
+        setProfiles(profList);
+        setLocations(
+          profList.flatMap((p: any) =>
+            (p.locations || []).map((l: any) => ({ ...l, profileName: p.name })),
+          ),
+        );
       }
     } catch (err: any) {
       setError(err?.message || "Unable to load employee");
@@ -103,6 +117,9 @@ export default function VendorEmployeeDetailPage() {
             firstName,
             lastName,
             vendorRoleId,
+            businessScope,
+            profileIds:
+              businessScope === "ASSIGNED_BUSINESSES" ? selectedProfileIds : [],
             branchScope,
             locationIds:
               branchScope === "ASSIGNED_BRANCHES" ? selectedLocationIds : [],
@@ -189,7 +206,7 @@ export default function VendorEmployeeDetailPage() {
 
             {!employee.isOwner && (
               <>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   <div>
                     <label className="block text-xs font-semibold uppercase text-slate-600">
                       Role
@@ -204,6 +221,23 @@ export default function VendorEmployeeDetailPage() {
                           {r.name}
                         </option>
                       ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-slate-600">
+                      Business Scope
+                    </label>
+                    <select
+                      value={businessScope}
+                      onChange={(e) =>
+                        setBusinessScope(
+                          e.target.value as "ALL_BUSINESSES" | "ASSIGNED_BUSINESSES",
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    >
+                      <option value="ALL_BUSINESSES">All Businesses</option>
+                      <option value="ASSIGNED_BUSINESSES">Assigned Businesses Only</option>
                     </select>
                   </div>
                   <div>
@@ -224,6 +258,40 @@ export default function VendorEmployeeDetailPage() {
                     </select>
                   </div>
                 </div>
+
+                {businessScope === "ASSIGNED_BUSINESSES" && (
+                  <div>
+                    <p className="text-xs font-semibold uppercase text-slate-600">
+                      Assigned Businesses
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {profiles.map((prof) => (
+                        <label
+                          key={prof.id}
+                          className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedProfileIds.includes(prof.id)}
+                            onChange={() =>
+                              setSelectedProfileIds((prev) =>
+                                prev.includes(prof.id)
+                                  ? prev.filter((id) => id !== prof.id)
+                                  : [...prev, prof.id],
+                              )
+                            }
+                          />
+                          {prof.name}
+                        </label>
+                      ))}
+                    </div>
+                    {selectedProfileIds.length === 0 ? (
+                      <p className="mt-1.5 text-xs text-amber-700">
+                        No business assigned — this employee cannot access any business data until at least one business is assigned.
+                      </p>
+                    ) : null}
+                  </div>
+                )}
 
                 {branchScope === "ASSIGNED_BRANCHES" && (
                   <div className="flex flex-wrap gap-2">

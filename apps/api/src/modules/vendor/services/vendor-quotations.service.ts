@@ -22,6 +22,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { BuyerAccessContext } from '../../buyer/services/buyer-access.service';
 import { assertBuyerRfqBranchAccess } from '../guards/buyer-rfq-branch.guard';
 import {
+  isBusinessRestricted,
+  VendorAccessContext,
+} from '../guards/vendor-permission.guard';
+import {
   AcceptAndCreateOrderDto,
   CreateOrSubmitQuotationDto,
   ListVendorQuotationsQueryDto,
@@ -33,6 +37,7 @@ import { VendorAccessService } from './vendor-access.service';
 import { VendorOrdersService } from './vendor-orders.service';
 import { VendorRfqService } from './vendor-rfq.service';
 import { VendorNotificationsService } from './vendor-notifications.service';
+import { buildVendorQuotationPdfBuffer } from '../utils/quotation-pdf.util';
 
 @Injectable()
 export class VendorQuotationsService {
@@ -688,14 +693,52 @@ export class VendorQuotationsService {
     user: AuthenticatedOrgUser,
     vendorAccountId: string,
     query: ListVendorQuotationsQueryDto,
+    accessCtx?: VendorAccessContext,
   ) {
     const { safePage, safeLimit } = this.parsePagination(
       query.page,
       query.limit,
     );
 
+    const businessRestricted = isBusinessRestricted(accessCtx);
+    const branchRestricted = Boolean(
+      accessCtx &&
+        !accessCtx.isOwner &&
+        accessCtx.branchScope === 'ASSIGNED_BRANCHES',
+    );
+    if (
+      (businessRestricted && accessCtx!.assignedProfileIds.length === 0) ||
+      (branchRestricted && accessCtx!.assignedLocationIds.length === 0)
+    ) {
+      return {
+        items: [],
+        pagination: {
+          page: safePage,
+          limit: safeLimit,
+          total: 0,
+          totalPages: 0,
+        },
+      };
+    }
+
     let locationFilter: Prisma.VendorQuotationWhereInput = {};
-    if (!this.accessService.isOrgAdminOrVendorAdmin(user)) {
+    if (accessCtx?.employeeId) {
+      const andFilters: Prisma.VendorQuotationWhereInput[] = [];
+      if (businessRestricted) {
+        andFilters.push({ profileId: { in: accessCtx.assignedProfileIds } });
+      }
+      if (branchRestricted) {
+        andFilters.push({
+          OR: [
+            { locationId: null },
+            { locationId: { in: accessCtx.assignedLocationIds } },
+          ],
+        });
+      }
+      if (andFilters.length > 0) {
+        locationFilter = { AND: andFilters };
+      }
+    } else if (!this.accessService.isOrgAdminOrVendorAdmin(user)) {
       const orgStaff = await this.prisma.orgStaff.findUnique({
         where: {
           userId_organizationId: {
@@ -794,6 +837,125 @@ export class VendorQuotationsService {
       locationId: quote.locationId ?? undefined,
     });
     return quote;
+  }
+
+  private async buildQuotationPdfResult(quotationId: string) {
+    const quote = await this.prisma.vendorQuotation.findUnique({
+      where: { id: quotationId },
+      include: {
+        items: true,
+        rfq: {
+          select: {
+            id: true,
+            rfqNumber: true,
+            title: true,
+            buyerBranch: { select: { name: true } },
+          },
+        },
+        profile: { select: { id: true, name: true } },
+        location: {
+          select: { name: true, address: true, postcode: true },
+        },
+        vendorAccount: {
+          select: {
+            id: true,
+            organization: { select: { name: true, abn: true } },
+          },
+        },
+        buyerOrganization: {
+          select: { name: true, abn: true },
+        },
+      },
+    });
+    if (!quote) {
+      throw new NotFoundException('Quotation not found.');
+    }
+
+    const buffer = buildVendorQuotationPdfBuffer({
+      quoteNumber: quote.quoteNumber,
+      version: quote.version,
+      status: quote.status,
+      createdAt: quote.createdAt,
+      validUntil: quote.validUntil,
+      currency: quote.currency,
+      subtotalMinor: quote.subtotalMinor,
+      taxMinor: quote.taxMinor,
+      totalMinor: quote.totalMinor,
+      vendorNotes: quote.vendorNotes,
+      rfqNumber: quote.rfq.rfqNumber,
+      rfqTitle: quote.rfq.title,
+      vendorProfileName: quote.profile.name,
+      vendorOrganizationName: quote.vendorAccount.organization.name,
+      vendorAbn: quote.vendorAccount.organization.abn,
+      vendorLocationName: quote.location?.name ?? null,
+      vendorLocationAddress: quote.location?.address ?? null,
+      vendorPostcode: quote.location?.postcode ?? null,
+      buyerOrganizationName: quote.buyerOrganization.name,
+      buyerAbn: quote.buyerOrganization.abn,
+      buyerBranchName: quote.rfq.buyerBranch?.name ?? null,
+      items: quote.items,
+    });
+
+    return {
+      filename: `${quote.quoteNumber}-v${quote.version}.pdf`,
+      buffer,
+    };
+  }
+
+  async getVendorQuotationPdf(
+    user: AuthenticatedOrgUser,
+    vendorAccountId: string,
+    quotationId: string,
+  ) {
+    await this.getVendorQuotation(user, vendorAccountId, quotationId);
+    return this.buildQuotationPdfResult(quotationId);
+  }
+
+  async getBuyerQuotationPdf(
+    user: AuthenticatedOrgUser,
+    rfqId: string,
+    quotationId: string,
+    buyerContext: BuyerAccessContext,
+  ) {
+    if (!user?.organizationId) {
+      throw new ForbiddenException('Organization context is required.');
+    }
+    if (!buyerContext) {
+      throw new ForbiddenException('Buyer context is required.');
+    }
+    await assertBuyerRfqBranchAccess(
+      this.prisma,
+      {
+        userId: user.id,
+        organizationId: user.organizationId,
+        orgRole: buyerContext.orgRole,
+        permissions: buyerContext.permissions,
+      },
+      rfqId,
+    );
+    await this.rfqService.syncLazyExpiry(rfqId);
+
+    const quote = await this.prisma.vendorQuotation.findUnique({
+      where: { id: quotationId },
+      select: {
+        id: true,
+        rfqId: true,
+        buyerOrganizationId: true,
+        status: true,
+      },
+    });
+    if (
+      !quote ||
+      quote.rfqId !== rfqId ||
+      quote.status === VendorQuotationStatus.DRAFT
+    ) {
+      throw new NotFoundException('Quotation not found.');
+    }
+    if (quote.buyerOrganizationId !== user.organizationId) {
+      throw new ForbiddenException('You do not have access to this quotation.');
+    }
+
+    return this.buildQuotationPdfResult(quotationId);
   }
 
   async listBuyerQuotationsForRfq(

@@ -6,7 +6,12 @@ import {
   SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { UserRole, VendorBranchScope, VendorEmployeeStatus } from '@prisma/client';
+import {
+  UserRole,
+  VendorBranchScope,
+  VendorBusinessScope,
+  VendorEmployeeStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export const VENDOR_PERMISSIONS_KEY = 'vendorRequiredPermissions';
@@ -20,6 +25,43 @@ export interface VendorAccessContext {
   permissions: string[];
   branchScope: VendorBranchScope;
   assignedLocationIds: string[];
+  businessScope: VendorBusinessScope;
+  assignedProfileIds: string[];
+}
+
+export function isBusinessRestricted(ctx?: VendorAccessContext): boolean {
+  return Boolean(
+    ctx &&
+      !ctx.isOwner &&
+      ctx.businessScope === VendorBusinessScope.ASSIGNED_BUSINESSES,
+  );
+}
+
+export function assertVendorProfileAccess(
+  ctx: VendorAccessContext | undefined,
+  profileId: string | null | undefined,
+  message = 'You do not have access to this business.',
+): void {
+  if (!isBusinessRestricted(ctx)) return;
+  if (!profileId || !ctx!.assignedProfileIds.includes(profileId)) {
+    throw new ForbiddenException(message);
+  }
+}
+
+export function assertVendorLocationAccess(
+  ctx: VendorAccessContext | undefined,
+  locationId: string | null | undefined,
+  message = 'You do not have branch access to this resource.',
+): void {
+  if (
+    ctx &&
+    !ctx.isOwner &&
+    ctx.branchScope === VendorBranchScope.ASSIGNED_BRANCHES &&
+    locationId &&
+    !ctx.assignedLocationIds.includes(locationId)
+  ) {
+    throw new ForbiddenException(message);
+  }
 }
 
 export function hasVendorPermission(
@@ -63,6 +105,8 @@ export class VendorPermissionGuard implements CanActivate {
         permissions: ['*'],
         branchScope: VendorBranchScope.ALL_BRANCHES,
         assignedLocationIds: [],
+        businessScope: VendorBusinessScope.ALL_BUSINESSES,
+        assignedProfileIds: [],
       } satisfies VendorAccessContext;
       return true;
     }
@@ -82,6 +126,9 @@ export class VendorPermissionGuard implements CanActivate {
         },
         branches: {
           select: { locationId: true },
+        },
+        businesses: {
+          select: { profileId: true },
         },
       },
     });
@@ -114,7 +161,11 @@ export class VendorPermissionGuard implements CanActivate {
         branchScope: employee.isOwner
           ? VendorBranchScope.ALL_BRANCHES
           : employee.branchScope,
-        assignedLocationIds: employee.branches.map((b) => b.locationId),
+        assignedLocationIds: (employee.branches ?? []).map((b) => b.locationId),
+        businessScope: employee.isOwner
+          ? VendorBusinessScope.ALL_BUSINESSES
+          : (employee.businessScope ?? VendorBusinessScope.ALL_BUSINESSES),
+        assignedProfileIds: (employee.businesses ?? []).map((b) => b.profileId),
       } satisfies VendorAccessContext;
 
       return true;
@@ -135,6 +186,8 @@ export class VendorPermissionGuard implements CanActivate {
         permissions: ['*'],
         branchScope: VendorBranchScope.ALL_BRANCHES,
         assignedLocationIds: [],
+        businessScope: VendorBusinessScope.ALL_BUSINESSES,
+        assignedProfileIds: [],
       } satisfies VendorAccessContext;
       return true;
     }
@@ -153,6 +206,8 @@ export class VendorPermissionGuard implements CanActivate {
       permissions: legacyPerms,
       branchScope: VendorBranchScope.ALL_BRANCHES,
       assignedLocationIds: [],
+      businessScope: VendorBusinessScope.ALL_BUSINESSES,
+      assignedProfileIds: [],
     } satisfies VendorAccessContext;
 
     return true;

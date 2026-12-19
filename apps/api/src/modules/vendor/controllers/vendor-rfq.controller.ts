@@ -6,8 +6,10 @@ import {
   Post,
   Query,
   Request,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole, VendorAccount } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
@@ -19,6 +21,7 @@ import {
 } from '../guards/vendor-account.guard';
 import {
   RequireVendorPermission,
+  VendorAccessContext,
   VendorPermissionGuard,
 } from '../guards/vendor-permission.guard';
 import {
@@ -46,13 +49,19 @@ export class VendorRfqController {
   @Get('rfqs')
   @RequireVendorPermission('vendor.rfqs.view')
   async listInvitations(
-    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccount: VendorAccount;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Query() query: ListVendorRfqsQueryDto,
   ) {
     return this.rfqService.listVendorInvitations(
       req.user,
       req.vendorAccount.id,
       query,
+      req.vendorAccessContext,
     );
   }
 
@@ -136,14 +145,40 @@ export class VendorRfqController {
   @Get('quotations')
   @RequireVendorPermission('vendor.rfqs.view')
   async listQuotations(
-    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccount: VendorAccount;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Query() query: ListVendorQuotationsQueryDto,
   ) {
     return this.quotationsService.listVendorQuotations(
       req.user,
       req.vendorAccount.id,
       query,
+      req.vendorAccessContext,
     );
+  }
+
+  @Get('quotations/:quotationId/pdf')
+  @RequireVendorPermission('vendor.rfqs.view')
+  async downloadQuotationPdf(
+    @Request() req: { user: AuthenticatedOrgUser; vendorAccount: VendorAccount },
+    @Param('quotationId') quotationId: string,
+    @Query('disposition') disposition: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { filename, buffer } =
+      await this.quotationsService.getVendorQuotationPdf(
+        req.user,
+        req.vendorAccount.id,
+        quotationId,
+      );
+    const disp = disposition === 'inline' ? 'inline' : 'attachment';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${disp}; filename="${filename}"`);
+    res.send(buffer);
   }
 
   @Get('quotations/:quotationId')

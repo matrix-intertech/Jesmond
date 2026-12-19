@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { VendorBranchScope } from '@prisma/client';
+import { VendorBranchScope, VendorBusinessScope } from '@prisma/client';
 import {
   ArrayUnique,
   IsArray,
@@ -45,6 +45,18 @@ export class InviteVendorEmployeeDto {
   @IsUUID(undefined, { each: true })
   locationIds?: string[];
 
+  @ApiPropertyOptional({ enum: VendorBusinessScope })
+  @IsOptional()
+  @IsEnum(VendorBusinessScope)
+  businessScope?: VendorBusinessScope;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  profileIds?: string[];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -88,6 +100,18 @@ export class UpdateVendorEmployeeDto {
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   locationIds?: string[];
+
+  @ApiPropertyOptional({ enum: VendorBusinessScope })
+  @IsOptional()
+  @IsEnum(VendorBusinessScope)
+  businessScope?: VendorBusinessScope;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  profileIds?: string[];
 }
 
 export class DeactivateVendorEmployeeDto {

@@ -59,19 +59,35 @@ export class VendorInvoicesController {
   @Get()
   @RequireVendorPermission('vendor.invoices.view')
   async listInvoices(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Query() query: ListVendorInvoicesQueryDto,
   ) {
-    return this.invoicesService.listVendorInvoices(req.user, query);
+    return this.invoicesService.listVendorInvoices(
+      req.user,
+      query,
+      req.vendorAccessContext,
+    );
   }
 
   @Get('credit-sales')
   @RequireVendorPermission('vendor.credit_sales.view')
   async listCreditSales(
-    @Request() req: { user: AuthenticatedOrgUser },
+    @Request()
+    req: {
+      user: AuthenticatedOrgUser;
+      vendorAccessContext?: VendorAccessContext;
+    },
     @Query() query: ListVendorCreditSalesQueryDto,
   ) {
-    return this.invoicesService.listVendorCreditSales(req.user, query);
+    return this.invoicesService.listVendorCreditSales(
+      req.user,
+      query,
+      req.vendorAccessContext,
+    );
   }
 
   @Get('eligible-orders')
@@ -88,7 +104,15 @@ export class VendorInvoicesController {
       ctx && !ctx.isOwner && ctx.branchScope === 'ASSIGNED_BRANCHES'
         ? ctx.assignedLocationIds
         : undefined;
-    return this.invoicesService.listEligibleOrders(req.user, allowedLocationIds);
+    const allowedProfileIds =
+      ctx && !ctx.isOwner && ctx.businessScope === 'ASSIGNED_BUSINESSES'
+        ? ctx.assignedProfileIds
+        : undefined;
+    return this.invoicesService.listEligibleOrders(
+      req.user,
+      allowedLocationIds,
+      allowedProfileIds,
+    );
   }
 
   @Post()

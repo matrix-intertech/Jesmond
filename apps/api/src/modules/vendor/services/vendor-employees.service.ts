@@ -10,6 +10,7 @@ import {
   ActorType,
   UserRole,
   VendorBranchScope,
+  VendorBusinessScope,
   VendorEmployeeStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -131,6 +132,7 @@ export class VendorEmployeesService {
             status: VendorEmployeeStatus.ACTIVE,
             isOwner: true,
             branchScope: VendorBranchScope.ALL_BRANCHES,
+            businessScope: VendorBusinessScope.ALL_BUSINESSES,
           },
           create: {
             vendorAccountId,
@@ -143,6 +145,7 @@ export class VendorEmployeesService {
             status: VendorEmployeeStatus.ACTIVE,
             isOwner: true,
             branchScope: VendorBranchScope.ALL_BRANCHES,
+            businessScope: VendorBusinessScope.ALL_BUSINESSES,
             acceptedAt: new Date(),
           },
         });
@@ -230,6 +233,26 @@ export class VendorEmployeesService {
     }
   }
 
+  private async validateProfileIds(
+    vendorAccountId: string,
+    profileIds: string[],
+  ) {
+    if (profileIds.length === 0) return;
+    const profiles = await this.prisma.vendorBusinessProfile.findMany({
+      where: {
+        id: { in: profileIds },
+        vendorAccountId,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    if (profiles.length !== profileIds.length) {
+      throw new BadRequestException(
+        'One or more business IDs do not belong to this vendor account.',
+      );
+    }
+  }
+
   async getMyAccess(user: AuthenticatedOrgUser) {
     const account = await this.resolveVendorAccount(user);
     await this.ensureSystemRolesAndOwner(account.id, account.organizationId);
@@ -239,6 +262,7 @@ export class VendorEmployeesService {
       include: {
         vendorRole: { select: { id: true, name: true, slug: true, permissions: true } },
         branches: { select: { locationId: true } },
+        businesses: { select: { profileId: true } },
       },
     });
 
@@ -256,6 +280,10 @@ export class VendorEmployeesService {
           ? VendorBranchScope.ALL_BRANCHES
           : emp.branchScope,
         assignedLocationIds: emp.branches.map((b) => b.locationId),
+        businessScope: emp.isOwner
+          ? VendorBusinessScope.ALL_BUSINESSES
+          : emp.businessScope,
+        assignedProfileIds: emp.businesses.map((b) => b.profileId),
       };
     }
 
@@ -275,6 +303,8 @@ export class VendorEmployeesService {
       permissions: isLegacyOwner ? ['*'] : user.permissions || [],
       branchScope: VendorBranchScope.ALL_BRANCHES,
       assignedLocationIds: [],
+      businessScope: VendorBusinessScope.ALL_BUSINESSES,
+      assignedProfileIds: [],
     };
   }
 
@@ -510,6 +540,11 @@ export class VendorEmployeesService {
             location: { select: { id: true, name: true } },
           },
         },
+        businesses: {
+          include: {
+            profile: { select: { id: true, name: true, slug: true, isActive: true } },
+          },
+        },
       },
       orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }],
     });
@@ -536,7 +571,12 @@ export class VendorEmployeesService {
         },
         branches: {
           include: {
-            location: { select: { id: true, name: true, address: true } },
+            location: { select: { id: true, name: true, address: true, profileId: true } },
+          },
+        },
+        businesses: {
+          include: {
+            profile: { select: { id: true, name: true, slug: true, isActive: true } },
           },
         },
       },
@@ -581,6 +621,16 @@ export class VendorEmployeesService {
       await this.validateLocationIds(account.id, locationIds);
     }
 
+    const businessScope =
+      dto.businessScope ?? VendorBusinessScope.ASSIGNED_BUSINESSES;
+    const profileIds = dto.profileIds ?? [];
+    if (
+      businessScope === VendorBusinessScope.ASSIGNED_BUSINESSES &&
+      profileIds.length > 0
+    ) {
+      await this.validateProfileIds(account.id, profileIds);
+    }
+
     const existing = await this.prisma.vendorEmployee.findUnique({
       where: {
         vendorAccountId_email: { vendorAccountId: account.id, email },
@@ -606,6 +656,7 @@ export class VendorEmployeesService {
               vendorRoleId: role.id,
               status: VendorEmployeeStatus.INVITED,
               branchScope,
+              businessScope,
               invitedByUserId: user.id,
               inviteTokenHash,
               inviteExpiresAt,
@@ -624,6 +675,7 @@ export class VendorEmployeesService {
               status: VendorEmployeeStatus.INVITED,
               isOwner: false,
               branchScope,
+              businessScope,
               invitedByUserId: user.id,
               inviteTokenHash,
               inviteExpiresAt,
@@ -642,6 +694,21 @@ export class VendorEmployeesService {
           data: locationIds.map((locationId) => ({
             vendorEmployeeId: emp.id,
             locationId,
+          })),
+        });
+      }
+
+      await tx.vendorEmployeeBusiness.deleteMany({
+        where: { vendorEmployeeId: emp.id },
+      });
+      if (
+        businessScope === VendorBusinessScope.ASSIGNED_BUSINESSES &&
+        profileIds.length > 0
+      ) {
+        await tx.vendorEmployeeBusiness.createMany({
+          data: profileIds.map((profileId) => ({
+            vendorEmployeeId: emp.id,
+            profileId,
           })),
         });
       }
@@ -884,6 +951,19 @@ export class VendorEmployeesService {
       await this.validateLocationIds(account.id, dto.locationIds);
     }
 
+    const nextBusinessScope =
+      dto.businessScope ??
+      (dto.profileIds !== undefined
+        ? VendorBusinessScope.ASSIGNED_BUSINESSES
+        : emp.businessScope);
+    if (
+      nextBusinessScope === VendorBusinessScope.ASSIGNED_BUSINESSES &&
+      dto.profileIds !== undefined &&
+      dto.profileIds.length > 0
+    ) {
+      await this.validateProfileIds(account.id, dto.profileIds);
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const saved = await tx.vendorEmployee.update({
         where: { id: emp.id },
@@ -896,6 +976,9 @@ export class VendorEmployeesService {
             : {}),
           ...(dto.vendorRoleId ? { vendorRoleId: dto.vendorRoleId } : {}),
           ...(dto.branchScope ? { branchScope: dto.branchScope } : {}),
+          ...(dto.businessScope || dto.profileIds !== undefined
+            ? { businessScope: nextBusinessScope }
+            : {}),
         },
       });
 
@@ -916,6 +999,24 @@ export class VendorEmployeesService {
         }
       }
 
+      if (dto.profileIds !== undefined || dto.businessScope === VendorBusinessScope.ALL_BUSINESSES) {
+        await tx.vendorEmployeeBusiness.deleteMany({
+          where: { vendorEmployeeId: emp.id },
+        });
+        if (
+          nextBusinessScope === VendorBusinessScope.ASSIGNED_BUSINESSES &&
+          dto.profileIds &&
+          dto.profileIds.length > 0
+        ) {
+          await tx.vendorEmployeeBusiness.createMany({
+            data: dto.profileIds.map((profileId) => ({
+              vendorEmployeeId: emp.id,
+              profileId,
+            })),
+          });
+        }
+      }
+
       if (nextPermissions && emp.orgStaffId) {
         await tx.orgStaff.update({
           where: { id: emp.orgStaffId },
@@ -923,7 +1024,14 @@ export class VendorEmployeesService {
         });
       }
 
-      if ((dto.vendorRoleId || dto.branchScope || dto.locationIds) && emp.userId) {
+      if (
+        (dto.vendorRoleId ||
+          dto.branchScope ||
+          dto.locationIds ||
+          dto.businessScope ||
+          dto.profileIds !== undefined) &&
+        emp.userId
+      ) {
         await tx.session.updateMany({
           where: { userId: emp.userId, isRevoked: false },
           data: { isRevoked: true },

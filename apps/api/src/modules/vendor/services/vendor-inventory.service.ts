@@ -19,7 +19,11 @@ import {
   ListVendorInventoryQueryDto,
   UpdateInventoryThresholdDto,
 } from '../dto/vendor-catalogue.dto';
-import { VendorAccessContext } from '../guards/vendor-permission.guard';
+import {
+  assertVendorProfileAccess,
+  isBusinessRestricted,
+  VendorAccessContext,
+} from '../guards/vendor-permission.guard';
 import { VendorAccessService } from './vendor-access.service';
 import { AuthenticatedOrgUser } from './vendor-onboarding.service';
 
@@ -134,12 +138,22 @@ export class VendorInventoryService {
     }
 
     if (query.profileId) {
+      assertVendorProfileAccess(
+        accessCtx,
+        query.profileId,
+        'You do not have access to inventory for this vendor business.',
+      );
       await this.accessService.assertStaffHasProfileAccess(
         query.profileId,
         user,
         { allowLocationScopedRead: true },
       );
     }
+
+    const businessRestricted = isBusinessRestricted(accessCtx);
+    const allowedProfileIds = businessRestricted
+      ? accessCtx!.assignedProfileIds
+      : undefined;
 
     const branchFilter = this.getAllowedLocationFilter(
       query.locationId,
@@ -155,7 +169,7 @@ export class VendorInventoryService {
         ? Math.min(100, parsedLimit)
         : 20;
 
-    if (!branchFilter.allowed) {
+    if (!branchFilter.allowed || (businessRestricted && allowedProfileIds!.length === 0)) {
       return {
         summary: {
           totalCatalogueProducts: 0,
@@ -187,7 +201,11 @@ export class VendorInventoryService {
       vendorAccountId,
       deletedAt: null,
       type: VendorOfferingType.PRODUCT,
-      ...(query.profileId ? { profileId: query.profileId } : {}),
+      ...(query.profileId
+        ? { profileId: query.profileId }
+        : businessRestricted
+          ? { profileId: { in: allowedProfileIds! } }
+          : {}),
       ...(query.categoryId ? { categoryId: query.categoryId } : {}),
       ...(search
         ? {

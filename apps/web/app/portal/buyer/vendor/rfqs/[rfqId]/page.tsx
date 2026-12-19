@@ -56,6 +56,39 @@ export default function BuyerRfqPage() {
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
   const [assignBranchId, setAssignBranchId] = useState("");
   const base = `${getApiUrl()}/api/v1/buyer/vendor/rfqs/${rfqId}`;
+  const openQuotationPdf = async (
+    id: string,
+    quoteNumber: string,
+    disposition: "inline" | "attachment",
+  ) => {
+    setError("");
+    try {
+      const res = await fetch(
+        `${base}/quotations/${id}/pdf?disposition=${disposition}`,
+        { headers: buildAuthHeaders(), credentials: "include" },
+      );
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.message || "Unable to load quotation PDF.");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (disposition === "inline") {
+        window.open(url, "_blank", "noopener,noreferrer");
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } else {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${quoteNumber || "quotation"}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to load quotation PDF.");
+    }
+  };
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -241,20 +274,62 @@ export default function BuyerRfqPage() {
               {q.profile?.name || q.vendorAccount?.organization?.name} -{" "}
               {money(q.totalMinor, q.currency)}
             </p>
-            <button
-              onClick={() => void view(q.id)}
-              className="text-indigo-700 underline"
-            >
-              Review quotation
-            </button>
+            <div className="mt-2 flex flex-wrap gap-3">
+              <button
+                onClick={() => void view(q.id)}
+                className="text-indigo-700 underline"
+              >
+                Review quotation
+              </button>
+              <button
+                type="button"
+                onClick={() => void openQuotationPdf(q.id, q.quoteNumber, "inline")}
+                className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                View PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => void openQuotationPdf(q.id, q.quoteNumber, "attachment")}
+                className="rounded border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+              >
+                Download PDF
+              </button>
+            </div>
           </div>
         ))}
       </section>
       {selected && (
         <section className="space-y-3 rounded border bg-white p-5">
-          <h2 className="text-xl font-semibold">
-            {selected.quoteNumber} - {selected.status}
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold">
+              {selected.quoteNumber} - {selected.status}
+            </h2>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void openQuotationPdf(selected.id, selected.quoteNumber, "inline")
+                }
+                className="rounded border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                View PDF
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void openQuotationPdf(
+                    selected.id,
+                    selected.quoteNumber,
+                    "attachment",
+                  )
+                }
+                className="rounded border border-indigo-300 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+              >
+                Download PDF
+              </button>
+            </div>
+          </div>
           <p>
             Vendor: {selected.profile?.name}{" "}
             {selected.vendorAccount?.organization?.name &&

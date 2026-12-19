@@ -362,6 +362,12 @@ export class VendorInvoicesService {
       currency?: string;
       totalMinor: number;
       dueDate: Date | string;
+      createdByUser?: {
+        id: string;
+        firstName?: string | null;
+        lastName?: string | null;
+        email?: string | null;
+      } | null;
       order?: {
         payments?: Array<any>;
         refunds?: Array<any>;
@@ -369,8 +375,15 @@ export class VendorInvoicesService {
     },
   >(invoice: T) {
     const computed = this.computePaymentAndEffectiveStatus(invoice);
+    const creator = invoice.createdByUser;
+    const createdByName = creator
+      ? [creator.firstName, creator.lastName].filter(Boolean).join(' ').trim() ||
+        creator.email ||
+        null
+      : null;
     return {
       ...invoice,
+      createdByName,
       effectiveStatus: computed.effectiveStatus,
       paymentStatus: computed.paymentStatus,
       isCreditInvoice: computed.isCreditInvoice,
@@ -730,12 +743,30 @@ export class VendorInvoicesService {
   async listVendorInvoices(
     user: AuthenticatedOrgUser,
     query: ListVendorInvoicesQueryDto,
+    vendorAccessContext?: VendorAccessContext,
   ) {
     const { vendorAccountId } = await this.assertVendorOrgContext(user);
 
     const where: Prisma.VendorInvoiceWhereInput = {
       vendorAccountId,
       ...(query.orderId ? { orderId: query.orderId } : {}),
+      ...(vendorAccessContext &&
+      !vendorAccessContext.isOwner &&
+      vendorAccessContext.businessScope === 'ASSIGNED_BUSINESSES'
+        ? { profileId: { in: vendorAccessContext.assignedProfileIds } }
+        : {}),
+      ...(vendorAccessContext &&
+      !vendorAccessContext.isOwner &&
+      vendorAccessContext.branchScope === 'ASSIGNED_BRANCHES'
+        ? {
+            order: {
+              OR: [
+                { locationId: null },
+                { locationId: { in: vendorAccessContext.assignedLocationIds } },
+              ],
+            },
+          }
+        : {}),
     };
 
     if (query.fromDate || query.toDate) {
@@ -768,6 +799,9 @@ export class VendorInvoicesService {
       include: {
         buyerOrganization: { select: { id: true, name: true, abn: true } },
         profile: { select: { id: true, name: true } },
+        createdByUser: {
+          select: { id: true, firstName: true, lastName: true, email: true },
+        },
         order: {
           select: {
             id: true,
@@ -855,6 +889,7 @@ export class VendorInvoicesService {
   async listVendorCreditSales(
     user: AuthenticatedOrgUser,
     query: ListVendorCreditSalesQueryDto,
+    vendorAccessContext?: VendorAccessContext,
   ) {
     const { vendorAccountId } = await this.assertVendorOrgContext(user);
 
@@ -863,6 +898,23 @@ export class VendorInvoicesService {
       status: {
         notIn: [VendorInvoiceStatus.DRAFT, VendorInvoiceStatus.CANCELLED],
       },
+      ...(vendorAccessContext &&
+      !vendorAccessContext.isOwner &&
+      vendorAccessContext.businessScope === 'ASSIGNED_BUSINESSES'
+        ? { profileId: { in: vendorAccessContext.assignedProfileIds } }
+        : {}),
+      ...(vendorAccessContext &&
+      !vendorAccessContext.isOwner &&
+      vendorAccessContext.branchScope === 'ASSIGNED_BRANCHES'
+        ? {
+            order: {
+              OR: [
+                { locationId: null },
+                { locationId: { in: vendorAccessContext.assignedLocationIds } },
+              ],
+            },
+          }
+        : {}),
     };
 
     if (query.dueFrom || query.dueTo) {
@@ -895,6 +947,9 @@ export class VendorInvoicesService {
       include: {
         buyerOrganization: { select: { id: true, name: true, abn: true } },
         profile: { select: { id: true, name: true } },
+        createdByUser: {
+          select: { id: true, firstName: true, lastName: true, email: true },
+        },
         order: {
           select: {
             id: true,
@@ -992,12 +1047,16 @@ export class VendorInvoicesService {
   async listEligibleOrders(
     user: AuthenticatedOrgUser,
     allowedLocationIds?: string[],
+    allowedProfileIds?: string[],
   ) {
     const { vendorAccountId } = await this.assertVendorOrgContext(user);
 
     const where: Prisma.VendorOrderWhereInput = {
       vendorAccountId,
       status: { in: INVOICE_ELIGIBLE_ORDER_STATUSES },
+      ...(allowedProfileIds
+        ? { profileId: { in: allowedProfileIds } }
+        : {}),
       ...(allowedLocationIds
         ? {
             OR: [
@@ -1093,10 +1152,13 @@ export class VendorInvoicesService {
         },
         buyerOrganization: { select: { id: true, name: true, abn: true } },
         profile: { select: { id: true, name: true } },
+        createdByUser: {
+          select: { id: true, firstName: true, lastName: true, email: true },
+        },
         order: {
           include: {
             location: {
-              select: { name: true, address: true, postcode: true },
+              select: { id: true, name: true, address: true, postcode: true },
             },
             items: {
               select: {
@@ -1151,6 +1213,14 @@ export class VendorInvoicesService {
       throw new NotFoundException('Invoice not found.');
     }
 
+    if (this.accessService) {
+      await this.accessService.assertStaffHasProfileAccess(
+        invoice.profileId,
+        user,
+        { locationId: (invoice.order as any)?.locationId ?? undefined },
+      );
+    }
+
     return this.formatInvoiceSummary(invoice);
   }
 
@@ -1163,9 +1233,17 @@ export class VendorInvoicesService {
 
     const existing = await this.prisma.vendorInvoice.findUnique({
       where: { id: invoiceId },
+      include: { order: { select: { locationId: true } } },
     });
     if (!existing || existing.vendorAccountId !== vendorAccountId) {
       throw new NotFoundException('Invoice not found.');
+    }
+    if (this.accessService) {
+      await this.accessService.assertStaffHasProfileAccess(
+        existing.profileId,
+        user,
+        { locationId: existing.order?.locationId ?? undefined },
+      );
     }
     if (existing.status !== VendorInvoiceStatus.DRAFT) {
       throw new BadRequestException(
@@ -1497,9 +1575,17 @@ export class VendorInvoicesService {
     const updated = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.vendorInvoice.findUnique({
         where: { id: invoiceId },
+        include: { order: { select: { locationId: true } } },
       });
       if (!existing || existing.vendorAccountId !== vendorAccountId) {
         throw new NotFoundException('Invoice not found.');
+      }
+      if (this.accessService) {
+        await this.accessService.assertStaffHasProfileAccess(
+          existing.profileId,
+          user,
+          { locationId: existing.order?.locationId ?? undefined },
+        );
       }
       if (existing.status !== VendorInvoiceStatus.DRAFT) {
         throw new BadRequestException(
@@ -1584,6 +1670,7 @@ export class VendorInvoicesService {
             select: {
               id: true,
               orderNumber: true,
+              locationId: true,
               status: true,
               invoices: {
                 where: { status: { not: VendorInvoiceStatus.CANCELLED } },
@@ -1607,6 +1694,13 @@ export class VendorInvoicesService {
 
       if (!existing || existing.vendorAccountId !== vendorAccountId) {
         throw new NotFoundException('Invoice not found.');
+      }
+      if (this.accessService) {
+        await this.accessService.assertStaffHasProfileAccess(
+          existing.profileId,
+          user,
+          { locationId: existing.order?.locationId ?? undefined },
+        );
       }
       if (existing.status === VendorInvoiceStatus.CANCELLED) {
         throw new BadRequestException('Invoice is already cancelled.');
@@ -1710,6 +1804,7 @@ export class VendorInvoicesService {
       pendingVerificationMinor: invoice.pendingVerificationMinor,
       balanceDueMinor: invoice.balanceDueMinor,
       notes: invoice.notes,
+      createdByName: (invoice as any).createdByName ?? null,
       orderNumber: invoice.order.orderNumber,
       vendorProfileName: invoice.profile.name,
       vendorOrganizationName: invoice.vendorAccount.organization.name,
@@ -1810,10 +1905,13 @@ export class VendorInvoicesService {
         },
         buyerOrganization: { select: { id: true, name: true, abn: true } },
         profile: { select: { id: true, name: true } },
+        createdByUser: {
+          select: { id: true, firstName: true, lastName: true, email: true },
+        },
         order: {
           include: {
             location: {
-              select: { name: true, address: true, postcode: true },
+              select: { id: true, name: true, address: true, postcode: true },
             },
             items: {
               select: {
@@ -1880,6 +1978,7 @@ export class VendorInvoicesService {
       pendingVerificationMinor: invoice.pendingVerificationMinor,
       balanceDueMinor: invoice.balanceDueMinor,
       notes: invoice.notes,
+      createdByName: (invoice as any).createdByName ?? null,
       orderNumber: invoice.order.orderNumber,
       vendorProfileName: invoice.profile.name,
       vendorOrganizationName: invoice.vendorAccount.organization.name,
