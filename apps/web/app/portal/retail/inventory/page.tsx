@@ -3,7 +3,8 @@ import { getApiUrl } from '@/utils/api';
 
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { Barcode, Scan, Plus, PackageCheck, PackagePlus, AlertCircle, CheckCircle2, Loader2, X } from "lucide-react";
+import { Barcode, Scan, Plus, PackageCheck, PackagePlus, AlertCircle, CheckCircle2, Loader2, X, Upload, Download } from "lucide-react";
+import StockImportModal from "@/components/retail/StockImportModal";
 import { getAccessToken, clearAuth, buildAuthHeaders, hasBrowserAuth } from "@/utils/auth";
 import PageHeader from "@/components/ui/PageHeader";
 import StatCard from "@/components/ui/StatCard";
@@ -83,6 +84,42 @@ function InventoryWorkspaceContent() {
  const [registerLoading, setRegisterLoading] = useState(false);
  const [registerError, setRegisterError] = useState("");
  const [registerSuccess, setRegisterSuccess] = useState("");
+ const [importModalOpen, setImportModalOpen] = useState(false);
+ const [exportBusy, setExportBusy] = useState(false);
+
+ const handleExportStock = async () => {
+ if (!branchId) return;
+ setExportBusy(true);
+ setError("");
+ try {
+ const params = new URLSearchParams();
+ if (searchQuery.trim()) params.set("search", searchQuery.trim());
+ if (stockFilter && stockFilter !== "ALL") params.set("stockFilter", stockFilter);
+ const res = await fetch(`${getApiUrl()}/api/v1/retail/inventory/${branchId}/export?${params.toString()}`, {
+ headers: buildAuthHeaders(),
+ credentials: "include",
+ });
+ if (!res.ok) {
+ const j = await res.json().catch(() => ({}));
+ throw new Error(j.message || "Failed to export inventory");
+ }
+ const blob = await res.blob();
+ const cd = res.headers.get("content-disposition") || "";
+ const match = cd.match(/filename="([^"]+)"/);
+ const url = URL.createObjectURL(blob);
+ const a = document.createElement("a");
+ a.href = url;
+ a.download = match?.[1] || `inventory-export-${new Date().toISOString().slice(0, 10)}.xlsx`;
+ document.body.appendChild(a);
+ a.click();
+ a.remove();
+ URL.revokeObjectURL(url);
+ } catch (err: any) {
+ setError(err?.message || "Unable to export inventory");
+ } finally {
+ setExportBusy(false);
+ }
+ };
 
  const handleProductScanned = (scannedProd: ScannedProduct) => {
  if (scannerMode === "RECEIVING") {
@@ -487,6 +524,24 @@ function InventoryWorkspaceContent() {
  >
  <PackageCheck size={16} />
  <span>Receive Stock</span>
+ </button>
+ <button
+ type="button"
+ onClick={() => setImportModalOpen(true)}
+ disabled={!branchId}
+ className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+ >
+ <Upload size={15} />
+ <span>Import Stock</span>
+ </button>
+ <button
+ type="button"
+ onClick={() => void handleExportStock()}
+ disabled={!branchId || exportBusy}
+ className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+ >
+ {exportBusy ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+ <span>Export Stock</span>
  </button>
  </div>
  </div>
@@ -1172,6 +1227,15 @@ function InventoryWorkspaceContent() {
  </div>
  </div>
  )}
+ <StockImportModal
+ open={importModalOpen}
+ branchId={branchId}
+ branchName={branches.find((b) => b.id === branchId)?.name || ""}
+ onClose={() => setImportModalOpen(false)}
+ onImported={() => {
+ if (branchId) void fetchInventory(branchId);
+ }}
+ />
  </div>
  );
 }

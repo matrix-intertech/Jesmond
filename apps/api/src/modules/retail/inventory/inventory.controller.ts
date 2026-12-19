@@ -4,13 +4,24 @@ import {
   Get,
   Body,
   Param,
+  Query,
+  Res,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
   Request,
   UnauthorizedException,
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { InventoryService } from './inventory.service';
+import {
+  InventoryImportExportService,
+  StockImportCommitRowInput,
+  StockImportMode,
+} from './inventory-import-export.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { OrgTypesGuard } from '../../auth/guards/org-types.guard';
@@ -36,7 +47,154 @@ import { RequireSubscriptionFeature } from '../../subscriptions/decorators/subsc
 @OrgTypes(OrgType.RETAIL)
 @RequireCapability(BusinessCapability.INVENTORY)
 export class InventoryController {
-  constructor(private readonly inventoryService: InventoryService) {}
+  constructor(
+    private readonly inventoryService: InventoryService,
+    private readonly importExportService: InventoryImportExportService,
+  ) {}
+
+  @Get(':branchId/import/template')
+  @RequirePermissions(RetailPermission.INVENTORY_VIEW)
+  async downloadImportTemplate(
+    @Request() req: any,
+    @Param('branchId') branchId: string,
+    @Query('format') format: string | undefined,
+    @Res() res: Response,
+  ) {
+    if (!req.user?.id) {
+      throw new UnauthorizedException('Authenticated user ID is required');
+    }
+    if (!req.user.organizationId) {
+      throw new ForbiddenException('Organization context is required');
+    }
+    const fmt = format?.toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+    const { filename, contentType, buffer } =
+      await this.importExportService.generateImportTemplate(
+        req.user.organizationId,
+        branchId,
+        req.user.id,
+        req.user.role,
+        fmt,
+      );
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  }
+
+  @Post(':branchId/import/preview')
+  @UseGuards(SubscriptionGuard)
+  @RequirePermissions(RetailPermission.INVENTORY_ADJUST)
+  @RequireSubscriptionFeature('RETAIL_INVENTORY')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }),
+  )
+  async previewStockImport(
+    @Request() req: any,
+    @Param('branchId') branchId: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('mode') mode?: string,
+  ) {
+    if (!req.user?.id) {
+      throw new UnauthorizedException('Authenticated user ID is required');
+    }
+    if (!req.user.organizationId) {
+      throw new ForbiddenException('Organization context is required');
+    }
+    return this.importExportService.previewImport(
+      req.user.organizationId,
+      branchId,
+      req.user.id,
+      req.user.role,
+      file,
+      mode,
+    );
+  }
+
+  @Post(':branchId/import/commit')
+  @UseGuards(SubscriptionGuard)
+  @RequirePermissions(RetailPermission.INVENTORY_ADJUST)
+  @RequireSubscriptionFeature('RETAIL_INVENTORY')
+  async commitStockImport(
+    @Request() req: any,
+    @Param('branchId') branchId: string,
+    @Body()
+    body: {
+      mode: StockImportMode;
+      idempotencyKey: string;
+      confirmReplace?: boolean;
+      rows: StockImportCommitRowInput[];
+    },
+  ) {
+    if (!req.user?.id) {
+      throw new UnauthorizedException('Authenticated user ID is required');
+    }
+    if (!req.user.organizationId) {
+      throw new ForbiddenException('Organization context is required');
+    }
+    return this.importExportService.commitImport(
+      req.user.organizationId,
+      branchId,
+      req.user.id,
+      req.user.role,
+      body,
+    );
+  }
+
+  @Post(':branchId/import/error-report')
+  @RequirePermissions(RetailPermission.INVENTORY_VIEW)
+  async downloadImportErrorReport(
+    @Request() req: any,
+    @Param('branchId') branchId: string,
+    @Body('errors') errors: Array<{ rowNumber: number; sku: string; reason: string }>,
+    @Res() res: Response,
+  ) {
+    if (!req.user?.id) {
+      throw new UnauthorizedException('Authenticated user ID is required');
+    }
+    if (!req.user.organizationId) {
+      throw new ForbiddenException('Organization context is required');
+    }
+    await this.inventoryService.assertBranchAccess(
+      (this.inventoryService as any).prisma,
+      req.user.organizationId,
+      branchId,
+      req.user.id,
+      req.user.role,
+    );
+    const { filename, contentType, buffer } =
+      this.importExportService.buildErrorReportCsv(errors);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  }
+
+  @Get(':branchId/export')
+  @RequirePermissions(RetailPermission.INVENTORY_VIEW)
+  async exportInventory(
+    @Request() req: any,
+    @Param('branchId') branchId: string,
+    @Query('search') search: string | undefined,
+    @Query('stockFilter') stockFilter: string | undefined,
+    @Query('categoryId') categoryId: string | undefined,
+    @Res() res: Response,
+  ) {
+    if (!req.user?.id) {
+      throw new UnauthorizedException('Authenticated user ID is required');
+    }
+    if (!req.user.organizationId) {
+      throw new ForbiddenException('Organization context is required');
+    }
+    const { filename, contentType, buffer } =
+      await this.importExportService.exportInventoryToExcel(
+        req.user.organizationId,
+        branchId,
+        req.user.id,
+        req.user.role,
+        { search, stockFilter, categoryId },
+      );
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  }
 
   @Post(':branchId/:productId/adjust')
   @UseGuards(SubscriptionGuard)

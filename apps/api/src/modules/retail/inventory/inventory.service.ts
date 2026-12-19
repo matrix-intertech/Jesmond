@@ -10,7 +10,7 @@ import { AccountStatus, Prisma, UserRole } from '@prisma/client';
 export class InventoryService {
   constructor(private prisma: PrismaService) {}
 
-  private async assertBranchAccess(
+  async assertBranchAccess(
     db: PrismaService | Prisma.TransactionClient,
     organizationId: string,
     branchId: string,

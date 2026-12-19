@@ -10,6 +10,7 @@ import { SubscriptionGuard } from '../../subscriptions/guards/subscription.guard
 import { PrismaService } from '../../prisma/prisma.service';
 import { InventoryController } from './inventory.controller';
 import { InventoryService } from './inventory.service';
+import { InventoryImportExportService } from './inventory-import-export.service';
 import { RetailPermissionGuard } from '../auth/guards/retail-permission.guard';
 
 describe('DEF-001 — Retail Inventory Branch Isolation (HTTP + Guard + Service)', () => {
@@ -157,7 +158,11 @@ describe('DEF-001 — Retail Inventory Branch Isolation (HTTP + Guard + Service)
 
     const moduleRef = await Test.createTestingModule({
       controllers: [InventoryController],
-      providers: [InventoryService, { provide: PrismaService, useValue: prismaMock }],
+      providers: [
+        InventoryService,
+        InventoryImportExportService,
+        { provide: PrismaService, useValue: prismaMock },
+      ],
     })
       .overrideGuard(JwtAuthGuard)
       .useValue({
