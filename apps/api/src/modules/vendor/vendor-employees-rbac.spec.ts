@@ -420,4 +420,62 @@ describe('Vendor Employee Management & Granular RBAC Security', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('Activity Logs Actor Name Resolution', () => {
+    it('resolves actor names for multiple users, omits raw actorId, and falls back to Unknown User for deleted/missing/null actors', async () => {
+      const prisma: any = {
+        vendorAccount: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'va-1', organizationId: 'org-1' }),
+        },
+        vendorEmployee: {
+          findMany: jest.fn().mockResolvedValue([
+            { id: 'emp-1', userId: 'u-1' },
+            { id: 'emp-2', userId: 'u-2' },
+          ]),
+        },
+        vendorRole: {
+          findMany: jest.fn().mockResolvedValue([{ id: 'role-1' }]),
+        },
+        auditLog: {
+          findMany: jest.fn().mockResolvedValue([
+            { id: 'l-1', action: 'vendor.employee.invite', resourceType: 'VendorEmployee', resourceId: 'emp-1', actorId: 'u-1', createdAt: new Date() },
+            { id: 'l-2', action: 'vendor.role.update', resourceType: 'VendorRole', resourceId: 'role-1', actorId: 'u-2', createdAt: new Date() },
+            { id: 'l-3', action: 'vendor.employee.deactivate', resourceType: 'VendorEmployee', resourceId: 'emp-1', actorId: 'u-deleted', createdAt: new Date() },
+            { id: 'l-4', action: 'vendor.employee.activate', resourceType: 'VendorEmployee', resourceId: 'emp-1', actorId: 'u-missing', createdAt: new Date() },
+            { id: 'l-5', action: 'vendor.system.sync', resourceType: 'VendorAccount', resourceId: 'va-1', actorId: null, createdAt: new Date() },
+          ]),
+        },
+        user: {
+          findMany: jest.fn().mockResolvedValue([
+            { id: 'u-1', firstName: 'Olivia', lastName: 'Owner', email: 'olivia@vendor.demo', deletedAt: null },
+            { id: 'u-2', firstName: null, lastName: null, email: 'staff@vendor.demo', deletedAt: null },
+            { id: 'u-deleted', firstName: 'Ghost', lastName: 'User', email: 'ghost@vendor.demo', deletedAt: new Date() },
+          ]),
+        },
+      };
+
+      const service = new VendorEmployeesService(prisma);
+      const res = await service.listActivityLogs({
+        id: 'u-1',
+        role: UserRole.ORG_STAFF,
+        organizationId: 'org-1',
+      });
+
+      expect(res.total).toBe(5);
+      expect(res.items.map((i: any) => i.actorName)).toEqual([
+        'Olivia Owner',
+        'staff@vendor.demo',
+        'Unknown User',
+        'Unknown User',
+        'Unknown User',
+      ]);
+      for (const item of res.items) {
+        expect((item as any).actorId).toBeUndefined();
+      }
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['u-1', 'u-2', 'u-deleted', 'u-missing'] } },
+        select: { id: true, firstName: true, lastName: true, email: true, deletedAt: true },
+      });
+    });
+  });
 });

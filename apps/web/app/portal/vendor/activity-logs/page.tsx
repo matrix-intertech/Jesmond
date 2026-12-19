@@ -68,7 +68,7 @@ export default function VendorActivityLogsPage() {
                   <th className="px-4 py-3">Timestamp</th>
                   <th className="px-4 py-3">Action</th>
                   <th className="px-4 py-3">Resource</th>
-                  <th className="px-4 py-3">Actor ID</th>
+                  <th className="px-4 py-3">Actor Name</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -83,8 +83,8 @@ export default function VendorActivityLogsPage() {
                     <td className="px-4 py-3 text-slate-700">
                       {log.resourceType} ({log.resourceId})
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-500">
-                      {log.actorId || "system"}
+                    <td className="px-4 py-3 font-medium text-slate-700">
+                      {log.actorName || "Unknown User"}
                     </td>
                   </tr>
                 ))}

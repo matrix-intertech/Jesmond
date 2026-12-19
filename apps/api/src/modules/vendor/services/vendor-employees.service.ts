@@ -1221,6 +1221,46 @@ export class VendorEmployeesService {
       take: 100,
     });
 
-    return { items: logs, total: logs.length };
+    const actorIds = Array.from(
+      new Set(
+        logs
+          .map((l) => l.actorId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+
+    const actors =
+      actorIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: actorIds } },
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              deletedAt: true,
+            },
+          })
+        : [];
+
+    const actorNameById = new Map<string, string>();
+    for (const actor of actors) {
+      if (actor.deletedAt) {
+        actorNameById.set(actor.id, 'Unknown User');
+        continue;
+      }
+      const displayName =
+        [actor.firstName, actor.lastName].filter(Boolean).join(' ').trim() ||
+        actor.email?.trim() ||
+        'Unknown User';
+      actorNameById.set(actor.id, displayName);
+    }
+
+    const items = logs.map(({ actorId, ...rest }) => ({
+      ...rest,
+      actorName: actorId ? (actorNameById.get(actorId) ?? 'Unknown User') : 'Unknown User',
+    }));
+
+    return { items, total: items.length };
   }
 }
