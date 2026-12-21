@@ -581,7 +581,10 @@ export default function KitchenDisplayPage() {
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          data-tutorial="food-kds-board"
+          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+        >
           <section className="space-y-3 rounded-xl border border-amber-500/25 bg-slate-900/50 p-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <h2 className="text-base font-bold text-amber-300">

@@ -433,11 +433,14 @@ export default function VendorPaymentsPage() {
         {loading ? (
           <div className="h-40 animate-pulse rounded-xl bg-slate-200" />
         ) : payments.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+          <div
+            data-tutorial="vendor-payments-list"
+            className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500"
+          >
             No vendor payment records submitted yet.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div data-tutorial="vendor-payments-list" className="space-y-3">
             {payments.map((p) => (
               <div
                 key={p.id}

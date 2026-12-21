@@ -176,7 +176,10 @@ export default function VendorRfqsPage() {
           <div className="h-40 animate-pulse rounded-xl bg-slate-200" />
         ) : (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div
+              data-tutorial="vendor-rfqs-invitations"
+              className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+            >
               <h2 className="text-base font-semibold text-slate-900">
                 Received RFQ Invitations ({rfqs.length})
               </h2>
@@ -232,7 +235,10 @@ export default function VendorRfqsPage() {
               )}
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div
+              data-tutorial="vendor-rfqs-quotations"
+              className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+            >
               <h2 className="text-base font-semibold text-slate-900">
                 Your Quotations ({quotations.length})
               </h2>

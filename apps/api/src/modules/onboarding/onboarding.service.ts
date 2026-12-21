@@ -13,8 +13,13 @@ const VALID_DASHBOARD_IDS = new Set([
   'MECHANICS',
   'SERVICES',
   'RENTALS',
+  'VENDOR',
+  'BUYER',
+  'AGENCY',
   'SETTINGS',
 ]);
+
+const PAGE_KEY_PATTERN = /^[A-Z0-9_]+(\.[A-Z0-9_-]+)+$/;
 
 @Injectable()
 export class OnboardingService {
@@ -22,10 +27,19 @@ export class OnboardingService {
 
   private normalizeDashboardId(dashboardId: string): string {
     const clean = (dashboardId || '').trim().toUpperCase();
-    if (!VALID_DASHBOARD_IDS.has(clean)) {
+    if (!clean || clean.length > 64) {
       throw new BadRequestException(`Invalid dashboard identifier: ${dashboardId}`);
     }
-    return clean;
+    if (VALID_DASHBOARD_IDS.has(clean)) {
+      return clean;
+    }
+    if (PAGE_KEY_PATTERN.test(clean)) {
+      const prefix = clean.split('.')[0];
+      if (VALID_DASHBOARD_IDS.has(prefix)) {
+        return clean;
+      }
+    }
+    throw new BadRequestException(`Invalid dashboard identifier: ${dashboardId}`);
   }
 
   async listStatesForUser(userId: string) {

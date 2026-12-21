@@ -603,31 +603,241 @@ export const QUICKSTART_CONFIGS: Record<DashboardId, DashboardQuickstartConfig> 
 
   RENTALS: {
     dashboardId: 'RENTALS',
-    title: 'Rentals & Vehicle Hire Quickstart',
-    subtitle: 'Manage rental bookings, fleet services, staff availability, and verification.',
+    title: 'Rentals Business Quickstart',
+    subtitle: 'Manage your business profile, branches, and compliance verification.',
+    tutorialVersion: 2,
+    targetRoles: ['ORG_STAFF'],
+    sections: [
+      {
+        id: 'intro',
+        title: 'Rentals Workspace Overview',
+        summary: 'Keep your rental business profile, branch locations, and verification licences current.',
+        bullets: [
+          'Business Profile & Branches: Maintain accurate trading details and locations.',
+          'Verification & Licences: Upload your ABN and compliance documentation.',
+        ],
+      },
+    ],
+    steps: [
+      {
+        id: 'rentals-welcome',
+        title: 'Welcome to Rentals Business Dashboard',
+        description:
+          'Manage your business profile, branches, and verification documents from this workspace.',
+        targetSelector: '[data-testid="dashboard-header-title"]',
+        placement: 'bottom',
+      },
+      {
+        id: 'rentals-verification',
+        title: 'Verification & Licences',
+        description:
+          'Submit your ABN and rental compliance documents to verify your business.',
+        targetSelector: 'nav a[href="/portal/business/verification"]',
+        placement: 'right',
+        skipIfMissing: true,
+      },
+      {
+        id: 'rentals-help',
+        title: 'Interactive Tutorial',
+        description:
+          'Click Interactive Tutorial anytime in the header to reopen this guide.',
+        targetSelector: '[data-testid="quickstart-header-btn"]',
+        placement: 'bottom',
+      },
+    ],
+  },
+
+  VENDOR: {
+    dashboardId: 'VENDOR',
+    title: 'Vendor Portal Quickstart',
+    subtitle: 'Manage wholesale catalogue, inventory, procurement orders, invoices, RFQs, and payments.',
+    tutorialVersion: 2,
+    targetRoles: ['ORG_STAFF'],
+    sections: [
+      {
+        id: 'intro',
+        title: 'Vendor Overview',
+        summary: 'Monitor your vendor account approval, business verification status, orders, and quotations from one hub.',
+        bullets: [
+          'Keep your Business Profile, Branches, and Verification & Licences up to date.',
+          'Track procurement orders, credit sales, and invoice payment confirmations in real time.',
+        ],
+      },
+      {
+        id: 'commerce',
+        title: 'Catalogue, Inventory & Orders',
+        summary: 'List wholesale products and fulfill buyer procurement orders accurately.',
+        bullets: [
+          'Catalogue & Inventory: Maintain sellable SKUs, pricing tiers, and branch stock levels.',
+          'Procurement Orders & Invoices: Accept orders, issue invoices, and resolve disputes.',
+          'RFQs & Quotations: Respond to buyer requests with competitive quotes and PDF exports.',
+        ],
+      },
+      {
+        id: 'team',
+        title: 'Team, Roles & Activity Logs',
+        summary: 'Control employee access across branches and audit key account actions.',
+        bullets: [
+          'Assign specific businesses to employees and configure granular role permissions.',
+          'Review who performed each action inside Activity Logs.',
+        ],
+      },
+    ],
+    steps: [
+      {
+        id: 'vendor-welcome',
+        title: 'Welcome to the Vendor Portal',
+        description:
+          'Monitor your vendor account status, verification progress, and quick shortcuts across procurement workflows.',
+        targetSelector: '[data-testid="dashboard-header-title"]',
+        placement: 'bottom',
+      },
+      {
+        id: 'vendor-catalogue',
+        title: 'Wholesale Catalogue',
+        description:
+          'Manage the products and services buyers can discover and order from your business.',
+        targetSelector: 'nav a[href="/portal/vendor/catalogue"]',
+        placement: 'right',
+        skipIfMissing: true,
+      },
+      {
+        id: 'vendor-inventory',
+        title: 'Vendor Inventory',
+        description:
+          'Track sellable stock across your branches so buyers only order available quantities.',
+        targetSelector: 'nav a[href="/portal/vendor/inventory"]',
+        placement: 'right',
+        skipIfMissing: true,
+      },
+      {
+        id: 'vendor-orders',
+        title: 'Procurement Orders',
+        description:
+          'Accept incoming buyer orders, reserve stock, and track fulfillment through completion.',
+        targetSelector: 'nav a[href="/portal/vendor/orders"]',
+        placement: 'right',
+        skipIfMissing: true,
+      },
+      {
+        id: 'vendor-invoices',
+        title: 'Invoices & Payments',
+        description:
+          'Issue invoices, verify incoming payments, download PDF receipts, and handle disputes.',
+        targetSelector: 'nav a[href="/portal/vendor/invoices"]',
+        placement: 'right',
+        skipIfMissing: true,
+      },
+      {
+        id: 'vendor-rfqs',
+        title: 'RFQs & Quotations',
+        description:
+          'Review buyer quote requests, submit pricing proposals, and track award statuses.',
+        targetSelector: 'nav a[href="/portal/vendor/rfqs"]',
+        placement: 'right',
+        skipIfMissing: true,
+      },
+      {
+        id: 'vendor-help',
+        title: 'Page-Wise Interactive Tutorial',
+        description:
+          'Click this button on any Vendor page to launch a walkthrough specifically for that page.',
+        targetSelector: '[data-testid="quickstart-header-btn"]',
+        placement: 'bottom',
+      },
+    ],
+  },
+
+  BUYER: {
+    dashboardId: 'BUYER',
+    title: 'Buyer Procurement Quickstart',
+    subtitle: 'Discover verified suppliers, manage RFQs, review quotations, and track procurement orders.',
     tutorialVersion: 1,
     targetRoles: ['ORG_STAFF'],
     sections: [
       {
         id: 'intro',
-        title: 'Rentals Overview',
-        summary: 'Manage vehicle hire bookings, pickup schedules, and customer requests.',
+        title: 'Buyer Workspace Overview',
+        summary: 'Source wholesale supplies from verified Jesmond vendors for your business branches.',
         bullets: [
-          'Track pending rental bookings and manage your Day/Week schedule.',
-          'Keep fleet service listings and pricing up to date.',
-        ],
-      },
-      {
-        id: 'catalog',
-        title: 'Fleet Services & Verification',
-        summary: 'Configure hire packages, staff availability, and business licences.',
-        bullets: [
-          'Services & Availability: Set hire options and operating hours.',
-          'Verification & Licences: Complete ABN and rental compliance checks.',
+          'Browse approved suppliers and save favorites for faster reordering.',
+          'Create RFQs, compare vendor quotations, and convert accepted quotes into orders.',
         ],
       },
     ],
-    steps: APPOINTMENT_STEPS,
+    steps: [
+      {
+        id: 'buyer-welcome',
+        title: 'Welcome to Buyer Procurement',
+        description:
+          'Track your procurement orders, RFQs, and supplier shortcuts from this workspace.',
+        targetSelector: '[data-testid="dashboard-header-title"]',
+        placement: 'bottom',
+      },
+      {
+        id: 'buyer-discover',
+        title: 'Discover Suppliers',
+        description:
+          'Search verified vendors, explore catalogues, and select the right supply location.',
+        targetSelector: 'nav a[href="/portal/buyer/discover"]',
+        placement: 'right',
+        skipIfMissing: true,
+      },
+      {
+        id: 'buyer-rfqs',
+        title: 'RFQs & Quotations',
+        description:
+          'Compare submitted vendor quotations and assign legacy RFQs to the right branch.',
+        targetSelector: 'nav a[href="/portal/buyer/vendor/rfqs"]',
+        placement: 'right',
+        skipIfMissing: true,
+      },
+      {
+        id: 'buyer-help',
+        title: 'Page-Wise Interactive Tutorial',
+        description:
+          'Click here on any Buyer page to launch its dedicated step-by-step walkthrough.',
+        targetSelector: '[data-testid="quickstart-header-btn"]',
+        placement: 'bottom',
+      },
+    ],
+  },
+
+  AGENCY: {
+    dashboardId: 'AGENCY',
+    title: 'Agency Management Quickstart',
+    subtitle: 'Manage agency team members, roles, and shared property operations.',
+    tutorialVersion: 1,
+    targetRoles: ['ORG_STAFF'],
+    sections: [
+      {
+        id: 'intro',
+        title: 'Agency Workspace',
+        summary: 'Coordinate your property management team and shared agency settings.',
+        bullets: [
+          'Invite agency members and manage permissions under Agency Members.',
+          'Configure agency details and operational preferences under Agency Settings.',
+        ],
+      },
+    ],
+    steps: [
+      {
+        id: 'agency-welcome',
+        title: 'Welcome to Agency Management',
+        description:
+          'Monitor your agency overview and team activity from this dashboard.',
+        targetSelector: '[data-testid="dashboard-header-title"]',
+        placement: 'bottom',
+      },
+      {
+        id: 'agency-help',
+        title: 'Page-Wise Interactive Tutorial',
+        description:
+          'Open the tutorial anytime to learn how to use the current page.',
+        targetSelector: '[data-testid="quickstart-header-btn"]',
+        placement: 'bottom',
+      },
+    ],
   },
 
   SETTINGS: {

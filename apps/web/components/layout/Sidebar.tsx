@@ -1671,6 +1671,7 @@ export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClos
       {/* Sidebar hidden on mobile unless open */}
       <nav
         aria-label="Business navigation"
+        data-tutorial="sidebar-nav"
         className={`fixed inset-y-0 left-0 z-[70] flex h-dvh w-[min(18rem,calc(100vw-2.5rem))] flex-shrink-0 flex-col border-r border-border-strong/60 bg-surface pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-in-out lg:sticky lg:top-0 lg:h-screen lg:w-72 lg:translate-x-0 lg:pb-0 ${open ? "translate-x-0 shadow-2xl" : "-translate-x-[110%]"}`}
       >
         <div className="flex items-center justify-between px-6 py-6">

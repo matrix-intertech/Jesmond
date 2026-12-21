@@ -48,7 +48,7 @@ export default function PageHeader({
  onBack,
 }: PageHeaderProps) {
  return (
- <header className="mb-8">
+ <header className="mb-8" data-tutorial="page-header">
  {/* Breadcrumb */}
  {breadcrumb && breadcrumb.length > 0 && (
  <nav className="mb-2 flex overflow-x-auto text-sm text-text-secondary" aria-label="breadcrumb">

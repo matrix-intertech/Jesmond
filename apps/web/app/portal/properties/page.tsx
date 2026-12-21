@@ -172,7 +172,7 @@ export default function PortalPropertiesPage() {
  ) : (
  <>
  <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
- <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter properties by status">
+ <div className="flex flex-wrap gap-2" data-tutorial="provider-properties-filters" role="tablist" aria-label="Filter properties by status">
  {filterTabs.map((tab) => {
  const isActive = statusFilter === tab.key;
  return (

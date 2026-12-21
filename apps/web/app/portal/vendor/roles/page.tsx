@@ -72,6 +72,7 @@ export default function VendorRolesPage() {
           />
           <Link
             href="/vendor/roles/create"
+            data-tutorial="vendor-roles-create-btn"
             className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
           >
             + Create Custom Role
@@ -92,7 +93,10 @@ export default function VendorRolesPage() {
         {loading ? (
           <div className="h-48 animate-pulse rounded-xl bg-slate-200" />
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div
+            data-tutorial="vendor-roles-list"
+            className="grid grid-cols-1 gap-4 md:grid-cols-2"
+          >
             {roles.map((role) => (
               <div
                 key={role.id}

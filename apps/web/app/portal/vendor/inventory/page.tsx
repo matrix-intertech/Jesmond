@@ -489,6 +489,7 @@ export default function VendorInventoryPage() {
           />
           <Link
             href={isBusinessHost() ? "/vendor/catalogue" : "/portal/vendor/catalogue"}
+            data-tutorial="vendor-inventory-manage-catalogue"
             className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             Manage Catalogue
@@ -579,7 +580,10 @@ export default function VendorInventoryPage() {
         ) : null}
 
         {/* Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2">
+        <div
+          data-tutorial="vendor-inventory-tabs"
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2"
+        >
           <div className="flex gap-2">
             {[
               { id: "stock", label: "Stock Overview" },
@@ -617,7 +621,10 @@ export default function VendorInventoryPage() {
         </div>
 
         {/* Shared Filters */}
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div
+          data-tutorial="vendor-inventory-filters"
+          className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+        >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <select
               aria-label="Filter by Business Profile"

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { getApiUrl } from "@/utils/api";
-import { getAccessToken, getCurrentUser, getDashboardRouteForUser, buildAuthHeaders, restoreUserSession } from "@/utils/auth";
+import { getAccessToken, getCurrentUser, getHostAwareDashboardRouteForUser, buildAuthHeaders, restoreUserSession } from "@/utils/auth";
 import PageHeader from "@/components/ui/PageHeader";
 import StatCard from "@/components/ui/StatCard";
 import {
@@ -142,7 +142,12 @@ export default function BusinessAppointmentsDashboard() {
       user &&
       !canUseBusinessCapability(user.businessCategory as any, "APPOINTMENTS")
     ) {
-      router.replace(getDashboardRouteForUser(user));
+      const target = getHostAwareDashboardRouteForUser(user);
+      if (target && target !== "/portal/business/appointments") {
+        router.replace(target);
+      } else {
+        router.replace("/portal/business/verification");
+      }
       return;
     }
     fetchAppointments();
@@ -362,7 +367,10 @@ export default function BusinessAppointmentsDashboard() {
       {!error && hasLoaded && (
         <>
           {/* Tabs */}
-          <div className="flex min-w-0 border-b border-border-strong overflow-x-auto">
+          <div
+            data-tutorial="appointments-tabs"
+            className="flex min-w-0 border-b border-border-strong overflow-x-auto"
+          >
             {[
               { id: "OVERVIEW", label: "Overview" },
               { id: "LIST", label: `All Appointments (${appointments.length})` },

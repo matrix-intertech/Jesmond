@@ -249,7 +249,7 @@ export default function AdminUsersPage() {
  ) : (
  <>
  <div className="overflow-x-auto rounded-2xl border border-border-strong bg-surface shadow-sm hidden md:block">
- <table className="min-w-full table-auto">
+ <table data-tutorial="admin-page-content" className="min-w-full table-auto">
  <thead>
  <tr className="bg-surface-lavender border-b border-border-strong">
  <th className="px-5 py-3.5 text-left text-xs font-semibold text-text-secondary uppercase tracking-wide">Name</th>

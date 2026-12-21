@@ -52,7 +52,10 @@ export default function VendorActivityLogsPage() {
           </div>
         ) : null}
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div
+          data-tutorial="vendor-activity-table"
+          className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"
+        >
           {loading ? (
             <div className="p-8 text-center text-sm text-slate-500">
               Loading activity logs...

@@ -408,11 +408,14 @@ export default function VendorOrdersPage() {
         {loading ? (
           <div className="h-40 animate-pulse rounded-xl bg-slate-200" />
         ) : orders.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+          <div
+            data-tutorial="vendor-orders-list"
+            className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500"
+          >
             No procurement orders received yet.
           </div>
         ) : (
-          <div className="space-y-4">
+          <div data-tutorial="vendor-orders-list" className="space-y-4">
             {orders.map((order) => {
               const paymentStatus: PaymentStatus =
                 (order.paymentStatus as PaymentStatus) || "UNPAID";

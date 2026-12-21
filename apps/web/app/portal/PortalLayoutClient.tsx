@@ -11,6 +11,7 @@ import {
   subscribeToSharedSessionRevalidation,
   User,
   getHostAwareDashboardRouteForUser,
+  resolvePortalRouteForHost,
 } from "@/utils/auth";
 import { logoutBusinessSession } from "@/utils/sso";
 import { AlertCircle, RefreshCw, LogOut } from "lucide-react";
@@ -134,7 +135,7 @@ export default function PortalLayoutClient({
         isFoodRoute ||
         isAppointmentOrRentalRoute)
     ) {
-      router.replace("/vendor");
+      router.replace(resolvePortalRouteForHost("/vendor"));
       return false;
     }
 
@@ -150,7 +151,7 @@ export default function PortalLayoutClient({
       pathname.startsWith("/portal/vendor/subscription/");
 
     if (isVendorSubscriptionRoute && !usr.vendorSubscriptionsEnabled) {
-      router.replace("/vendor");
+      router.replace(resolvePortalRouteForHost("/vendor"));
       return false;
     }
 

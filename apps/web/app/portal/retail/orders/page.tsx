@@ -271,7 +271,7 @@ function OrdersContent() {
  })}
  </div>
 
- <table className="hidden w-full whitespace-nowrap text-left text-sm md:table">
+ <table data-tutorial="retail-orders-table" className="hidden w-full whitespace-nowrap text-left text-sm md:table">
  <thead className="bg-surface-lavender border-b border-border-strong text-text-secondary">
  <tr>
  <th className="px-6 py-4 font-medium">Order ID</th>

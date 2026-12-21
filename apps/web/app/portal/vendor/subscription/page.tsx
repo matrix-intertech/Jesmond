@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import PageHeader from "@/components/ui/PageHeader";
 import { getApiUrl } from "@/utils/api";
-import { buildAuthHeaders, hasBrowserAuth, restoreUserSession } from "@/utils/auth";
+import { buildAuthHeaders, hasBrowserAuth, isBusinessHost, restoreUserSession } from "@/utils/auth";
 
 interface PlanPrice {
   id: string;
@@ -69,7 +69,7 @@ export default function VendorSubscriptionPage() {
         return;
       }
       if (!user.vendorSubscriptionsEnabled) {
-        router.replace("/vendor");
+        router.replace(isBusinessHost() ? "/vendor" : "/portal/vendor");
         return;
       }
 
@@ -82,7 +82,7 @@ export default function VendorSubscriptionPage() {
       }
       const json: OverviewResponse = await res.json();
       if (!json.subscriptionsEnabled) {
-        router.replace("/vendor");
+        router.replace(isBusinessHost() ? "/vendor" : "/portal/vendor");
         return;
       }
       setSubscriptionsAllowed(true);
@@ -235,7 +235,10 @@ export default function VendorSubscriptionPage() {
               </div>
             ) : null}
 
-            <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div
+              data-tutorial="vendor-subscription-summary"
+              className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+            >
               <h2 className="text-base font-semibold text-slate-900">
                 Current Vendor Subscription
               </h2>
@@ -313,7 +316,10 @@ export default function VendorSubscriptionPage() {
               ) : null}
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div
+              data-tutorial="vendor-subscription-summary"
+              className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+            >
               <h2 className="text-base font-semibold text-slate-900">
                 Available Vendor Plans
               </h2>

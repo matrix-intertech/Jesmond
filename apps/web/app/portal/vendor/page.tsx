@@ -305,7 +305,10 @@ export default function VendorDashboardPage() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div
+              data-tutorial="vendor-status-summary"
+              className="grid grid-cols-1 gap-4 md:grid-cols-2"
+            >
               <div
                 data-testid="vendor-account-status-card"
                 className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"

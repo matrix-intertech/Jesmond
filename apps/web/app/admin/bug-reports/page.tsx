@@ -376,7 +376,7 @@ export default function AdminBugReportsPage() {
         <>
           <div className="hidden lg:block bg-surface-card border border-border rounded-xl overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-border">
+              <table data-tutorial="admin-page-content" className="min-w-full divide-y divide-border">
                 <thead className="bg-surface-muted">
                   <tr>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-text-secondary uppercase tracking-wider">

@@ -145,7 +145,7 @@ export default function AdminDashboardPage() {
  {toast && <div className="bg-emerald-100 text-emerald-700 p-4 rounded-xl mb-6 font-semibold">{toast}</div>}
 
  {/* Needs Your Attention Section */}
- <section className="mb-12">
+ <section data-tutorial="admin-page-content" className="mb-12">
  <h2 className="text-2xl font-bold text-primary mb-4">Needs Your Attention</h2>
  {pendingProperties.length === 0 ? (
  <div className="bg-surface-muted p-6 rounded-xl text-center">

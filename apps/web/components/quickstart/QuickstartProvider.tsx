@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -23,12 +24,31 @@ import {
   fetchDashboardOnboardingState,
 } from '@/utils/quickstart';
 import { QUICKSTART_CONFIGS } from '@/utils/quickstart-content';
+import {
+  PageTutorialConfig,
+  resolvePageTutorial,
+} from '@/utils/tutorials';
 import { QuickstartGuideDialog } from './QuickstartGuideDialog';
 import { InteractiveTutorial } from './InteractiveTutorial';
+
+const DASHBOARD_LANDING_ROUTES = new Set<string>([
+  '/admin',
+  '/portal',
+  '/portal/vendor',
+  '/portal/retail',
+  '/portal/buyer',
+  '/portal/agency',
+  '/portal/business/orders',
+  '/portal/business/kitchen',
+  '/portal/business/appointments',
+  '/student',
+]);
 
 interface QuickstartContextValue {
   dashboardId: DashboardId | null;
   config: DashboardQuickstartConfig | null;
+  pageTutorial: PageTutorialConfig | null;
+  tutorialKey: string | null;
   visibleSections: QuickstartGuideSection[];
   activeSteps: TutorialStepDef[];
   onboardingState: DashboardOnboardingRecord | null;
@@ -39,8 +59,9 @@ interface QuickstartContextValue {
   saveError: string | null;
   openGuide: () => void;
   closeGuide: () => void;
-  startTutorial: () => Promise<void>;
+  startTutorial: (mode?: 'page' | 'dashboard') => Promise<void>;
   nextStep: () => Promise<void>;
+  skipMissingStep: (direction?: 'next' | 'prev') => void;
   prevStep: () => void;
   skipTutorial: () => Promise<void>;
   exitTutorial: () => Promise<void>;
@@ -54,6 +75,12 @@ export function useQuickstart(): QuickstartContextValue | null {
   return useContext(QuickstartContext);
 }
 
+function normalizeRoute(path: string): string {
+  const clean = (path || '/').split('?')[0].split('#')[0];
+  if (clean.length > 1 && clean.endsWith('/')) return clean.slice(0, -1);
+  return clean || '/';
+}
+
 export function QuickstartProvider({
   user,
   children,
@@ -61,11 +88,25 @@ export function QuickstartProvider({
   user: User | null;
   children: React.ReactNode;
 }) {
-  const pathname = usePathname() || '/';
+  const pathname = normalizeRoute(usePathname() || '/');
   const router = useRouter();
 
   const dashboardId = useMemo(() => resolveDashboardId(user, pathname), [user, pathname]);
   const config = dashboardId ? QUICKSTART_CONFIGS[dashboardId] || null : null;
+  const pageTutorial = useMemo(() => resolvePageTutorial(pathname, user), [pathname, user]);
+
+  const [tutorialMode, setTutorialMode] = useState<'page' | 'dashboard'>('page');
+
+  // Persisted state key is page-scoped when a page tutorial exists (so completing one page never completes another).
+  const activeKey =
+    tutorialMode === 'page' && pageTutorial
+      ? pageTutorial.tutorialId
+      : dashboardId;
+
+  const activeVersion =
+    tutorialMode === 'page' && pageTutorial
+      ? (pageTutorial.tutorialVersion ?? 1)
+      : (config?.tutorialVersion ?? 1);
 
   const visibleSections = useMemo(
     () =>
@@ -77,15 +118,16 @@ export function QuickstartProvider({
     [config, user],
   );
 
-  const activeSteps = useMemo(
-    () =>
-      config
-        ? config.steps.filter((s) =>
-            hasQuickstartAccess(user, s.requiredPermissions, s.requiredCapabilities),
-          )
-        : [],
-    [config, user],
-  );
+  const activeSteps = useMemo<TutorialStepDef[]>(() => {
+    const sourceSteps: TutorialStepDef[] =
+      tutorialMode === 'page' && pageTutorial
+        ? pageTutorial.steps
+        : config?.steps ?? [];
+
+    return sourceSteps.filter((s) =>
+      hasQuickstartAccess(user, s.requiredPermissions, s.requiredCapabilities),
+    );
+  }, [config, pageTutorial, tutorialMode, user]);
 
   const [onboardingState, setOnboardingState] =
     useState<DashboardOnboardingRecord | null>(null);
@@ -96,72 +138,127 @@ export function QuickstartProvider({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [pendingSaveAction, setPendingSaveAction] = useState<'COMPLETED' | 'SKIPPED' | null>(null);
 
-  // Load persisted onboarding state whenever authenticated user or dashboard changes
+  const prevPathRef = useRef<string>(pathname);
+  const autoNavigationRef = useRef<boolean>(false);
+
+  // Close active tutorial automatically on user-initiated route changes so stale overlays never linger
   useEffect(() => {
-    if (!user?.id || !dashboardId) {
+    if (prevPathRef.current !== pathname) {
+      prevPathRef.current = pathname;
+      setIsGuideOpen(false);
+      setSaveError(null);
+      setPendingSaveAction(null);
+      if (autoNavigationRef.current) {
+        autoNavigationRef.current = false;
+      } else {
+        setIsTutorialActive(false);
+        setCurrentStepIndex(0);
+        setTutorialMode('page');
+      }
+    }
+  }, [pathname]);
+
+  // Load persisted onboarding state for the current page tutorial (or dashboard)
+  useEffect(() => {
+    const fetchKey = pageTutorial ? pageTutorial.tutorialId : dashboardId;
+    if (!user?.id || !fetchKey) {
       setOnboardingState(null);
-      setIsTutorialActive(false);
+      return;
+    }
+
+    let active = true;
+
+    void fetchDashboardOnboardingState(fetchKey).then((record) => {
+      if (!active || !record) return;
+      setOnboardingState(record);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id, pageTutorial?.tutorialId, dashboardId]);
+
+  // Preserve first-login onboarding auto-start ONLY on primary dashboard landing routes
+  useEffect(() => {
+    if (!user?.id || !dashboardId || !DASHBOARD_LANDING_ROUTES.has(pathname)) {
       return;
     }
     let active = true;
 
     void fetchDashboardOnboardingState(dashboardId).then((record) => {
       if (!active || !record) return;
-      setOnboardingState(record);
-      if (record.status === 'NOT_STARTED' && activeSteps.length > 0) {
-        setCurrentStepIndex(0);
-        setSaveError(null);
-        setPendingSaveAction(null);
-        setIsTutorialActive(true);
-      } else {
-        setIsTutorialActive(false);
+      if (record.status === 'NOT_STARTED') {
+        const stepsToRun = pageTutorial?.steps ?? config?.steps ?? [];
+        if (stepsToRun.length > 0) {
+          setTutorialMode(pageTutorial ? 'page' : 'dashboard');
+          setCurrentStepIndex(0);
+          setSaveError(null);
+          setPendingSaveAction(null);
+          setIsTutorialActive(true);
+        }
       }
     });
 
     return () => {
       active = false;
     };
-  }, [user?.id, dashboardId, activeSteps.length]);
+  }, [user?.id, dashboardId, pathname, pageTutorial, config?.steps]);
 
   const openGuide = useCallback(() => {
     setIsTutorialActive(false);
     setSaveError(null);
+    setTutorialMode(pageTutorial ? 'page' : 'dashboard');
     setIsGuideOpen(true);
-  }, []);
+  }, [pageTutorial]);
 
   const closeGuide = useCallback(() => {
     setIsGuideOpen(false);
   }, []);
 
-  const startTutorial = useCallback(async () => {
-    if (!dashboardId || !config || activeSteps.length === 0 || isSaving) return;
-    setIsSaving(true);
-    setSaveError(null);
-    setPendingSaveAction(null);
-    setIsGuideOpen(false);
-    setCurrentStepIndex(0);
-    setIsTutorialActive(true);
+  const startTutorial = useCallback(
+    async (mode: 'page' | 'dashboard' = pageTutorial ? 'page' : 'dashboard') => {
+      const resolvedKey =
+        mode === 'page' && pageTutorial ? pageTutorial.tutorialId : dashboardId;
+      const stepsToRun =
+        mode === 'page' && pageTutorial ? pageTutorial.steps : config?.steps ?? [];
+      const version =
+        mode === 'page' && pageTutorial
+          ? (pageTutorial.tutorialVersion ?? 1)
+          : (config?.tutorialVersion ?? 1);
 
-    if (activeSteps[0]?.route && activeSteps[0].route !== pathname) {
-      router.push(activeSteps[0].route);
-    }
+      if (!resolvedKey || stepsToRun.length === 0 || isSaving) return;
 
-    try {
-      const updated = await resetDashboardOnboardingState(
-        dashboardId,
-        config.tutorialVersion,
+      setTutorialMode(mode);
+      setIsSaving(true);
+      setSaveError(null);
+      setPendingSaveAction(null);
+      setIsGuideOpen(false);
+      setCurrentStepIndex(0);
+      setIsTutorialActive(true);
+
+      const firstAccessible = stepsToRun.find((s) =>
+        hasQuickstartAccess(user, s.requiredPermissions, s.requiredCapabilities),
       );
-      if (updated) {
-        setOnboardingState(updated);
+      if (firstAccessible?.route && firstAccessible.route !== pathname) {
+        autoNavigationRef.current = true;
+        router.push(firstAccessible.route);
       }
-    } finally {
-      setIsSaving(false);
-    }
-  }, [activeSteps, config, dashboardId, isSaving, pathname, router]);
+
+      try {
+        const updated = await resetDashboardOnboardingState(resolvedKey, version);
+        if (updated) {
+          setOnboardingState(updated);
+        }
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [config, dashboardId, isSaving, pageTutorial, pathname, router, user],
+  );
 
   const persistTerminalState = useCallback(
     async (action: 'COMPLETED' | 'SKIPPED') => {
-      if (!dashboardId || !config || isSaving) return;
+      if (!activeKey || isSaving) return;
       setIsSaving(true);
       setSaveError(null);
       setPendingSaveAction(action);
@@ -170,13 +267,14 @@ export function QuickstartProvider({
         action === 'COMPLETED' ? Math.max(0, activeSteps.length - 1) : currentStepIndex;
 
       try {
-        const updated = await updateDashboardOnboardingState(dashboardId, {
+        const updated = await updateDashboardOnboardingState(activeKey, {
           status: action,
-          tutorialVersion: config.tutorialVersion,
+          tutorialVersion: activeVersion,
           lastCompletedStep: stepToSave,
         });
 
         if (!updated) {
+          // Always allow dismissing the overlay even if API save fails transiently on exit/skip
           setSaveError(
             'Unable to save your tutorial progress. Please check your connection and retry.',
           );
@@ -187,11 +285,34 @@ export function QuickstartProvider({
         setPendingSaveAction(null);
         setSaveError(null);
         setIsTutorialActive(false);
+
+        // If the user finished/skipped a landing-page tutorial during first login,
+        // also record base dashboardId so first-login auto-start doesn't repeat endlessly.
+        if (
+          dashboardId &&
+          activeKey !== dashboardId &&
+          DASHBOARD_LANDING_ROUTES.has(pathname)
+        ) {
+          void updateDashboardOnboardingState(dashboardId, {
+            status: action,
+            tutorialVersion: config?.tutorialVersion ?? 1,
+            lastCompletedStep: stepToSave,
+          });
+        }
       } finally {
         setIsSaving(false);
       }
     },
-    [activeSteps.length, config, currentStepIndex, dashboardId, isSaving],
+    [
+      activeKey,
+      activeSteps.length,
+      activeVersion,
+      config?.tutorialVersion,
+      currentStepIndex,
+      dashboardId,
+      isSaving,
+      pathname,
+    ],
   );
 
   const completeTutorial = useCallback(async () => {
@@ -203,16 +324,41 @@ export function QuickstartProvider({
   }, [persistTerminalState]);
 
   const exitTutorial = useCallback(async () => {
-    await persistTerminalState('SKIPPED');
-  }, [persistTerminalState]);
+    setIsTutorialActive(false);
+    setSaveError(null);
+    setPendingSaveAction(null);
+    if (activeKey) {
+      void updateDashboardOnboardingState(activeKey, {
+        status: 'SKIPPED',
+        tutorialVersion: activeVersion,
+        lastCompletedStep: currentStepIndex,
+      });
+    }
+  }, [activeKey, activeVersion, currentStepIndex]);
 
   const retrySave = useCallback(async () => {
     if (!pendingSaveAction) return;
     await persistTerminalState(pendingSaveAction);
   }, [pendingSaveAction, persistTerminalState]);
 
+  const skipMissingStep = useCallback(
+    (direction: 'next' | 'prev' = 'next') => {
+      setCurrentStepIndex((prev) => {
+        if (direction === 'prev') {
+          return prev > 0 ? prev - 1 : 0;
+        }
+        const nextIdx = prev + 1;
+        if (nextIdx >= activeSteps.length) {
+          return prev;
+        }
+        return nextIdx;
+      });
+    },
+    [activeSteps.length],
+  );
+
   const nextStep = useCallback(async () => {
-    if (isSaving || !dashboardId || !config) return;
+    if (isSaving || !activeKey) return;
     const nextIdx = currentStepIndex + 1;
     if (nextIdx >= activeSteps.length) {
       await completeTutorial();
@@ -220,21 +366,22 @@ export function QuickstartProvider({
     }
     const nextDef = activeSteps[nextIdx];
     if (nextDef?.route && nextDef.route !== pathname) {
+      autoNavigationRef.current = true;
       router.push(nextDef.route);
     }
     setSaveError(null);
     setCurrentStepIndex(nextIdx);
-    void updateDashboardOnboardingState(dashboardId, {
+    void updateDashboardOnboardingState(activeKey, {
       status: 'IN_PROGRESS',
-      tutorialVersion: config.tutorialVersion,
+      tutorialVersion: activeVersion,
       lastCompletedStep: nextIdx,
     });
   }, [
+    activeKey,
     activeSteps,
+    activeVersion,
     completeTutorial,
-    config,
     currentStepIndex,
-    dashboardId,
     isSaving,
     pathname,
     router,
@@ -245,6 +392,7 @@ export function QuickstartProvider({
     const prevIdx = currentStepIndex - 1;
     const prevDef = activeSteps[prevIdx];
     if (prevDef?.route && prevDef.route !== pathname) {
+      autoNavigationRef.current = true;
       router.push(prevDef.route);
     }
     setSaveError(null);
@@ -255,6 +403,8 @@ export function QuickstartProvider({
     () => ({
       dashboardId,
       config,
+      pageTutorial,
+      tutorialKey: activeKey,
       visibleSections,
       activeSteps,
       onboardingState,
@@ -267,6 +417,7 @@ export function QuickstartProvider({
       closeGuide,
       startTutorial,
       nextStep,
+      skipMissingStep,
       prevStep,
       skipTutorial,
       exitTutorial,
@@ -274,6 +425,7 @@ export function QuickstartProvider({
       retrySave,
     }),
     [
+      activeKey,
       activeSteps,
       closeGuide,
       completeTutorial,
@@ -287,9 +439,11 @@ export function QuickstartProvider({
       nextStep,
       onboardingState,
       openGuide,
+      pageTutorial,
       prevStep,
       retrySave,
       saveError,
+      skipMissingStep,
       skipTutorial,
       startTutorial,
       visibleSections,

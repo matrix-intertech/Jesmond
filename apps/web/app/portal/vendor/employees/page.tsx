@@ -111,7 +111,10 @@ export default function VendorEmployeesPage() {
             title="Vendor Employees"
             description="Invite team members, assign roles, and manage branch-level access."
           />
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            data-tutorial="vendor-employees-actions"
+            className="flex flex-wrap items-center gap-2"
+          >
             <Link
               href="/vendor/roles"
               className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
@@ -138,7 +141,10 @@ export default function VendorEmployeesPage() {
           </div>
         ) : null}
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div
+          data-tutorial="vendor-employees-list"
+          className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"
+        >
           {loading ? (
             <div className="p-8 text-center text-sm text-slate-500">
               Loading employees...

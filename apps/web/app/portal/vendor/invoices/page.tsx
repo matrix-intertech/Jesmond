@@ -734,6 +734,7 @@ export default function VendorInvoicesPage() {
           <button
             type="button"
             onClick={openCreateModal}
+            data-tutorial="vendor-invoices-create-btn"
             className="inline-flex min-h-10 items-center justify-center rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
           >
             + Create Invoice
@@ -770,7 +771,10 @@ export default function VendorInvoicesPage() {
         ) : null}
 
         {/* Summary Cards */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div
+          data-tutorial="vendor-invoices-summary"
+          className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
+        >
           {[
             { label: "Total Invoices", value: summary.total, tone: "text-slate-900" },
             { label: "Draft", value: summary.draft, tone: "text-slate-700" },
@@ -794,7 +798,10 @@ export default function VendorInvoicesPage() {
         </div>
 
         {/* Filters */}
-        <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-5">
+        <div
+          data-tutorial="vendor-invoices-filters"
+          className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-5"
+        >
           <input
             type="text"
             value={search}

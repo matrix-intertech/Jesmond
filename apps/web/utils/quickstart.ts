@@ -12,6 +12,9 @@ export type DashboardId =
   | 'MECHANICS'
   | 'SERVICES'
   | 'RENTALS'
+  | 'VENDOR'
+  | 'BUYER'
+  | 'AGENCY'
   | 'SETTINGS';
 
 export type OnboardingStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED';
@@ -19,7 +22,7 @@ export type OnboardingStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'SK
 export interface DashboardOnboardingRecord {
   id: string | null;
   userId: string;
-  dashboardId: DashboardId;
+  dashboardId: string;
   tutorialVersion: number;
   status: OnboardingStatus;
   lastCompletedStep: number;
@@ -41,6 +44,8 @@ export interface TutorialStepDef {
   title: string;
   description: string;
   targetSelector: string;
+  fallbackSelector?: string;
+  skipIfMissing?: boolean;
   route?: string;
   placement?: 'bottom' | 'top' | 'right' | 'left';
   requiredPermissions?: string[];
@@ -58,8 +63,17 @@ export interface DashboardQuickstartConfig {
 }
 
 export function resolveDashboardId(user: User | null, pathname: string): DashboardId | null {
-  if (pathname.startsWith('/settings')) {
+  if (pathname.startsWith('/settings') || pathname.startsWith('/portal/settings')) {
     return 'SETTINGS';
+  }
+  if (pathname.startsWith('/portal/vendor')) {
+    return 'VENDOR';
+  }
+  if (pathname.startsWith('/portal/buyer')) {
+    return 'BUYER';
+  }
+  if (pathname.startsWith('/portal/agency')) {
+    return 'AGENCY';
   }
   if (user?.role === 'SUPER_ADMIN') {
     return 'SUPER_ADMIN';
@@ -78,7 +92,12 @@ export function resolveDashboardId(user: User | null, pathname: string): Dashboa
   const cat = (user?.businessCategory || '').toUpperCase();
   const orgType = (user?.orgType || '').toUpperCase();
 
-  if (cat === 'FOOD' || pathname.startsWith('/portal/business/orders') || pathname.startsWith('/portal/business/menu')) {
+  if (
+    cat === 'FOOD' ||
+    pathname.startsWith('/portal/business/orders') ||
+    pathname.startsWith('/portal/business/menu') ||
+    pathname.startsWith('/portal/business/kitchen')
+  ) {
     return 'FOOD';
   }
   if (cat === 'MECHANICS') {
@@ -87,7 +106,13 @@ export function resolveDashboardId(user: User | null, pathname: string): Dashboa
   if (cat === 'RENTALS') {
     return 'RENTALS';
   }
-  if (cat === 'SERVICES' || pathname.startsWith('/portal/business/appointments')) {
+  if (
+    cat === 'SERVICES' ||
+    pathname.startsWith('/portal/business/appointments') ||
+    pathname.startsWith('/portal/business/services') ||
+    pathname.startsWith('/portal/business/staff') ||
+    pathname.startsWith('/portal/business/availability')
+  ) {
     return 'SERVICES';
   }
   if (cat === 'RETAIL' || orgType === 'RETAIL' || pathname.startsWith('/portal/retail')) {
@@ -126,11 +151,12 @@ export function hasQuickstartAccess(
 }
 
 export async function fetchDashboardOnboardingState(
-  dashboardId: DashboardId,
+  dashboardId: DashboardId | string,
 ): Promise<DashboardOnboardingRecord | null> {
   if (!hasBrowserAuth()) return null;
   try {
-    const res = await fetch(`${getApiUrl()}/api/v1/onboarding/dashboards/${dashboardId}`, {
+    const key = encodeURIComponent(dashboardId.toUpperCase());
+    const res = await fetch(`${getApiUrl()}/api/v1/onboarding/dashboards/${key}`, {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store',
@@ -144,7 +170,7 @@ export async function fetchDashboardOnboardingState(
 }
 
 export async function updateDashboardOnboardingState(
-  dashboardId: DashboardId,
+  dashboardId: DashboardId | string,
   payload: {
     status: OnboardingStatus;
     tutorialVersion?: number;
@@ -153,7 +179,8 @@ export async function updateDashboardOnboardingState(
 ): Promise<DashboardOnboardingRecord | null> {
   if (!hasBrowserAuth()) return null;
   try {
-    const res = await fetch(`${getApiUrl()}/api/v1/onboarding/dashboards/${dashboardId}`, {
+    const key = encodeURIComponent(dashboardId.toUpperCase());
+    const res = await fetch(`${getApiUrl()}/api/v1/onboarding/dashboards/${key}`, {
       method: 'PUT',
       credentials: 'include',
       headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -167,13 +194,14 @@ export async function updateDashboardOnboardingState(
 }
 
 export async function resetDashboardOnboardingState(
-  dashboardId: DashboardId,
+  dashboardId: DashboardId | string,
   tutorialVersion = 1,
 ): Promise<DashboardOnboardingRecord | null> {
   if (!hasBrowserAuth()) return null;
   try {
+    const key = encodeURIComponent(dashboardId.toUpperCase());
     const res = await fetch(
-      `${getApiUrl()}/api/v1/onboarding/dashboards/${dashboardId}/reset`,
+      `${getApiUrl()}/api/v1/onboarding/dashboards/${key}/reset`,
       {
         method: 'POST',
         credentials: 'include',

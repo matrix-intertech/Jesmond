@@ -235,6 +235,7 @@ export default function VendorBranchesPage() {
             <button
               type="button"
               onClick={startCreate}
+              data-tutorial="vendor-branches-add-btn"
               className="inline-flex min-h-10 items-center justify-center rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
             >
               + Add Branch
@@ -264,7 +265,10 @@ export default function VendorBranchesPage() {
         {loading ? (
           <div className="h-48 animate-pulse rounded-xl bg-slate-200" />
         ) : profiles.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+          <div
+            data-tutorial="vendor-branches-empty"
+            className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center"
+          >
             <p className="text-sm text-slate-600">
               Create a vendor business profile before adding branches or service locations.
             </p>

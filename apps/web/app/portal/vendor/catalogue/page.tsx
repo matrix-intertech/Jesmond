@@ -177,6 +177,7 @@ export default function VendorCataloguePage() {
           <>
             <form
               onSubmit={handleCreateOffering}
+              data-tutorial="vendor-catalogue-form"
               className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
             >
               <h2 className="text-base font-semibold text-slate-900">
@@ -257,7 +258,10 @@ export default function VendorCataloguePage() {
               </div>
             </form>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div
+              data-tutorial="vendor-catalogue-list"
+              className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+            >
               <h2 className="text-base font-semibold text-slate-900">
                 Offerings ({offerings.length})
               </h2>

@@ -89,7 +89,7 @@ export default function BusinessFoodOrdersPage() {
       <div className="mb-8">
         <h2 className="text-xl font-bold text-slate-700 mb-4">{title} ({groupOrders.length})</h2>
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-          <table className="w-full text-left">
+          <table data-tutorial="food-orders-table" className="w-full text-left">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
                 <th className="p-4 font-semibold text-slate-700">Order #</th>

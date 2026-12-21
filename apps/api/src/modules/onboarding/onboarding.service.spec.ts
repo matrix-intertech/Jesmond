@@ -39,6 +39,32 @@ describe('OnboardingService', () => {
     await expect(
       service.getStateForDashboard('usr-1', 'UNKNOWN_PORTAL'),
     ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.getStateForDashboard('usr-1', 'UNKNOWN.PAGE'),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.getStateForDashboard('usr-1', 'VENDOR..ORDERS'),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.getStateForDashboard('usr-1', 'VENDOR.BAD$KEY'),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('supports VENDOR, BUYER, AGENCY and page-scoped tutorial keys', async () => {
+    mockPrisma.dashboardOnboarding.findUnique.mockResolvedValue(null);
+
+    const vendor = await service.getStateForDashboard('usr-1', 'vendor');
+    expect(vendor.dashboardId).toBe('VENDOR');
+
+    const buyer = await service.getStateForDashboard('usr-1', 'buyer');
+    expect(buyer.dashboardId).toBe('BUYER');
+
+    const agency = await service.getStateForDashboard('usr-1', 'agency');
+    expect(agency.dashboardId).toBe('AGENCY');
+
+    const pageState = await service.getStateForDashboard('usr-1', 'vendor.inventory');
+    expect(pageState.dashboardId).toBe('VENDOR.INVENTORY');
+    expect(pageState.status).toBe(DashboardOnboardingStatus.NOT_STARTED);
   });
 
   it('persists COMPLETED and SKIPPED timestamps per user and dashboard independently', async () => {
