@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { getApiUrl } from "@/utils/api";
 import { buildAuthHeaders } from "@/utils/auth";
+import ChatWithVendorButton from "@/components/buyer/ChatWithVendorButton";
 
 interface BuyerOrderItem {
   id: string;
@@ -427,14 +428,24 @@ export default function BuyerOrdersPage() {
                     : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedOrder(null)}
-                aria-label="Close order details"
-                className="rounded-lg p-1 text-text-secondary hover:bg-surface-muted"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <ChatWithVendorButton
+                  payload={{
+                    contextType: "ORDER",
+                    orderId: selectedOrder.id,
+                  }}
+                  className="px-3 py-1.5 text-xs"
+                  testId={`chat-vendor-order-${selectedOrder.id}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  aria-label="Close order details"
+                  className="rounded-lg p-1 text-text-secondary hover:bg-surface-muted"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
 
             {loadingDetail && (

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { getApiUrl } from "@/utils/api";
 import { buildAuthHeaders } from "@/utils/auth";
+import ChatWithVendorButton from "@/components/buyer/ChatWithVendorButton";
 
 interface SupplierProfileResponse {
   profileId: string;
@@ -520,25 +521,35 @@ export default function BuyerSupplierProfilePage() {
             </div>
           </div>
 
-          <div className="flex flex-col items-end gap-1.5 self-start">
-            <button
-              type="button"
-              disabled={!canManageSavedSuppliers || saving}
-              onClick={toggleSave}
-              title={
-                !canManageSavedSuppliers
-                  ? "Requires buyer.saved_suppliers.manage permission"
-                  : undefined
-              }
-              className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                profile.isSaved
-                  ? "border-rose-200 bg-rose-50 text-rose-700"
-                  : "border-border-subtle bg-white text-text-primary hover:bg-surface-muted"
-              }`}
-            >
-              <Heart className={`h-4 w-4 ${profile.isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
-              {profile.isSaved ? "Saved Supplier" : "Save Supplier"}
-            </button>
+          <div className="flex flex-col items-stretch gap-2 self-start sm:items-end">
+            <div className="flex flex-wrap items-center gap-2">
+              <ChatWithVendorButton
+                payload={{
+                  contextType: "GENERAL",
+                  vendorAccountId: profile.vendorAccountId,
+                  profileId: profile.profileId,
+                }}
+                testId="chat-vendor-profile-btn"
+              />
+              <button
+                type="button"
+                disabled={!canManageSavedSuppliers || saving}
+                onClick={toggleSave}
+                title={
+                  !canManageSavedSuppliers
+                    ? "Requires buyer.saved_suppliers.manage permission"
+                    : undefined
+                }
+                className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  profile.isSaved
+                    ? "border-rose-200 bg-rose-50 text-rose-700"
+                    : "border-border-subtle bg-white text-text-primary hover:bg-surface-muted"
+                }`}
+              >
+                <Heart className={`h-4 w-4 ${profile.isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
+                {profile.isSaved ? "Saved Supplier" : "Save Supplier"}
+              </button>
+            </div>
             {saveError && (
               <p className="text-xs text-red-600" role="alert">
                 {saveError}

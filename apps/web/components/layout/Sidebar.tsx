@@ -1362,6 +1362,14 @@ const navConfig: NavItem[] = [
     icon: <ShoppingCart className="w-5 h-5" />,
     roles: ["ORG_STAFF"],
   },
+  {
+    href: "/portal/buyer/messages",
+    label: "Vendor Messages",
+    section: "operations",
+    requiresBuyerDirectoryAccess: true,
+    icon: <MessageCircle className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
   // Buyer Marketplace Workspace Navigation (/buyer/*)
   {
     href: "/buyer",
@@ -1406,6 +1414,15 @@ const navConfig: NavItem[] = [
     isBuyerWorkspaceItem: true,
     requiredBuyerPermission: "buyer.marketplace.view",
     icon: <ShoppingCart className="w-5 h-5" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/buyer/messages",
+    label: "Messages",
+    section: "operations",
+    isBuyerWorkspaceItem: true,
+    requiredBuyerPermission: "buyer.marketplace.view",
+    icon: <MessageCircle className="w-5 h-5" />,
     roles: ["ORG_STAFF"],
   },
 ];
@@ -1733,6 +1750,10 @@ export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClos
                 pathname === "/portal/buyer/saved-suppliers") ||
               (item.href === "/buyer/orders" &&
                 pathname === "/portal/buyer/orders") ||
+              (item.href === "/buyer/messages" &&
+                pathname === "/portal/buyer/messages") ||
+              (item.href === "/portal/buyer/messages" &&
+                pathname === "/buyer/messages") ||
               (isSettingsItem && !!pathname?.startsWith("/settings/")) ||
               (item.href !== "/admin" &&
                 item.href !== "/portal" &&

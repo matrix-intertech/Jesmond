@@ -4,8 +4,11 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { getApiUrl } from "@/utils/api";
 import { buildAuthHeaders } from "@/utils/auth";
+import ChatWithVendorButton from "@/components/buyer/ChatWithVendorButton";
 type Quote = {
   id: string;
+  recipientId?: string;
+  vendorAccountId?: string;
   quoteNumber: string;
   status: string;
   version: number;
@@ -295,6 +298,18 @@ export default function BuyerRfqPage() {
               >
                 Download PDF
               </button>
+              {(q.recipientId || q.vendorAccountId) && (
+                <ChatWithVendorButton
+                  payload={{
+                    contextType: "RFQ",
+                    rfqId,
+                    ...(q.recipientId ? { rfqRecipientId: q.recipientId } : {}),
+                    ...(q.vendorAccountId ? { vendorAccountId: q.vendorAccountId } : {}),
+                  }}
+                  className="rounded-lg px-2.5 py-1 text-xs"
+                  testId={`chat-vendor-rfq-quote-${q.id}`}
+                />
+              )}
             </div>
           </div>
         ))}
@@ -328,6 +343,18 @@ export default function BuyerRfqPage() {
               >
                 Download PDF
               </button>
+              {(selected.recipientId || selected.vendorAccountId) && (
+                <ChatWithVendorButton
+                  payload={{
+                    contextType: "RFQ",
+                    rfqId,
+                    ...(selected.recipientId ? { rfqRecipientId: selected.recipientId } : {}),
+                    ...(selected.vendorAccountId ? { vendorAccountId: selected.vendorAccountId } : {}),
+                  }}
+                  className="rounded-lg px-3 py-1 text-xs"
+                  testId="chat-vendor-rfq-selected"
+                />
+              )}
             </div>
           </div>
           <p>

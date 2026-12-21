@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { getApiUrl } from "@/utils/api";
 import { buildAuthHeaders } from "@/utils/auth";
+import ChatWithVendorButton from "@/components/buyer/ChatWithVendorButton";
 
 interface DiscoverySupplier {
   profileId: string;
@@ -678,13 +679,25 @@ function BuyerDiscoverContent() {
                   )}
                 </div>
 
-                <div className="mt-5 pt-3 border-t border-border-subtle">
+                <div className="mt-5 flex flex-col gap-2 pt-3 border-t border-border-subtle">
                   <Link
                     href={`/buyer/suppliers/${supplier.profileId}`}
                     className="inline-flex w-full items-center justify-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary/90"
                   >
                     View Supplier
                   </Link>
+                  <ChatWithVendorButton
+                    payload={{
+                      contextType: "GENERAL",
+                      vendorAccountId: supplier.vendorAccountId,
+                      profileId: supplier.profileId,
+                      ...(supplier.primaryLocation?.id
+                        ? { locationId: supplier.primaryLocation.id }
+                        : {}),
+                    }}
+                    className="w-full"
+                    testId={`chat-vendor-card-${supplier.profileId}`}
+                  />
                 </div>
               </div>
             );

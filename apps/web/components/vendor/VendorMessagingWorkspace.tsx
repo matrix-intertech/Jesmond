@@ -65,6 +65,9 @@ export default function VendorMessagingWorkspace({
 
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [selectedId, setSelectedId] = useState<string>(initialConversationId);
+  const [showMobileThread, setShowMobileThread] = useState<boolean>(
+    Boolean(initialConversationId),
+  );
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [contextFilter, setContextFilter] = useState<string>("ALL");
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -81,6 +84,13 @@ export default function VendorMessagingWorkspace({
     [conversations, selectedId],
   );
 
+  useEffect(() => {
+    if (initialConversationId) {
+      setSelectedId(initialConversationId);
+      setShowMobileThread(true);
+    }
+  }, [initialConversationId]);
+
   const fetchConversations = useCallback(async () => {
     if (!hasBrowserAuth()) {
       router.push("/login");
@@ -93,6 +103,7 @@ export default function VendorMessagingWorkspace({
       const qs = params.toString();
       const res = await fetch(`${endpointBase}${qs ? `?${qs}` : ""}`, {
         headers: buildAuthHeaders(),
+        credentials: "include",
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -121,6 +132,7 @@ export default function VendorMessagingWorkspace({
       try {
         const res = await fetch(`${endpointBase}/${convId}/messages`, {
           headers: buildAuthHeaders(),
+          credentials: "include",
         });
         if (!res.ok) {
           throw new Error("Failed to load messages");
@@ -133,6 +145,7 @@ export default function VendorMessagingWorkspace({
 
         await fetch(`${endpointBase}/${convId}/read`, {
           method: "POST",
+          credentials: "include",
           headers: {
             ...buildAuthHeaders(),
             "Content-Type": "application/json",
@@ -189,6 +202,7 @@ export default function VendorMessagingWorkspace({
       const res = await fetch(`${endpointBase}/${selectedId}/messages`, {
         method: "POST",
         headers,
+        credentials: "include",
         body: formData,
       });
 
@@ -214,6 +228,7 @@ export default function VendorMessagingWorkspace({
       const res = await fetch(`${endpointBase}/${selectedId}/archive`, {
         method: "POST",
         headers: buildAuthHeaders(),
+        credentials: "include",
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -230,7 +245,7 @@ export default function VendorMessagingWorkspace({
     try {
       const res = await fetch(
         `${endpointBase}/${selectedId}/attachments/${attachmentId}/download`,
-        { headers: buildAuthHeaders() },
+        { headers: buildAuthHeaders(), credentials: "include" },
       );
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -280,7 +295,11 @@ export default function VendorMessagingWorkspace({
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Conversation Sidebar */}
-          <aside className="rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-4">
+          <aside
+            className={`rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-4 ${
+              showMobileThread ? "hidden lg:block" : "block"
+            }`}
+          >
             <div className="border-b border-slate-200 p-4 space-y-3">
               <input
                 type="text"
@@ -321,7 +340,11 @@ export default function VendorMessagingWorkspace({
                   <button
                     key={conv.id}
                     type="button"
-                    onClick={() => setSelectedId(conv.id)}
+                    data-testid={`conversation-item-${conv.id}`}
+                    onClick={() => {
+                      setSelectedId(conv.id);
+                      setShowMobileThread(true);
+                    }}
                     className={`w-full p-4 text-left transition hover:bg-slate-50 ${
                       selectedId === conv.id ? "bg-indigo-50/70" : ""
                     }`}
@@ -330,11 +353,18 @@ export default function VendorMessagingWorkspace({
                       <span className="font-semibold text-slate-900 text-sm">
                         {counterpartLabel(conv)}
                       </span>
-                      {conv.unreadCount && conv.unreadCount > 0 ? (
-                        <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-xs font-semibold text-white">
-                          {conv.unreadCount}
-                        </span>
-                      ) : null}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {conv.lastMessageAt ? (
+                          <span className="text-[11px] text-slate-400">
+                            {new Date(conv.lastMessageAt).toLocaleDateString()}
+                          </span>
+                        ) : null}
+                        {conv.unreadCount && conv.unreadCount > 0 ? (
+                          <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-xs font-semibold text-white">
+                            {conv.unreadCount}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
@@ -355,18 +385,31 @@ export default function VendorMessagingWorkspace({
           </aside>
 
           {/* Active Thread */}
-          <section className="flex h-[680px] flex-col rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-8">
+          <section
+            className={`flex h-[680px] flex-col rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-8 ${
+              showMobileThread ? "flex" : "hidden lg:flex"
+            }`}
+          >
             {selectedConversation ? (
               <>
-                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-                  <div>
-                    <h2 className="text-base font-semibold text-slate-900">
-                      {counterpartLabel(selectedConversation)}
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      {contextSubtitle(selectedConversation)} · Status:{" "}
-                      {selectedConversation.status}
-                    </p>
+                <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileThread(false)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 lg:hidden"
+                    >
+                      Back
+                    </button>
+                    <div className="min-w-0">
+                      <h2 className="truncate text-base font-semibold text-slate-900">
+                        {counterpartLabel(selectedConversation)}
+                      </h2>
+                      <p className="truncate text-xs text-slate-500">
+                        {contextSubtitle(selectedConversation)} · Status:{" "}
+                        {selectedConversation.status}
+                      </p>
+                    </div>
                   </div>
                   {selectedConversation.status === "ACTIVE" ? (
                     <button
