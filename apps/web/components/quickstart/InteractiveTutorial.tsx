@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react';
 import { useQuickstart } from './QuickstartProvider';
@@ -10,6 +10,15 @@ interface TargetRect {
   left: number;
   width: number;
   height: number;
+}
+
+type ArrowSide = 'top' | 'bottom' | 'left' | 'right' | 'none';
+
+interface TooltipLayout {
+  top: number;
+  left: number;
+  arrowSide: ArrowSide;
+  arrowOffset: number;
 }
 
 function findVisibleElement(selectorList?: string): HTMLElement | null {
@@ -44,13 +53,138 @@ function findVisibleElement(selectorList?: string): HTMLElement | null {
   return null;
 }
 
+function computeTooltipLayout(
+  highlight: TargetRect,
+  preferred: string | undefined,
+  cardW: number,
+  cardH: number,
+): TooltipLayout {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const margin = 12;
+  const gap = 14;
+  const isMobile = vw < 640;
+
+  const clamp = (val: number, min: number, max: number) =>
+    Math.max(min, Math.min(val, Math.max(min, max)));
+
+  const targetCx = highlight.left + highlight.width / 2;
+  const targetCy = highlight.top + highlight.height / 2;
+
+  const spaceBottom = vh - (highlight.top + highlight.height) - margin;
+  const spaceTop = highlight.top - margin;
+  const spaceRight = vw - (highlight.left + highlight.width) - margin;
+  const spaceLeft = highlight.left - margin;
+
+  // On mobile, pick whichever vertical side has more clearance without covering the target
+  if (isMobile) {
+    const left = Math.round((vw - cardW) / 2);
+    if (spaceBottom >= cardH + gap || spaceBottom >= spaceTop) {
+      const top = clamp(highlight.top + highlight.height + gap, margin, vh - cardH - margin);
+      return {
+        top,
+        left,
+        arrowSide: 'top',
+        arrowOffset: clamp(targetCx - left, 24, cardW - 24),
+      };
+    }
+    const top = clamp(highlight.top - cardH - gap, margin, vh - cardH - margin);
+    return {
+      top,
+      left,
+      arrowSide: 'bottom',
+      arrowOffset: clamp(targetCx - left, 24, cardW - 24),
+    };
+  }
+
+  const fits: Record<'bottom' | 'top' | 'right' | 'left', boolean> = {
+    bottom: spaceBottom >= cardH + gap,
+    top: spaceTop >= cardH + gap,
+    right: spaceRight >= cardW + gap,
+    left: spaceLeft >= cardW + gap,
+  };
+
+  const ordered: Array<'bottom' | 'top' | 'right' | 'left'> = [];
+  if (
+    preferred === 'bottom' ||
+    preferred === 'top' ||
+    preferred === 'right' ||
+    preferred === 'left'
+  ) {
+    ordered.push(preferred);
+  }
+  for (const side of ['bottom', 'top', 'right', 'left'] as const) {
+    if (!ordered.includes(side)) ordered.push(side);
+  }
+
+  const chosen =
+    ordered.find((s) => fits[s]) ??
+    ordered.reduce((best, cur) => {
+      const avail = (s: typeof best) =>
+        s === 'bottom'
+          ? spaceBottom
+          : s === 'top'
+            ? spaceTop
+            : s === 'right'
+              ? spaceRight
+              : spaceLeft;
+      return avail(cur) > avail(best) ? cur : best;
+    }, ordered[0]);
+
+  if (chosen === 'right') {
+    const left = clamp(highlight.left + highlight.width + gap, margin, vw - cardW - margin);
+    const top = clamp(targetCy - cardH / 2, margin, vh - cardH - margin);
+    return {
+      top,
+      left,
+      arrowSide: 'left',
+      arrowOffset: clamp(targetCy - top, 24, cardH - 24),
+    };
+  }
+
+  if (chosen === 'left') {
+    const left = clamp(highlight.left - cardW - gap, margin, vw - cardW - margin);
+    const top = clamp(targetCy - cardH / 2, margin, vh - cardH - margin);
+    return {
+      top,
+      left,
+      arrowSide: 'right',
+      arrowOffset: clamp(targetCy - top, 24, cardH - 24),
+    };
+  }
+
+  if (chosen === 'top') {
+    const top = clamp(highlight.top - cardH - gap, margin, vh - cardH - margin);
+    const left = clamp(targetCx - cardW / 2, margin, vw - cardW - margin);
+    return {
+      top,
+      left,
+      arrowSide: 'bottom',
+      arrowOffset: clamp(targetCx - left, 24, cardW - 24),
+    };
+  }
+
+  // Default: bottom
+  const top = clamp(highlight.top + highlight.height + gap, margin, vh - cardH - margin);
+  const left = clamp(targetCx - cardW / 2, margin, vw - cardW - margin);
+  return {
+    top,
+    left,
+    arrowSide: 'top',
+    arrowOffset: clamp(targetCx - left, 24, cardW - 24),
+  };
+}
+
 export function InteractiveTutorial() {
   const ctx = useQuickstart();
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
   const [isTargetHiddenOffscreen, setIsTargetHiddenOffscreen] = useState(false);
-  const [tooltipPos, setTooltipPos] = useState<{ top: number; left: number }>({
+  const [layout, setLayout] = useState<TooltipLayout>({
     top: 120,
     left: 24,
+    arrowSide: 'none',
+    arrowOffset: 32,
   });
 
   const currentStep =
@@ -59,58 +193,16 @@ export function InteractiveTutorial() {
   const setCenteredFallback = useCallback((offscreenNav: boolean) => {
     setTargetRect(null);
     setIsTargetHiddenOffscreen(offscreenNav);
-    const cardW = Math.min(372, window.innerWidth - 24);
+    const cardW = Math.min(368, window.innerWidth - 24);
     const isMobile = window.innerWidth < 640;
-    setTooltipPos({
+    setLayout({
       top: isMobile
         ? Math.max(24, window.innerHeight - 280)
         : Math.max(24, Math.round(window.innerHeight / 2 - 125)),
       left: Math.max(12, Math.round((window.innerWidth - cardW) / 2)),
+      arrowSide: 'none',
+      arrowOffset: 32,
     });
-  }, []);
-
-  const positionTooltip = useCallback((highlight: TargetRect, placement?: string) => {
-    const isMobile = window.innerWidth < 640;
-    const cardW = Math.min(372, window.innerWidth - 24);
-    const cardH = 235;
-
-    if (isMobile) {
-      // Dock cleanly near bottom or top on mobile so it never clips or covers the spotlight completely
-      const placeAtTop = highlight.top + highlight.height > window.innerHeight - cardH - 40;
-      setTooltipPos({
-        top: placeAtTop ? 16 : Math.max(16, window.innerHeight - cardH - 20),
-        left: Math.max(12, Math.round((window.innerWidth - cardW) / 2)),
-      });
-      return;
-    }
-
-    let top = highlight.top + highlight.height + 14;
-    let left = highlight.left;
-
-    if (
-      placement === 'right' &&
-      highlight.left + highlight.width + cardW + 28 < window.innerWidth
-    ) {
-      left = highlight.left + highlight.width + 16;
-      top = highlight.top;
-    } else if (
-      placement === 'left' &&
-      highlight.left - cardW - 28 > 16
-    ) {
-      left = highlight.left - cardW - 16;
-      top = highlight.top;
-    } else if (
-      placement === 'top' ||
-      highlight.top + highlight.height + cardH + 28 > window.innerHeight
-    ) {
-      if (highlight.top - cardH - 16 > 16) {
-        top = highlight.top - cardH - 16;
-      }
-    }
-
-    left = Math.max(16, Math.min(left, window.innerWidth - cardW - 16));
-    top = Math.max(16, Math.min(top, window.innerHeight - cardH - 16));
-    setTooltipPos({ top, left });
   }, []);
 
   const measureAndPosition = useCallback(
@@ -147,10 +239,13 @@ export function InteractiveTutorial() {
         height: Math.min(rect.height + pad * 2, window.innerHeight - 8),
       };
       setTargetRect(highlight);
-      positionTooltip(highlight, currentStep.placement);
+
+      const cardW = Math.min(368, window.innerWidth - 24);
+      const cardH = cardRef.current?.offsetHeight || 220;
+      setLayout(computeTooltipLayout(highlight, currentStep.placement, cardW, cardH));
       return true;
     },
-    [currentStep, positionTooltip],
+    [currentStep],
   );
 
   useEffect(() => {
@@ -166,7 +261,6 @@ export function InteractiveTutorial() {
       }
     };
 
-    // Initial check + brief bounded wait for async rendered elements
     tryMeasure(true);
     const t1 = setTimeout(() => tryMeasure(true), 120);
     const t2 = setTimeout(() => tryMeasure(true), 350);
@@ -185,7 +279,7 @@ export function InteractiveTutorial() {
         }
         setCenteredFallback(isNavTarget);
       }
-    }, 800);
+    }, 850);
 
     const observer =
       typeof MutationObserver !== 'undefined'
@@ -204,7 +298,6 @@ export function InteractiveTutorial() {
       }
     };
 
-    // Capture phase scroll listener so nested scrollable containers update spotlight accurately
     window.addEventListener('resize', handleViewportChange, { passive: true });
     window.addEventListener('scroll', handleViewportChange, true);
     window.addEventListener('transitionend', handleViewportChange, { passive: true });
@@ -238,13 +331,44 @@ export function InteractiveTutorial() {
   const isLast = stepNum >= totalSteps;
   const progressPct = Math.round((stepNum / totalSteps) * 100);
 
+  const arrowStyle: React.CSSProperties | null =
+    layout.arrowSide === 'top'
+      ? {
+          top: -7,
+          left: layout.arrowOffset - 6,
+          borderTop: '1px solid rgb(226 232 240)',
+          borderLeft: '1px solid rgb(226 232 240)',
+        }
+      : layout.arrowSide === 'bottom'
+        ? {
+            bottom: -7,
+            left: layout.arrowOffset - 6,
+            borderBottom: '1px solid rgb(226 232 240)',
+            borderRight: '1px solid rgb(226 232 240)',
+          }
+        : layout.arrowSide === 'left'
+          ? {
+              left: -7,
+              top: layout.arrowOffset - 6,
+              borderLeft: '1px solid rgb(226 232 240)',
+              borderBottom: '1px solid rgb(226 232 240)',
+            }
+          : layout.arrowSide === 'right'
+            ? {
+                right: -7,
+                top: layout.arrowOffset - 6,
+                borderRight: '1px solid rgb(226 232 240)',
+                borderTop: '1px solid rgb(226 232 240)',
+              }
+            : null;
+
   return createPortal(
     <div
       className="fixed inset-0 z-[220] pointer-events-none"
       data-testid="interactive-tutorial-overlay"
       aria-live="polite"
     >
-      {/* Subtle light scrim highlight ring around target element */}
+      {/* Subtle spotlight cutout around the actual target element */}
       {targetRect && (
         <div
           aria-hidden="true"
@@ -256,24 +380,34 @@ export function InteractiveTutorial() {
             width: `${targetRect.width}px`,
             height: `${targetRect.height}px`,
           }}
-          className="rounded-xl ring-2 ring-indigo-600 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)] transition-all duration-200"
+          className="rounded-xl ring-2 ring-indigo-600 shadow-[0_0_0_9999px_rgba(15,23,42,0.32)] transition-all duration-200"
         />
       )}
 
-      {/* Light Jesmond-themed Tutorial Card */}
+      {/* Element-Anchored Light Jesmond Tutorial Tooltip */}
       <div
+        ref={cardRef}
         role="dialog"
         aria-modal="false"
         aria-label={`Tutorial step ${stepNum} of ${totalSteps}: ${currentStep.title}`}
         data-testid="interactive-tutorial-card"
         style={{
           position: 'fixed',
-          top: `${tooltipPos.top}px`,
-          left: `${tooltipPos.left}px`,
-          width: 'min(372px, calc(100vw - 24px))',
+          top: `${layout.top}px`,
+          left: `${layout.left}px`,
+          width: 'min(368px, calc(100vw - 24px))',
         }}
-        className="pointer-events-auto rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 space-y-3.5 text-slate-900"
+        className="pointer-events-auto rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 space-y-3.5 text-slate-900 transition-[top,left] duration-200"
       >
+        {arrowStyle && (
+          <span
+            aria-hidden="true"
+            data-testid="tutorial-tooltip-arrow"
+            style={arrowStyle}
+            className="absolute w-3 h-3 bg-white rotate-45"
+          />
+        )}
+
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700">
             <Sparkles className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />

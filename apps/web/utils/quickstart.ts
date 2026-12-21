@@ -1,5 +1,5 @@
 import { getApiUrl } from '@/utils/api';
-import { buildAuthHeaders, hasBrowserAuth, User } from '@/utils/auth';
+import { buildAuthHeaders, hasBrowserAuth, resolvePortalRouteForHost, User } from '@/utils/auth';
 import { BusinessCapability, canUseBusinessCapability } from '@/utils/capabilities';
 
 export type DashboardId =
@@ -62,26 +62,45 @@ export interface DashboardQuickstartConfig {
   steps: TutorialStepDef[];
 }
 
+/**
+ * Converts business-subdomain short URLs (e.g. `/vendor/invoices`, `/retail/pos`, `/food`)
+ * into their canonical `/portal/...` App Router paths so tutorial and dashboard resolution
+ * behave identically on both `business.jesmond.com.au` and `localhost:3000`.
+ */
+export function canonicalizePortalPathname(pathname: string): string {
+  const withoutQuery = (pathname || '/').split('?')[0].split('#')[0];
+  const trimmed =
+    withoutQuery.length > 1 && withoutQuery.endsWith('/')
+      ? withoutQuery.slice(0, -1)
+      : withoutQuery || '/';
+
+  if (trimmed === '/agency' || trimmed.startsWith('/agency/')) {
+    return trimmed.replace(/^\/agency/, '/portal/agency');
+  }
+  return resolvePortalRouteForHost(trimmed, false);
+}
+
 export function resolveDashboardId(user: User | null, pathname: string): DashboardId | null {
-  if (pathname.startsWith('/settings') || pathname.startsWith('/portal/settings')) {
+  const canonical = canonicalizePortalPathname(pathname);
+  if (canonical.startsWith('/settings') || canonical.startsWith('/portal/settings')) {
     return 'SETTINGS';
   }
-  if (pathname.startsWith('/portal/vendor')) {
+  if (canonical.startsWith('/portal/vendor')) {
     return 'VENDOR';
   }
-  if (pathname.startsWith('/portal/buyer')) {
+  if (canonical.startsWith('/portal/buyer')) {
     return 'BUYER';
   }
-  if (pathname.startsWith('/portal/agency')) {
+  if (canonical.startsWith('/portal/agency')) {
     return 'AGENCY';
   }
   if (user?.role === 'SUPER_ADMIN') {
     return 'SUPER_ADMIN';
   }
-  if (user?.role === 'ADMIN' || pathname.startsWith('/admin')) {
+  if (user?.role === 'ADMIN' || canonical.startsWith('/admin')) {
     return 'ADMIN';
   }
-  if (user?.role === 'STUDENT' || pathname.startsWith('/student')) {
+  if (user?.role === 'STUDENT' || canonical.startsWith('/student')) {
     return 'STUDENT';
   }
 
@@ -94,9 +113,9 @@ export function resolveDashboardId(user: User | null, pathname: string): Dashboa
 
   if (
     cat === 'FOOD' ||
-    pathname.startsWith('/portal/business/orders') ||
-    pathname.startsWith('/portal/business/menu') ||
-    pathname.startsWith('/portal/business/kitchen')
+    canonical.startsWith('/portal/business/orders') ||
+    canonical.startsWith('/portal/business/menu') ||
+    canonical.startsWith('/portal/business/kitchen')
   ) {
     return 'FOOD';
   }
@@ -108,17 +127,17 @@ export function resolveDashboardId(user: User | null, pathname: string): Dashboa
   }
   if (
     cat === 'SERVICES' ||
-    pathname.startsWith('/portal/business/appointments') ||
-    pathname.startsWith('/portal/business/services') ||
-    pathname.startsWith('/portal/business/staff') ||
-    pathname.startsWith('/portal/business/availability')
+    canonical.startsWith('/portal/business/appointments') ||
+    canonical.startsWith('/portal/business/services') ||
+    canonical.startsWith('/portal/business/staff') ||
+    canonical.startsWith('/portal/business/availability')
   ) {
     return 'SERVICES';
   }
-  if (cat === 'RETAIL' || orgType === 'RETAIL' || pathname.startsWith('/portal/retail')) {
+  if (cat === 'RETAIL' || orgType === 'RETAIL' || canonical.startsWith('/portal/retail')) {
     return 'RETAIL';
   }
-  if (orgType === 'PROVIDER' || orgType === 'AGENCY' || pathname.startsWith('/portal')) {
+  if (orgType === 'PROVIDER' || orgType === 'AGENCY' || canonical.startsWith('/portal')) {
     return 'ACCOMMODATION';
   }
   return null;

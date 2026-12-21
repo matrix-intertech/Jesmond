@@ -12,6 +12,7 @@ import React, {
 import { usePathname, useRouter } from 'next/navigation';
 import { User } from '@/utils/auth';
 import {
+  canonicalizePortalPathname,
   DashboardId,
   DashboardOnboardingRecord,
   DashboardQuickstartConfig,
@@ -76,9 +77,7 @@ export function useQuickstart(): QuickstartContextValue | null {
 }
 
 function normalizeRoute(path: string): string {
-  const clean = (path || '/').split('?')[0].split('#')[0];
-  if (clean.length > 1 && clean.endsWith('/')) return clean.slice(0, -1);
-  return clean || '/';
+  return canonicalizePortalPathname(path);
 }
 
 export function QuickstartProvider({
@@ -205,9 +204,25 @@ export function QuickstartProvider({
   }, [user?.id, dashboardId, pathname, pageTutorial, config?.steps]);
 
   const openGuide = useCallback(() => {
-    setIsTutorialActive(false);
     setSaveError(null);
-    setTutorialMode(pageTutorial ? 'page' : 'dashboard');
+    setPendingSaveAction(null);
+    if (pageTutorial) {
+      // Launch the element-anchored page tutorial directly so users immediately see
+      // the spotlight pointing at the current page's real UI controls.
+      setIsGuideOpen(false);
+      setTutorialMode('page');
+      setCurrentStepIndex(0);
+      setIsTutorialActive(true);
+      void resetDashboardOnboardingState(
+        pageTutorial.tutorialId,
+        pageTutorial.tutorialVersion ?? 1,
+      ).then((updated) => {
+        if (updated) setOnboardingState(updated);
+      });
+      return;
+    }
+    // Never silently fall back to an unrelated generic dashboard tutorial on an unregistered page.
+    setIsTutorialActive(false);
     setIsGuideOpen(true);
   }, [pageTutorial]);
 

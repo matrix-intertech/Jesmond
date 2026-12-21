@@ -29,8 +29,9 @@ function adminPage(
         id: `${tutorialId.toLowerCase()}-content`,
         title: stepTitle,
         description: stepDesc,
-        targetSelector: '[data-tutorial="admin-page-content"], main table, main form, main',
-        placement: 'top',
+        targetSelector:
+          '[data-tutorial="admin-page-content"] thead, [data-tutorial="admin-page-content"] h2, main table thead, main h2, main input, main button',
+        placement: 'bottom',
         skipIfMissing: true,
       },
       {

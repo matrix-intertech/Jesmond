@@ -1,4 +1,5 @@
 import type { User } from '@/utils/auth';
+import { canonicalizePortalPathname } from '@/utils/quickstart';
 import type { PageTutorialConfig } from './types';
 import { VENDOR_PAGE_TUTORIALS } from './vendor';
 import { ADMIN_PAGE_TUTORIALS } from './admin';
@@ -21,11 +22,7 @@ export const ALL_PAGE_TUTORIALS: PageTutorialConfig[] = [
 ];
 
 function normalizePath(pathname: string): string {
-  const withoutQuery = (pathname || '/').split('?')[0].split('#')[0];
-  if (withoutQuery.length > 1 && withoutQuery.endsWith('/')) {
-    return withoutQuery.slice(0, -1);
-  }
-  return withoutQuery || '/';
+  return canonicalizePortalPathname(pathname);
 }
 
 function matchDynamicPattern(pattern: string, pathname: string): boolean {

@@ -806,12 +806,14 @@ export default function VendorInvoicesPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            data-tutorial="vendor-invoices-search"
             placeholder="Search invoice # or buyer..."
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
+            data-tutorial="vendor-invoices-status-filter"
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
           >
             <option value="ALL">All Statuses</option>
@@ -825,6 +827,7 @@ export default function VendorInvoicesPage() {
           <select
             value={orderFilter}
             onChange={(e) => setOrderFilter(e.target.value)}
+            data-tutorial="vendor-invoices-order-filter"
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
           >
             <option value="">All Procurement Orders</option>
@@ -838,6 +841,7 @@ export default function VendorInvoicesPage() {
             type="date"
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
+            data-tutorial="vendor-invoices-date-from"
             aria-label="From date"
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
@@ -845,6 +849,7 @@ export default function VendorInvoicesPage() {
             type="date"
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
+            data-tutorial="vendor-invoices-date-to"
             aria-label="To date"
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
@@ -1253,7 +1258,7 @@ export default function VendorInvoicesPage() {
               No invoices found. Create an invoice from an accepted or completed procurement order.
             </div>
           ) : (
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+            <table data-tutorial="vendor-invoices-table" className="min-w-full divide-y divide-slate-200 text-left text-sm">
               <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Invoice #</th>
@@ -1335,6 +1340,7 @@ export default function VendorInvoicesPage() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Link
                           href={`/vendor/invoices/${inv.id}`}
+                          data-tutorial="vendor-invoices-view-action"
                           className="rounded border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
                           View
@@ -1342,6 +1348,7 @@ export default function VendorInvoicesPage() {
                         <button
                           type="button"
                           onClick={() => void handleDownloadPdf(inv)}
+                          data-tutorial="vendor-invoices-pdf-action"
                           className="rounded border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
                           PDF

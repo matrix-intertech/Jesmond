@@ -30,8 +30,8 @@ function bizPage(
         id: `${tutorialId.toLowerCase()}-content`,
         title: stepTitle,
         description: stepDesc,
-        targetSelector: 'main table, main form, main',
-        placement: 'top',
+        targetSelector: 'main table thead, main h2, main input, main button',
+        placement: 'bottom',
         skipIfMissing: true,
       },
       {
@@ -70,8 +70,8 @@ export const BUSINESS_PAGE_TUTORIALS: PageTutorialConfig[] = [
         id: 'food-kitchen-board',
         title: 'Live Kitchen Order Board',
         description: 'Click action buttons on order tickets to move dishes through Accepted, Preparing, Ready, and Completed.',
-        targetSelector: '[data-tutorial="food-kds-board"]',
-        placement: 'top',
+        targetSelector: '[data-tutorial="food-kds-board"] section:first-child > div:first-child, [data-tutorial="food-kds-board"] h2',
+        placement: 'bottom',
         skipIfMissing: true,
       },
       {

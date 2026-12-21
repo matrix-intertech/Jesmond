@@ -30,8 +30,8 @@ function portalPage(
         id: `${tutorialId.toLowerCase()}-content`,
         title: stepTitle,
         description: stepDesc,
-        targetSelector: 'main table, main form, main',
-        placement: 'top',
+        targetSelector: 'main table thead, main h2, main input, main button',
+        placement: 'bottom',
         skipIfMissing: true,
       },
       {
