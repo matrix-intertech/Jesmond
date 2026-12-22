@@ -27,16 +27,29 @@ export class FeatureFlagService {
     const flags = await this.prisma.featureFlag.findMany({
       orderBy: { key: 'asc' },
     });
-    if (!flags.some((flag) => flag.key === 'BETA_MODE')) {
-      const now = new Date();
-      flags.push({
-        id: 'default-beta-mode',
-        key: 'BETA_MODE',
-        enabled: false,
-        updatedBy: null,
-        createdAt: now,
-        updatedAt: now,
-      });
+    const defaults = [
+      { id: 'default-beta-mode', key: 'BETA_MODE' },
+      {
+        id: 'default-location-based-platform-enabled',
+        key: 'LOCATION_BASED_PLATFORM_ENABLED',
+      },
+    ];
+    let added = false;
+    for (const def of defaults) {
+      if (!flags.some((flag) => flag.key === def.key)) {
+        const now = new Date();
+        flags.push({
+          id: def.id,
+          key: def.key,
+          enabled: false,
+          updatedBy: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+        added = true;
+      }
+    }
+    if (added) {
       flags.sort((a, b) => a.key.localeCompare(b.key));
     }
     return flags;

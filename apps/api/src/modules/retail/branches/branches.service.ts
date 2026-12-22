@@ -14,6 +14,16 @@ export class BranchesService {
   async listBranches(organizationId: string) {
     return this.prisma.retailBranch.findMany({
       where: { organizationId },
+      include: {
+        suburb: {
+          select: {
+            id: true,
+            name: true,
+            postcode: true,
+            state: { select: { id: true, code: true, name: true } },
+          },
+        },
+      },
       orderBy: { name: 'asc' },
     });
   }
@@ -21,6 +31,16 @@ export class BranchesService {
   async getBranch(organizationId: string, branchId: string) {
     const branch = await this.prisma.retailBranch.findUnique({
       where: { id: branchId },
+      include: {
+        suburb: {
+          select: {
+            id: true,
+            name: true,
+            postcode: true,
+            state: { select: { id: true, code: true, name: true } },
+          },
+        },
+      },
     });
 
     if (!branch) {
@@ -34,12 +54,27 @@ export class BranchesService {
     return branch;
   }
 
+  private async validateSuburbId(suburbId?: string | null): Promise<string | null | undefined> {
+    if (suburbId === undefined) return undefined;
+    if (suburbId === null || suburbId === '') return null;
+    const suburb = await this.prisma.suburb.findUnique({
+      where: { id: suburbId },
+      select: { id: true },
+    });
+    if (!suburb) {
+      throw new NotFoundException('Selected suburb not found');
+    }
+    return suburb.id;
+  }
+
   async createBranch(organizationId: string, data: any) {
+    const validatedSuburbId = await this.validateSuburbId(data.suburbId);
     const createPayload = {
       data: {
         organizationId,
         name: data.name,
         address: data.address,
+        ...(validatedSuburbId !== undefined ? { suburbId: validatedSuburbId } : {}),
         phone: data.phone,
         isActive: data.isActive !== undefined ? data.isActive : true,
         deliveryEnabled:
@@ -68,12 +103,14 @@ export class BranchesService {
 
   async updateBranch(organizationId: string, branchId: string, data: any) {
     const branch = await this.getBranch(organizationId, branchId);
+    const validatedSuburbId = await this.validateSuburbId(data.suburbId);
 
     const updatePayload = {
       where: { id: branch.id },
       data: {
         name: data.name,
         address: data.address,
+        ...(validatedSuburbId !== undefined ? { suburbId: validatedSuburbId } : {}),
         phone: data.phone,
         isActive: data.isActive,
         deliveryEnabled: data.deliveryEnabled,

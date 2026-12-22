@@ -8,13 +8,28 @@ import PageHeader from "@/components/ui/PageHeader";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorState from "@/components/ui/ErrorState";
 
+interface SuburbSummary {
+ id: string;
+ name: string;
+ postcode: string;
+ state?: { id: string; code: string; name: string };
+}
+
 interface Branch {
  id: string;
  name: string;
  address?: string;
  phone?: string;
+ suburbId?: string | null;
+ suburb?: SuburbSummary | null;
  isActive: boolean;
  createdAt: string;
+}
+
+function formatSuburbLabel(s: SuburbSummary) {
+ const pc = /^\d{3}$/.test((s.postcode || '').trim()) ? s.postcode.trim().padStart(4, '0') : (s.postcode || '').trim();
+ const code = s.state?.code ? `, ${s.state.code}` : '';
+ return pc ? `${s.name}${code} — ${pc}` : `${s.name}${code}`;
 }
 
 export default function BranchesPage() {
@@ -30,8 +45,35 @@ export default function BranchesPage() {
  name: '',
  address: '',
  phone: '',
+ suburbId: '' as string,
  isActive: true
  });
+ const [selectedSuburb, setSelectedSuburb] = useState<SuburbSummary | null>(null);
+ const [suburbQuery, setSuburbQuery] = useState('');
+ const [suburbResults, setSuburbResults] = useState<SuburbSummary[]>([]);
+ const [suburbSearching, setSuburbSearching] = useState(false);
+
+ useEffect(() => {
+ if (!isModalOpen) return;
+ const q = suburbQuery.trim();
+ if (q.length < 2) {
+ setSuburbResults([]);
+ return;
+ }
+ const timer = setTimeout(async () => {
+ setSuburbSearching(true);
+ try {
+ const res = await fetch(`${getApiUrl()}/api/v1/locations/suburbs?search=${encodeURIComponent(q)}`);
+ if (res.ok) {
+ const list = await res.json();
+ setSuburbResults(Array.isArray(list) ? list.slice(0, 15) : []);
+ }
+ } finally {
+ setSuburbSearching(false);
+ }
+ }, 250);
+ return () => clearTimeout(timer);
+ }, [isModalOpen, suburbQuery]);
 
  const [formLoading, setFormLoading] = useState(false);
  const [formError, setFormError] = useState("");
@@ -64,7 +106,10 @@ export default function BranchesPage() {
 
  const openCreateModal = () => {
  setEditingBranch(null);
- setFormData({ name: '', address: '', phone: '', isActive: true });
+ setFormData({ name: '', address: '', phone: '', suburbId: '', isActive: true });
+ setSelectedSuburb(null);
+ setSuburbQuery('');
+ setSuburbResults([]);
  setFormError("");
  setIsModalOpen(true);
  };
@@ -75,8 +120,12 @@ export default function BranchesPage() {
  name: branch.name,
  address: branch.address || '',
  phone: branch.phone || '',
+ suburbId: branch.suburbId || '',
  isActive: branch.isActive
  });
+ setSelectedSuburb(branch.suburb || null);
+ setSuburbQuery('');
+ setSuburbResults([]);
  setFormError("");
  setIsModalOpen(true);
  };
@@ -94,6 +143,7 @@ export default function BranchesPage() {
  name: formData.name,
  address: formData.address || undefined,
  phone: formData.phone || undefined,
+ suburbId: formData.suburbId || null,
  isActive: formData.isActive,
  };
 
@@ -144,6 +194,7 @@ export default function BranchesPage() {
  <tr>
  <th className="px-6 py-4 font-medium">Branch Name</th>
  <th className="px-6 py-4 font-medium">Contact & Address</th>
+ <th className="px-6 py-4 font-medium">Suburb</th>
  <th className="px-6 py-4 font-medium">Status</th>
  <th className="px-6 py-4 font-medium text-right">Actions</th>
  </tr>
@@ -159,6 +210,17 @@ export default function BranchesPage() {
  <span>{branch.phone || '-'}</span>
  <span className="text-xs text-text-muted">{branch.address}</span>
  </div>
+ </td>
+ <td className="px-6 py-4">
+ {branch.suburb ? (
+ <span className="text-xs font-medium text-primary">
+ {formatSuburbLabel(branch.suburb)}
+ </span>
+ ) : (
+ <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+ Suburb not assigned
+ </span>
+ )}
  </td>
  <td className="px-6 py-4">
  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${branch.isActive ? 'bg-success/10 text-success' : 'bg-surface-muted text-text-primary'}`}>
@@ -200,6 +262,54 @@ export default function BranchesPage() {
  <div>
  <label className="block text-sm font-medium text-text-primary mb-1">Address</label>
  <textarea rows={3} value={formData.address} onChange={e => setFormData({...formData, address: e.target.value})} className="w-full rounded-md border-border-strong shadow-sm focus:border-accent focus:ring-accent sm:text-sm" />
+ </div>
+
+ <div>
+ <label className="block text-sm font-medium text-text-primary mb-1">Suburb (Location Discovery)</label>
+ {selectedSuburb ? (
+ <div className="flex items-center justify-between rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 mb-2">
+ <span className="font-semibold">{formatSuburbLabel(selectedSuburb)}</span>
+ <button
+ type="button"
+ onClick={() => { setSelectedSuburb(null); setFormData({ ...formData, suburbId: '' }); }}
+ className="text-emerald-800 hover:underline font-medium"
+ >
+ Remove
+ </button>
+ </div>
+ ) : (
+ <p className="text-xs text-amber-700 mb-1.5">
+ No suburb assigned. Assign a suburb so customers can discover this branch when location filtering is enabled.
+ </p>
+ )}
+ <input
+ type="text"
+ value={suburbQuery}
+ onChange={e => setSuburbQuery(e.target.value)}
+ placeholder="Search suburb or postcode (e.g. Richmond or 3121)..."
+ className="w-full rounded-md border-border-strong shadow-sm focus:border-accent focus:ring-accent sm:text-sm"
+ />
+ {suburbSearching && <p className="text-xs text-text-muted mt-1">Searching...</p>}
+ {suburbResults.length > 0 && (
+ <ul className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border-strong bg-white shadow-sm divide-y divide-border-subtle">
+ {suburbResults.map(s => (
+ <li key={s.id}>
+ <button
+ type="button"
+ onClick={() => {
+ setSelectedSuburb(s);
+ setFormData({ ...formData, suburbId: s.id });
+ setSuburbQuery('');
+ setSuburbResults([]);
+ }}
+ className="w-full px-3 py-2 text-left text-xs hover:bg-surface-muted font-medium text-primary"
+ >
+ {formatSuburbLabel(s)}
+ </button>
+ </li>
+ ))}
+ </ul>
+ )}
  </div>
 
  <div className="flex items-center mt-2">

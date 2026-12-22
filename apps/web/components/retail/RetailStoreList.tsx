@@ -5,6 +5,8 @@ import { StoreCard } from "@/components/retail/StoreCard";
 import { Search, Briefcase, ChevronLeft, ChevronRight, CheckCircle, Clock, MapPin } from "lucide-react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { getApiUrl } from "@/utils/api";
+import { useLocationContext, SelectedLocation } from "@/components/location/LocationContext";
+import { LocationSelector } from "@/components/location/LocationSelector";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Types
@@ -34,21 +36,21 @@ type RetailStoreListProps = {
 // ──────────────────────────────────────────────────────────────────────────────
 
 const CATEGORIES = [
-  { id: "ALL",       label: "All" },
-  { id: "FOOD",      label: "Food & Dining" },
-  { id: "RETAIL",    label: "Retail" },
+  { id: "ALL", label: "All" },
+  { id: "FOOD", label: "Food & Dining" },
+  { id: "RETAIL", label: "Retail" },
   { id: "MECHANICS", label: "Mechanics" },
-  { id: "SERVICES",  label: "Services" },
-  { id: "RENTALS",   label: "Rentals" },
+  { id: "SERVICES", label: "Services" },
+  { id: "RENTALS", label: "Rentals" },
 ];
 
 const SUBURBS = [
-  { id: "ALL",                label: "All Suburbs" },
-  { id: "Jesmond",            label: "Jesmond" },
-  { id: "Newcastle",          label: "Newcastle" },
-  { id: "Callaghan",          label: "Callaghan" },
-  { id: "Wallsend",           label: "Wallsend" },
-  { id: "Lambton",            label: "Lambton" },
+  { id: "ALL", label: "All Suburbs" },
+  { id: "Jesmond", label: "Jesmond" },
+  { id: "Newcastle", label: "Newcastle" },
+  { id: "Callaghan", label: "Callaghan" },
+  { id: "Wallsend", label: "Wallsend" },
+  { id: "Lambton", label: "Lambton" },
   { id: "Birmingham Gardens", label: "Birmingham Gardens" },
 ];
 
@@ -92,29 +94,33 @@ export function RetailStoreList({
   initialVerifiedOnly,
   initialOpenNow,
 }: RetailStoreListProps) {
-  const router     = useRouter();
-  const pathname   = usePathname();
-  const urlParams  = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const urlParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
 
   // ── Local state ────────────────────────────────────────────────────────────
-  const [searchInput, setSearchInput]       = useState(initialQ);
-  const [activeQ, setActiveQ]               = useState(initialQ);
-  const [category, setCategory]             = useState(currentCategory);
-  const [suburb, setSuburb]                 = useState(currentSuburb);
-  const [verifiedOnly, setVerifiedOnly]     = useState(initialVerifiedOnly);
-  const [openNow, setOpenNow]               = useState(initialOpenNow);
-  const [page, setPage]                     = useState(currentPage);
+  const [searchInput, setSearchInput] = useState(initialQ);
+  const [activeQ, setActiveQ] = useState(initialQ);
+  const [category, setCategory] = useState(currentCategory);
+  const [suburb, setSuburb] = useState(currentSuburb);
+  const [postcode, setPostcode] = useState<string>(urlParams.get("postcode") || "");
+  const [verifiedOnly, setVerifiedOnly] = useState(initialVerifiedOnly);
+  const [openNow, setOpenNow] = useState(initialOpenNow);
+  const [page, setPage] = useState(currentPage);
 
-  const [stores, setStores]                 = useState<any[]>(initialStores);
-  const [meta, setMeta]                     = useState<Meta>(initialMeta);
-  const [isLoading, setIsLoading]           = useState(false);
-  const [error, setError]                   = useState<string | null>(initialError);
+  const { enabled: locationPlatformEnabled, selectedLocation } = useLocationContext();
+  const appliedInitialContextLoc = useRef(false);
 
-  const debounceTimer    = useRef<NodeJS.Timeout | null>(null);
-  const abortRef         = useRef<AbortController | null>(null);
+  const [stores, setStores] = useState<any[]>(initialStores);
+  const [meta, setMeta] = useState<Meta>(initialMeta);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(initialError);
+
+  const debounceTimer = useRef<NodeJS.Timeout | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const isSyncingFromUrl = useRef(false);
-  const hasMountedRef    = useRef(false);
+  const hasMountedRef = useRef(false);
 
   // ── URL sync helper ────────────────────────────────────────────────────────
   const pushToUrl = useCallback(
@@ -174,6 +180,7 @@ export function RetailStoreList({
       q: string;
       category: string;
       suburb: string;
+      postcode: string;
       verifiedOnly: boolean;
       openNow: boolean;
       page: number;
@@ -188,14 +195,20 @@ export function RetailStoreList({
 
       try {
         const searchParams = new URLSearchParams();
-        if (params.q)                  searchParams.set("q", params.q);
+        if (params.q) searchParams.set("q", params.q);
         if (params.category !== "ALL") searchParams.set("category", params.category);
-        if (params.suburb !== "ALL")   searchParams.set("suburb", params.suburb);
-        if (params.verifiedOnly)       searchParams.set("verifiedOnly", "true");
-        else                           searchParams.set("verifiedOnly", "false");
+        if (params.suburb !== "ALL") searchParams.set("suburb", params.suburb);
+        if (locationPlatformEnabled && selectedLocation?.id && params.suburb === selectedLocation.suburb) {
+          searchParams.set("suburbId", selectedLocation.id);
+        }
+        if (locationPlatformEnabled && params.postcode) {
+          searchParams.set("postcode", params.postcode);
+        }
+        if (params.verifiedOnly) searchParams.set("verifiedOnly", "true");
+        else searchParams.set("verifiedOnly", "false");
         searchParams.set("openNow", String(params.openNow));
-        searchParams.set("page",    String(params.page));
-        searchParams.set("limit",   "20");
+        searchParams.set("page", String(params.page));
+        searchParams.set("limit", "20");
 
         const apiBase = getApiUrl().replace(/\/+$/, "");
         const res = await fetch(
@@ -220,8 +233,19 @@ export function RetailStoreList({
         setIsLoading(false);
       }
     },
-    [],
+    [locationPlatformEnabled, selectedLocation?.id, selectedLocation?.suburb],
   );
+
+  // When master flag is ON and no suburb is in the URL yet, adopt the global selected location
+  useEffect(() => {
+    if (!locationPlatformEnabled || appliedInitialContextLoc.current) return;
+    if (selectedLocation && suburb === "ALL" && !urlParams.get("suburb")) {
+      appliedInitialContextLoc.current = true;
+      setSuburb(selectedLocation.suburb);
+      setPostcode(selectedLocation.postcode || "");
+      setPage(1);
+    }
+  }, [locationPlatformEnabled, selectedLocation, suburb, urlParams]);
 
   // ── Debounced search trigger ───────────────────────────────────────────────
   useEffect(() => {
@@ -238,8 +262,8 @@ export function RetailStoreList({
       hasMountedRef.current = true;
       if (!initialError) return;
     }
-    fetchStores({ q: activeQ, category, suburb, verifiedOnly, openNow, page });
-  }, [activeQ, category, suburb, verifiedOnly, openNow, page, fetchStores, initialError]);
+    fetchStores({ q: activeQ, category, suburb, postcode, verifiedOnly, openNow, page });
+  }, [activeQ, category, suburb, postcode, verifiedOnly, openNow, page, fetchStores, initialError]);
 
   // ── URL param sync (on filter changes — reset to page 1 except pagination) ─
   useEffect(() => {
@@ -249,23 +273,30 @@ export function RetailStoreList({
     }
 
     pushToUrl({
-      q:            activeQ || null,
-      category:     category !== "ALL" ? category : null,
-      suburb:       suburb !== "ALL" ? suburb : null,
+      q: activeQ || null,
+      category: category !== "ALL" ? category : null,
+      suburb: suburb !== "ALL" ? suburb : null,
+      postcode: locationPlatformEnabled && postcode ? postcode : null,
       verifiedOnly: verifiedOnly ? "true" : null,   // default=false (OFF), only in URL when true
-      openNow:      openNow ? "true" : null,        // default=false (OFF), only in URL when true
-      page:         page > 1 ? String(page) : null,
+      openNow: openNow ? "true" : null,        // default=false (OFF), only in URL when true
+      page: page > 1 ? String(page) : null,
     });
-  }, [activeQ, category, suburb, verifiedOnly, openNow, page]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeQ, category, suburb, postcode, verifiedOnly, openNow, page, locationPlatformEnabled]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Filter change helpers (reset page to 1) ───────────────────────────────
   const handleCategoryChange = (cat: string) => { setCategory(cat); setPage(1); };
-  const handleSuburbChange   = (sub: string) => { setSuburb(sub); setPage(1); };
-  const handleVerifiedToggle  = ()            => { setVerifiedOnly((v) => !v); setPage(1); };
-  const handleOpenNowToggle   = ()            => { setOpenNow((o) => !o); setPage(1); };
-  const handleClearAll        = () => {
-    setSearchInput(""); setActiveQ(""); setCategory("ALL"); setSuburb("ALL");
+  const handleSuburbChange = (sub: string) => { setSuburb(sub); setPage(1); };
+  const handleVerifiedToggle = () => { setVerifiedOnly((v) => !v); setPage(1); };
+  const handleOpenNowToggle = () => { setOpenNow((o) => !o); setPage(1); };
+  const handleClearAll = () => {
+    setSearchInput(""); setActiveQ(""); setCategory("ALL"); setSuburb("ALL"); setPostcode("");
     setVerifiedOnly(false); setOpenNow(false); setPage(1);
+  };
+  const handleGlobalLocationChange = (loc: SelectedLocation | null) => {
+    appliedInitialContextLoc.current = true;
+    setSuburb(loc ? loc.suburb : "ALL");
+    setPostcode(loc ? loc.postcode || "" : "");
+    setPage(1);
   };
 
   const showingSearch = activeQ.length > 0;
@@ -273,6 +304,14 @@ export function RetailStoreList({
   // ──────────────────────────────────────────────────────────────────────────
   return (
     <>
+      {/* ── Platform Location Selector (only when LOCATION_BASED_PLATFORM_ENABLED is ON) */}
+      {locationPlatformEnabled && (
+        <LocationSelector
+          onLocationChange={handleGlobalLocationChange}
+          className="mb-6"
+        />
+      )}
+
       {/* ── Search bar ──────────────────────────────────────────────────── */}
       <div className="relative mb-6">
         <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none text-text-muted">
@@ -308,11 +347,10 @@ export function RetailStoreList({
             key={cat.id}
             onClick={() => handleCategoryChange(cat.id)}
             aria-pressed={category === cat.id}
-            className={`px-4 py-2 rounded-full text-sm font-semibold transition-all duration-200 ${
-              category === cat.id
-                ? "bg-accent text-white shadow-sm"
-                : "bg-surface border border-border-strong text-text-secondary hover:bg-surface-muted hover:border-accent/40"
-            }`}
+            className={`px-4 py-2 rounded-full text-sm font-semibold transition-all duration-200 ${category === cat.id
+              ? "bg-accent text-white shadow-sm"
+              : "bg-surface border border-border-strong text-text-secondary hover:bg-surface-muted hover:border-accent/40"
+              }`}
           >
             {cat.label}
           </button>
@@ -342,11 +380,10 @@ export function RetailStoreList({
             onClick={handleVerifiedToggle}
             aria-pressed={verifiedOnly}
             title="Show verified businesses only"
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-sm font-semibold transition-all duration-200 border ${
-              verifiedOnly
-                ? "bg-emerald-50 text-emerald-700 border-emerald-300"
-                : "bg-surface border-border-strong text-text-secondary hover:bg-surface-muted"
-            }`}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-sm font-semibold transition-all duration-200 border ${verifiedOnly
+              ? "bg-emerald-50 text-emerald-700 border-emerald-300"
+              : "bg-surface border-border-strong text-text-secondary hover:bg-surface-muted"
+              }`}
           >
             <CheckCircle size={14} />
             Verified only
@@ -357,11 +394,10 @@ export function RetailStoreList({
             onClick={handleOpenNowToggle}
             aria-pressed={openNow}
             title="Show only currently open businesses"
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-sm font-semibold transition-all duration-200 border ${
-              openNow
-                ? "bg-blue-50 text-blue-700 border-blue-300"
-                : "bg-surface border-border-strong text-text-secondary hover:bg-surface-muted"
-            }`}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-sm font-semibold transition-all duration-200 border ${openNow
+              ? "bg-blue-50 text-blue-700 border-blue-300"
+              : "bg-surface border-border-strong text-text-secondary hover:bg-surface-muted"
+              }`}
           >
             <Clock size={14} />
             Open now
@@ -412,7 +448,7 @@ export function RetailStoreList({
           <h3 className="text-xl font-bold text-primary mb-2">Something went wrong</h3>
           <p className="text-text-secondary mb-6">{error}</p>
           <button
-            onClick={() => fetchStores({ q: activeQ, category, suburb, verifiedOnly, openNow, page })}
+            onClick={() => fetchStores({ q: activeQ, category, suburb, postcode, verifiedOnly, openNow, page })}
             className="min-h-11 px-6 py-2.5 bg-accent text-white rounded-full font-semibold hover:bg-accent/90 transition-colors"
           >
             Retry

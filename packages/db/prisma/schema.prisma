@@ -57,6 +57,9 @@ model User {
   pushNotifications         Boolean @default(true)
   whatsappNotifications     Boolean @default(true)
   allowPublicContactDetails Boolean @default(false)
+  preferredSuburbId         String?
+  preferredSuburb           Suburb? @relation("UserPreferredSuburb", fields: [preferredSuburbId], references: [id], onDelete: SetNull)
+  preferredLocationSource   String?
 
   // Global Permissions for non-org users
   permissions String[]
@@ -145,6 +148,7 @@ model User {
 
   @@index([email])
   @@index([phone])
+  @@index([preferredSuburbId])
 }
 
 enum AccountStatus {
@@ -1024,9 +1028,11 @@ model Suburb {
   lat            Float?
   lng            Float?
 
-  properties      Property[]
-  campuses        Campus[]
-  vendorLocations VendorLocation[]
+  properties       Property[]
+  campuses         Campus[]
+  vendorLocations  VendorLocation[]
+  retailBranches   RetailBranch[] @relation("RetailBranchSuburb")
+  preferredByUsers User[]         @relation("UserPreferredSuburb")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1201,6 +1207,8 @@ model RetailBranch {
   organization    Organization        @relation(fields: [organizationId], references: [id])
   name            String
   address         String?
+  suburbId        String?
+  suburb          Suburb?             @relation("RetailBranchSuburb", fields: [suburbId], references: [id], onDelete: SetNull)
   phone           String?
   lat             Float?
   lng             Float?
@@ -1232,6 +1240,7 @@ model RetailBranch {
 
   @@unique([id, organizationId])
   @@index([organizationId])
+  @@index([suburbId])
 }
 
 model PosTerminal {

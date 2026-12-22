@@ -3,9 +3,11 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { FeatureFlagService } from '../../admin/feature-flag.service';
 import { FulfillmentType, OrderSource, OrderStatus, Prisma } from '@prisma/client';
 import { PaymentSettingsService } from '../payments/payment-settings.service';
 import { CheckoutDto } from './dto/checkout.dto';
@@ -20,6 +22,7 @@ export class MarketplaceService {
     private paymentSettingsService: PaymentSettingsService,
     private whatsAppOrderService: RetailOrderWhatsAppService,
     private emailOrderService: RetailOrderEmailService,
+    @Optional() private featureFlagService?: FeatureFlagService,
   ) {}
 
   async listStores(
@@ -33,14 +36,25 @@ export class MarketplaceService {
     openNow?: boolean,
     page?: number,
     limit?: number,
+    postcode?: string,
+    suburbId?: string,
   ) {
     const searchQuery = (q ?? '').trim();
     const hasSearch = searchQuery.length > 0;
     const cleanSuburb = typeof suburb === 'string' ? suburb.trim() : '';
     const hasSuburb = cleanSuburb.length > 0 && cleanSuburb !== 'ALL';
+    const cleanSuburbId = typeof suburbId === 'string' ? suburbId.trim() : '';
+    const hasSuburbId = cleanSuburbId.length > 0 && cleanSuburbId !== 'ALL';
+    const cleanPostcode = typeof postcode === 'string' ? postcode.trim() : '';
+    const hasPostcode = /^\d{3,4}$/.test(cleanPostcode);
+    const locationFlagEnabled = this.featureFlagService
+      ? await this.featureFlagService.isEnabled('LOCATION_BASED_PLATFORM_ENABLED')
+      : false;
     const isFiltered =
       (category && category !== 'ALL') ||
       hasSuburb ||
+      hasSuburbId ||
+      hasPostcode ||
       verifiedOnly !== undefined ||
       openNow !== undefined;
     const isPaginated = page !== undefined || limit !== undefined;
@@ -53,11 +67,13 @@ export class MarketplaceService {
     if (
       !hasSearch &&
       !hasSuburb &&
+      !hasSuburbId &&
+      !hasPostcode &&
       verifiedOnly === undefined &&
       openNow === undefined &&
       !isPaginated
     ) {
-      const cacheKey = `retail:marketplace:stores:${lat ?? 'all'}:${lng ?? 'all'}:${radius ?? 'all'}:${category ?? 'all'}`;
+      const cacheKey = `retail:marketplace:stores:locflag-${locationFlagEnabled ? '1' : '0'}:${lat ?? 'all'}:${lng ?? 'all'}:${radius ?? 'all'}:${category ?? 'all'}`;
       const cached = await this.redisService.get<any[]>(cacheKey);
       if (cached) {
         return cached;
@@ -134,15 +150,30 @@ export class MarketplaceService {
     if (openNow === true) {
       branchWhere.isActive = true;
     }
-    if (hasSuburb) {
-      // Known limitation: RetailBranch schema does not link to the structured Suburb model (unlike Property.suburbId);
-      // address substring matching is used on the freeform address text.
-      branchWhere.address = { contains: cleanSuburb, mode: 'insensitive' };
+    if (locationFlagEnabled && hasSuburbId) {
+      // Structured FK filtering on RetailBranch.suburbId (never invents suburbId for null branches)
+      branchWhere.suburbId = cleanSuburbId;
+    } else if (hasSuburb || (locationFlagEnabled && hasPostcode)) {
+      if (hasSuburb && locationFlagEnabled && hasPostcode) {
+        branchWhere.AND = [
+          ...(branchWhere.AND ?? []),
+          {
+            OR: [
+              { address: { contains: cleanSuburb, mode: 'insensitive' } },
+              { address: { contains: cleanPostcode, mode: 'insensitive' } },
+            ],
+          },
+        ];
+      } else if (hasSuburb) {
+        branchWhere.address = { contains: cleanSuburb, mode: 'insensitive' };
+      } else if (locationFlagEnabled && hasPostcode) {
+        branchWhere.address = { contains: cleanPostcode, mode: 'insensitive' };
+      }
     }
 
-    // Cache unsearched filtered queries
+    // Cache unsearched filtered queries (isolated by flag state, suburbId, suburb, postcode)
     const cacheKey = !hasSearch
-      ? `retail:marketplace:stores:v3:${lat ?? 'all'}:${lng ?? 'all'}:${radius ?? 'all'}:${category ?? 'all'}:sb=${cleanSuburb || 'all'}:vf=${verifiedOnly ? 1 : 0}:on=${openNow === true ? 1 : openNow === false ? 0 : 'all'}:p=${pageNum}:l=${limitNum}`
+      ? `retail:marketplace:stores:v4:lf=${locationFlagEnabled ? 1 : 0}:${lat ?? 'all'}:${lng ?? 'all'}:${radius ?? 'all'}:${category ?? 'all'}:sid=${cleanSuburbId || 'all'}:sb=${cleanSuburb || 'all'}:pc=${cleanPostcode || 'all'}:vf=${verifiedOnly ? 1 : 0}:on=${openNow === true ? 1 : openNow === false ? 0 : 'all'}:p=${pageNum}:l=${limitNum}`
       : null;
 
     if (cacheKey) {

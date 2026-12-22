@@ -17,6 +17,8 @@ import {
 import { getApiUrl } from "@/utils/api";
 import { buildAuthHeaders } from "@/utils/auth";
 import ChatWithVendorButton from "@/components/buyer/ChatWithVendorButton";
+import { useLocationContext, SelectedLocation } from "@/components/location/LocationContext";
+import { LocationSelector } from "@/components/location/LocationSelector";
 
 interface DiscoverySupplier {
   profileId: string;
@@ -111,6 +113,19 @@ function BuyerDiscoverContent() {
   const [canPlaceVendorOrders, setCanPlaceVendorOrders] = useState<boolean>(true);
   const [isBuyerVerified, setIsBuyerVerified] = useState<boolean>(true);
   const [canManageSavedSuppliers, setCanManageSavedSuppliers] = useState<boolean>(true);
+  const { enabled: locationPlatformEnabled, selectedLocation } = useLocationContext();
+
+  useEffect(() => {
+    if (locationPlatformEnabled && selectedLocation?.id && !suburbId) {
+      setSuburbId(selectedLocation.id);
+      setPage(1);
+    }
+  }, [locationPlatformEnabled, selectedLocation?.id, suburbId]);
+
+  const handleGlobalLocationChange = (loc: SelectedLocation | null) => {
+    setSuburbId(loc?.id || "");
+    setPage(1);
+  };
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -326,6 +341,12 @@ function BuyerDiscoverContent() {
             Saved Suppliers
           </Link>
         </div>
+
+        {locationPlatformEnabled && (
+          <div className="mt-4">
+            <LocationSelector onLocationChange={handleGlobalLocationChange} />
+          </div>
+        )}
 
         {!canPlaceVendorOrders && (
           <div

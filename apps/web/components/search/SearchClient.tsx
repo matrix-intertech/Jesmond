@@ -10,6 +10,8 @@ import { SaveButton } from "../student/SaveButton";
 import { getAccessToken, clearAuth } from '@/utils/auth';
 import { handleApiError, getApiUrl } from '@/utils/api';
 import { BedDouble, Bath, CarFront } from "lucide-react";
+import { useLocationContext, SelectedLocation } from "@/components/location/LocationContext";
+import { LocationSelector } from "@/components/location/LocationSelector";
 
 // Dynamically import Leaflet map to avoid window is not defined SSR error
 const MapExperience = dynamic(() => import('./MapExperience').then(m => m.MapExperience), {
@@ -22,6 +24,26 @@ export function SearchClient({ initialParams }: { initialParams: any }) {
  const pathname = usePathname();
  const onAuthError = () => { clearAuth(); };
  const [hoveredPropertyId, setHoveredPropertyId] = useState<string | null>(null);
+ const { enabled: locationPlatformEnabled, selectedLocation } = useLocationContext();
+
+ const handleLocationFilterChange = (loc: SelectedLocation | null) => {
+  updateSearchState({
+   suburb: loc ? loc.suburb : null,
+   suburbId: loc ? loc.id : null,
+   postcode: loc?.postcode || null,
+  });
+ };
+
+ useEffect(() => {
+  if (!locationPlatformEnabled || !selectedLocation?.id) return;
+  if (!initialParams?.suburbId && !initialParams?.suburb && !initialParams?.city) {
+   updateSearchState({
+    suburb: selectedLocation.suburb,
+    suburbId: selectedLocation.id,
+    postcode: selectedLocation.postcode || null,
+   });
+  }
+ }, [locationPlatformEnabled, selectedLocation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
  // API State
  const [properties, setProperties] = useState<any[]>([]);
@@ -115,6 +137,9 @@ export function SearchClient({ initialParams }: { initialParams: any }) {
 
  {/* Results Header */}
  <div className="sticky top-0 z-10 bg-surface-muted/90 px-4 pb-4 pt-5 backdrop-blur-md sm:px-10 sm:pt-8">
+ {locationPlatformEnabled && (
+  <LocationSelector onLocationChange={handleLocationFilterChange} className="mb-4" />
+ )}
  <p className="text-sm font-bold text-text-secondary uppercase tracking-widest mb-2">
  {!isLoading && `${meta.total} verified student homes`}
  {isLoading && `Searching properties...`}

@@ -9,4 +9,11 @@ export class PublicFeaturesController {
   async getBetaModeStatus() {
     return this.featureFlagService.getFeatureState('BETA_MODE');
   }
+
+  @Get('location-platform')
+  async getLocationPlatformStatus() {
+    return this.featureFlagService.getFeatureState(
+      'LOCATION_BASED_PLATFORM_ENABLED',
+    );
+  }
 }

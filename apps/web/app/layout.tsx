@@ -6,6 +6,7 @@ import AppViewportWrapper from "@/components/layout/AppViewportWrapper";
 import StudentMobileBottomNavGate from "@/components/layout/StudentMobileBottomNavGate";
 import { PushNotificationInitializer } from "@/components/notifications/PushNotificationInitializer";
 import { BetaFeedbackProvider } from "@/components/beta/BetaFeedbackProvider";
+import { LocationProvider } from "@/components/location/LocationContext";
 import { getSiteUrl } from "@/utils/site";
 
 const geistSans = localFont({
@@ -95,7 +96,9 @@ export default async function RootLayout({
         </a>
         <PushNotificationInitializer />
         <BetaFeedbackProvider>
-          <AppViewportWrapper>{children}</AppViewportWrapper>
+          <LocationProvider>
+            <AppViewportWrapper>{children}</AppViewportWrapper>
+          </LocationProvider>
         </BetaFeedbackProvider>
         <StudentMobileBottomNavGate />
       </body>

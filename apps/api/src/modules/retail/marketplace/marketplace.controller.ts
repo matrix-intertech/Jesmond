@@ -24,6 +24,8 @@ export class MarketplaceController {
     @Query('category') category?: string,
     @Query('q') q?: string,
     @Query('suburb') suburb?: string,
+    @Query('suburbId') suburbId?: string,
+    @Query('postcode') postcode?: string,
     @Query('verifiedOnly') verifiedOnly?: string,
     @Query('openNow') openNow?: string,
     @Query('page') page?: string,
@@ -58,6 +60,8 @@ export class MarketplaceController {
       openNow === 'true' ? true : openNow === 'false' ? false : undefined,
       parsedPage,
       parsedLimit,
+      postcode ? postcode.trim() : undefined,
+      suburbId ? suburbId.trim() : undefined,
     );
   }
 

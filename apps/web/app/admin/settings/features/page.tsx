@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { getAccessToken, clearAuth, buildAuthHeaders, hasBrowserAuth } from "@/utils/auth";
 import { getApiUrl, handleApiError } from '@/utils/api';
 import { useBetaFeedback } from '@/components/beta/BetaFeedbackProvider';
+import { useLocationContext } from '@/components/location/LocationContext';
 
 export default function FeaturesPage() {
  const router = useRouter();
  const { refreshBetaMode } = useBetaFeedback();
+ const { refreshConfig } = useLocationContext();
  const [features, setFeatures] = useState<any[]>([]);
  const [loading, setLoading] = useState(true);
  const [error, setError] = useState("");
@@ -21,6 +23,7 @@ export default function FeaturesPage() {
  try {
  const res = await fetch(`${getApiUrl()}/api/v1/admin/features`, {
  headers: buildAuthHeaders(),
+ credentials: 'include',
  });
  const status = await handleApiError(res, () => { clearAuth(); router.replace('/login'); });
  if (status === 'ok') {
@@ -47,12 +50,16 @@ export default function FeaturesPage() {
  const res = await fetch(`${getApiUrl()}/api/v1/admin/features/${key}`, {
  method: 'PATCH',
  headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+ credentials: 'include',
  body: JSON.stringify({ enabled: !currentEnabled })
  });
  if (res.ok) {
  setFeatures(features.map(f => f.key === key ? { ...f, enabled: !currentEnabled } : f));
  if (key === 'BETA_MODE') {
  void refreshBetaMode();
+ }
+ if (key === 'LOCATION_BASED_PLATFORM_ENABLED') {
+ void refreshConfig();
  }
  } else {
  alert('Failed to update feature');
