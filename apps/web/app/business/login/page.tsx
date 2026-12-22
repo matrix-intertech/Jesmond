@@ -489,8 +489,26 @@ function BusinessLoginContent() {
             <span>Sign In using Jesmond Single Sign-On (SSO)</span>
           </button>
 
-          <div className="mt-8 pt-6 border-t border-[rgba(214,166,79,0.2)] text-center">
-            <p className="text-xs text-[#C9B69C]">
+          <div className="mt-8 pt-6 border-t border-[rgba(214,166,79,0.2)] space-y-4">
+            <div className="rounded-xl border border-[rgba(214,166,79,0.3)] bg-[#24160D]/80 p-4 text-center">
+              <p className="text-xs font-semibold text-[#FFF9EF]">
+                New to Jesmond? Become a Vendor
+              </p>
+              <p className="mt-1 text-[11px] text-[#C9B69C]">
+                Supply products or services directly to verified businesses across Jesmond.
+              </p>
+              <Link
+                href="/register/vendor"
+                data-testid="become-vendor-register-btn"
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#D6A64F]/60 bg-gradient-to-r from-[#EA8A32]/20 to-[#D6A64F]/20 px-4 py-2.5 text-xs font-bold text-[#F3D69A] hover:from-[#EA8A32]/30 hover:to-[#D6A64F]/30 hover:text-[#FFF9EF] transition"
+              >
+                <Store className="w-4 h-4 text-[#EA8A32]" />
+                <span>Register Your Business</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+
+            <p className="text-center text-xs text-[#C9B69C]">
               Don&apos;t have a business or property partner account?{' '}
               <Link
                 href="/business/register"

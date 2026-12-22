@@ -55,6 +55,16 @@ export function middleware(request: NextRequest) {
       return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
     }
 
+    if (pathname === '/register/vendor') {
+      url.pathname = '/business/register/vendor';
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+    }
+
+    if (pathname === '/register/vendor/invite') {
+      url.pathname = '/business/register/vendor/invite';
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+    }
+
     if (pathname === '/forgot-password') {
       url.pathname = '/business/forgot-password';
       return NextResponse.rewrite(url, { request: { headers: requestHeaders } });

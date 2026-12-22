@@ -22,10 +22,12 @@ import {
   RejectOrSuspendVendorDto,
   UpdateVendorAccountStatusDto,
 } from '../dto/vendor.dto';
+import { AdminCreateVendorWithInviteDto } from '../dto/vendor-onboarding.dto';
 import {
   AuthenticatedOrgUser,
   VendorOnboardingService,
 } from '../services/vendor-onboarding.service';
+import { VendorRegistrationService } from '../services/vendor-registration.service';
 import { VendorVerificationService } from '../services/vendor-verification.service';
 
 @Controller('admin/vendors')
@@ -35,6 +37,7 @@ export class AdminVendorController {
   constructor(
     private readonly onboardingService: VendorOnboardingService,
     private readonly verificationService: VendorVerificationService,
+    @Optional() private readonly registrationService?: VendorRegistrationService,
     @Optional() private readonly adminService?: AdminService,
   ) {}
 
@@ -88,6 +91,17 @@ export class AdminVendorController {
     @Body() dto: AdminCreateVendorDto,
   ) {
     return this.onboardingService.adminCreateVendor(req.user, dto);
+  }
+
+  @Post('create-with-invite')
+  async createVendorWithInvite(
+    @Request() req: { user: AuthenticatedOrgUser },
+    @Body() dto: AdminCreateVendorWithInviteDto,
+  ) {
+    if (!this.registrationService) {
+      throw new Error('VendorRegistrationService is not available.');
+    }
+    return this.registrationService.adminCreateVendorWithInvite(req.user, dto);
   }
 
   @Post(':id/approve')

@@ -9,12 +9,14 @@ import {
   EyeOff,
   Filter,
   MapPin,
+  Plus,
   RefreshCw,
   Search,
   Store,
   X,
 } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
+import AdminAddVendorModal from "@/components/admin/AdminAddVendorModal";
 import { buildAuthHeaders, clearAuth, hasBrowserAuth } from "@/utils/auth";
 import { getApiUrl, handleApiError } from "@/utils/api";
 
@@ -164,6 +166,7 @@ export default function AdminDirectoryView({ mode }: { mode: DirectoryMode }) {
   const [stateFilter, setStateFilter] = useState("");
   const [abnExemptionStatus, setAbnExemptionStatus] = useState("");
   const [page, setPage] = useState(1);
+  const [showAddVendor, setShowAddVendor] = useState(false);
 
   const hasActiveFilters = Boolean(
     search ||
@@ -269,14 +272,38 @@ export default function AdminDirectoryView({ mode }: { mode: DirectoryMode }) {
 
   return (
     <div className="max-w-7xl mx-auto">
-      <PageHeader
-        title={isVendors ? "Vendors Directory" : "Businesses Directory"}
-        description={
-          isVendors
-            ? "Browse and search all registered vendor organizations, regardless of verification status or public visibility."
-            : "Browse and search all registered businesses, including pending, unverified, and private organizations."
-        }
-      />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <PageHeader
+          title={isVendors ? "Vendors Directory" : "Businesses Directory"}
+          description={
+            isVendors
+              ? "Browse and search all registered vendor organizations, regardless of verification status or public visibility."
+              : "Browse and search all registered businesses, including pending, unverified, and private organizations."
+          }
+        />
+        {isVendors && (
+          <button
+            type="button"
+            onClick={() => setShowAddVendor(true)}
+            data-testid="admin-add-vendor-btn"
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:opacity-90 sm:mt-1"
+          >
+            <Plus size={16} />
+            Add Vendor
+          </button>
+        )}
+      </div>
+
+      {isVendors && (
+        <AdminAddVendorModal
+          open={showAddVendor}
+          onClose={() => setShowAddVendor(false)}
+          onCreated={() => {
+            setPage(1);
+            void fetchRows();
+          }}
+        />
+      )}
 
       {/* Search & Filters Card */}
       <section className="bg-surface-card border border-border rounded-xl p-4 sm:p-5 mb-6 shadow-sm">

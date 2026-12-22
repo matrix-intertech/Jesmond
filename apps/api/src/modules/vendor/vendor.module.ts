@@ -25,6 +25,8 @@ import {
 } from './controllers/vendor-employees.controller';
 import { VendorAccessService } from './services/vendor-access.service';
 import { VendorOnboardingService } from './services/vendor-onboarding.service';
+import { VendorRegistrationService } from './services/vendor-registration.service';
+import { PublicVendorOnboardingController } from './controllers/public-vendor-onboarding.controller';
 import { VendorProfilesService } from './services/vendor-profiles.service';
 import { VendorLocationsService } from './services/vendor-locations.service';
 import { VendorProfileStaffService } from './services/vendor-profile-staff.service';
@@ -79,6 +81,7 @@ import {
   imports: [PrismaModule, AdminModule, CredentialsModule, NotificationsModule, EmailModule, BuyerModule],
   controllers: [
     VendorOnboardingController,
+    PublicVendorOnboardingController,
     VendorProfilesController,
     AdminVendorProcurementController,
     AdminVendorSubscriptionsController,
@@ -115,6 +118,7 @@ import {
     VendorEmployeesService,
     VendorAccessService,
     VendorOnboardingService,
+    VendorRegistrationService,
     VendorProfilesService,
     VendorLocationsService,
     VendorProfileStaffService,
@@ -148,6 +152,7 @@ import {
     VendorEmployeesService,
     VendorAccessService,
     VendorOnboardingService,
+    VendorRegistrationService,
     VendorProfilesService,
     VendorLocationsService,
     VendorProfileStaffService,
@@ -188,6 +193,8 @@ export class VendorModule implements NestModule {
       .forRoutes(
         { path: 'vendor/invitations', method: RequestMethod.POST },
         { path: 'vendor/invitations/accept', method: RequestMethod.POST },
+        { path: 'vendor/public/register', method: RequestMethod.POST },
+        { path: 'vendor/public/invitations/accept', method: RequestMethod.POST },
       );
   }
 }
