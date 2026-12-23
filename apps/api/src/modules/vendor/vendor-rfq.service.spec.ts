@@ -361,6 +361,11 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         vendorOffering: { findFirst: jest.fn() },
         vendorInventory: { findFirst: jest.fn() },
         vendorRelationship: { findFirst: jest.fn() },
+        vendorFirstOrderAllowance: {
+          findUnique: jest.fn(),
+          upsert: jest.fn(),
+          update: jest.fn(),
+        },
         vendorQuotation: {
           create: jest.fn(),
           findUnique: jest.fn(),
@@ -398,6 +403,7 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         rfqService,
         ordersService,
         notifications,
+        allowanceService,
       );
     });
 
@@ -549,7 +555,12 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         taxMinor: 0,
         totalMinor: 10000,
         validUntil: new Date(Date.now() - 10_000),
-        vendorAccount: { id: vendorAccountId1, status: VendorAccountStatus.APPROVED, organizationId: vendorOrgId1 },
+        vendorAccount: {
+          id: vendorAccountId1,
+          status: VendorAccountStatus.APPROVED,
+          organizationId: vendorOrgId1,
+          allowFirstOrderWithoutRelationship: true,
+        },
         items: [{ id: 'qi-1', quantity: 5, unitPriceMinor: 2000 }],
       });
 
@@ -573,7 +584,12 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         totalMinor: 10000,
         validUntil: new Date(Date.now() + 86400_000),
         vendorNotes: 'Valid 7 days',
-        vendorAccount: { id: vendorAccountId1, status: VendorAccountStatus.APPROVED, organizationId: vendorOrgId1 },
+        vendorAccount: {
+          id: vendorAccountId1,
+          status: VendorAccountStatus.APPROVED,
+          organizationId: vendorOrgId1,
+          allowFirstOrderWithoutRelationship: true,
+        },
         items: [
           {
             id: 'qi-1',
@@ -610,6 +626,7 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
         status: VendorRfqStatus.AWARDED,
       });
       prisma.vendorRelationship.findFirst.mockResolvedValue(null);
+      prisma.vendorFirstOrderAllowance.findUnique.mockResolvedValue(null);
       prisma.vendorOrder.create.mockImplementation((args: any) =>
         Promise.resolve({
           id: orderId1,
@@ -630,10 +647,159 @@ describe('Vendor Phase 4 — RFQs & Quotations', () => {
       expect(award.quotation.status).toBe(VendorQuotationStatus.ACCEPTED);
       expect(award.order.status).toBe(VendorOrderStatus.PENDING_VENDOR_ACCEPTANCE);
       expect(award.order.quotationId).toBe(quotationId1);
+      expect(award.order.usedFirstOrderAllowance).toBe(true);
       expect(award.order.items[0].isCustomItem).toBe(true);
       expect(award.order.items[0].offeringId).toBeNull();
       expect(consumeSpy).not.toHaveBeenCalled();
       expect(reserveSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects RFQ award when first-order allowance is already consumed and no active relationship exists (no stranded order)', async () => {
+      prisma.vendorRfq.findUnique.mockResolvedValue({
+        id: rfqId,
+        buyerOrganizationId: buyerOrgId,
+        buyerBranchId: 'branch-1',
+        status: VendorRfqStatus.QUOTED,
+        expiresAt: new Date(Date.now() + 86400_000),
+      });
+      prisma.vendorQuotation.findUnique.mockResolvedValue({
+        id: quotationId1,
+        quoteNumber: 'QT-1',
+        rfqId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId: vendorAccountId1,
+        profileId: profileId1,
+        locationId: null,
+        status: VendorQuotationStatus.VIEWED,
+        currency: 'AUD',
+        subtotalMinor: 10000,
+        taxMinor: 0,
+        totalMinor: 10000,
+        validUntil: new Date(Date.now() + 86400_000),
+        vendorAccount: {
+          id: vendorAccountId1,
+          status: VendorAccountStatus.APPROVED,
+          organizationId: vendorOrgId1,
+          allowFirstOrderWithoutRelationship: true,
+        },
+        items: [
+          {
+            id: 'qi-1',
+            offeringId: null,
+            isCustomItem: true,
+            itemName: 'Custom Crate',
+            quantity: 5,
+            unitPriceMinor: 2000,
+            lineTotalMinor: 10000,
+          },
+        ],
+      });
+      prisma.vendorRelationship.findFirst.mockResolvedValue(null);
+      prisma.vendorFirstOrderAllowance.findUnique.mockResolvedValue({
+        id: 'allow-1',
+        consumedOrderId: 'ord-prior-1',
+      });
+
+      await expect(
+        quotationsService.acceptAndCreateOrder(
+          buyerUser,
+          rfqId,
+          quotationId1,
+          {},
+          buyerCtx,
+        ),
+      ).rejects.toThrow(
+        'First-order allowance has already been used. An active vendor relationship is required for further orders.',
+      );
+
+      expect(prisma.vendorQuotation.update).not.toHaveBeenCalled();
+      expect(prisma.vendorRfq.update).not.toHaveBeenCalled();
+      expect(prisma.vendorOrder.create).not.toHaveBeenCalled();
+    });
+
+    it('awards RFQ with relationshipId and usedFirstOrderAllowance=false when an ACTIVE relationship authorizes the profile', async () => {
+      prisma.vendorRfq.findUnique.mockResolvedValue({
+        id: rfqId,
+        buyerOrganizationId: buyerOrgId,
+        buyerBranchId: 'branch-1',
+        status: VendorRfqStatus.QUOTED,
+        expiresAt: new Date(Date.now() + 86400_000),
+      });
+      prisma.vendorQuotation.findUnique.mockResolvedValue({
+        id: quotationId1,
+        quoteNumber: 'QT-1',
+        rfqId,
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId: vendorAccountId1,
+        profileId: profileId1,
+        locationId: null,
+        status: VendorQuotationStatus.VIEWED,
+        currency: 'AUD',
+        subtotalMinor: 10000,
+        taxMinor: 0,
+        totalMinor: 10000,
+        validUntil: new Date(Date.now() + 86400_000),
+        vendorNotes: null,
+        vendorAccount: {
+          id: vendorAccountId1,
+          status: VendorAccountStatus.APPROVED,
+          organizationId: vendorOrgId1,
+          allowFirstOrderWithoutRelationship: false,
+        },
+        items: [
+          {
+            id: 'qi-1',
+            offeringId: null,
+            isCustomItem: true,
+            itemName: 'Custom Crate',
+            description: 'Pine wood',
+            unitOfMeasure: 'UNIT',
+            quantity: 5,
+            unitPriceMinor: 2000,
+            currency: 'AUD',
+            lineTotalMinor: 10000,
+            notes: null,
+            offering: null,
+          },
+        ],
+      });
+      prisma.vendorRelationship.findFirst.mockResolvedValue({
+        id: 'rel-active-1',
+        buyerOrganizationId: buyerOrgId,
+        vendorAccountId: vendorAccountId1,
+        status: 'ACTIVE',
+        allowedProfileIds: [profileId1],
+        allowedLocationIds: [],
+      });
+      prisma.vendorQuotation.update.mockResolvedValue({
+        id: quotationId1,
+        quoteNumber: 'QT-1',
+        status: VendorQuotationStatus.ACCEPTED,
+      });
+      prisma.vendorQuotation.findMany.mockResolvedValue([]);
+      prisma.vendorRfq.update.mockResolvedValue({
+        id: rfqId,
+        rfqNumber: 'RFQ-1',
+        status: VendorRfqStatus.AWARDED,
+      });
+      prisma.vendorOrder.create.mockImplementation((args: any) =>
+        Promise.resolve({
+          id: orderId1,
+          ...args.data,
+          items: args.data.items.create,
+        }),
+      );
+
+      const award = await quotationsService.acceptAndCreateOrder(
+        buyerUser,
+        rfqId,
+        quotationId1,
+        {},
+        buyerCtx,
+      );
+
+      expect(award.order.relationshipId).toBe('rel-active-1');
+      expect(award.order.usedFirstOrderAllowance).toBe(false);
     });
 
     it('skips stock reservation for custom order items during Phase 3 vendor order acceptance', async () => {

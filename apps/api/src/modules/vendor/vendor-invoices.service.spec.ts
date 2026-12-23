@@ -449,9 +449,61 @@ describe('VendorInvoicesService', () => {
     } catch (err: any) {
       expect(err).toBeInstanceOf(ConflictException);
       expect(err.getResponse()).toEqual({
-        message: 'An active invoice (INV-DEMO-2026-0002) already covers the full procurement order amount.',
+        message: 'An active invoice (INV-DEMO-2026-0002) already covers the full procurement order amount (48000). Remaining invoiceable balance: 0.',
         existingInvoiceId: 'inv-existing-2',
         existingInvoiceNumber: 'INV-DEMO-2026-0002',
+        existingInvoiceNumbers: ['INV-DEMO-2026-0002'],
+        orderTotalMinor: 48000,
+        invoicedMinor: 48000,
+        remainingInvoicableMinor: 0,
+      });
+    }
+  });
+
+  it('returns 409 naming all active invoices and balance details when multiple invoices cover the full order', async () => {
+    const prisma = makePrisma();
+    prisma.vendorOrder.findUnique.mockResolvedValue({
+      id: 'ord-multi-2',
+      vendorAccountId: 'va-1',
+      profileId: 'prof-1',
+      locationId: 'loc-1',
+      buyerOrganizationId: 'org-buyer-1',
+      status: VendorOrderStatus.ACCEPTED,
+      currency: 'AUD',
+      subtotalMinor: 44000,
+      totalMinor: 44000,
+    });
+    prisma.vendorInvoice.findMany.mockResolvedValue([
+      {
+        id: 'inv-multi-1',
+        invoiceNumber: 'INV-MULTI-2026-0001',
+        totalMinor: 22000,
+      },
+      {
+        id: 'inv-multi-2',
+        invoiceNumber: 'INV-MULTI-2026-0002',
+        totalMinor: 22000,
+      },
+    ]);
+
+    const service = new VendorInvoicesService(prisma);
+    try {
+      await service.createInvoice(vendorUser, {
+        orderId: 'ord-multi-2',
+        dueDate: '2026-12-22T23:59:59.000Z',
+        invoiceAmountMinor: 100,
+      });
+      fail('Expected ConflictException');
+    } catch (err: any) {
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toEqual({
+        message: 'Active invoices (INV-MULTI-2026-0001, INV-MULTI-2026-0002) already cover the full procurement order amount (44000). Remaining invoiceable balance: 0.',
+        existingInvoiceId: 'inv-multi-1',
+        existingInvoiceNumber: 'INV-MULTI-2026-0001',
+        existingInvoiceNumbers: ['INV-MULTI-2026-0001', 'INV-MULTI-2026-0002'],
+        orderTotalMinor: 44000,
+        invoicedMinor: 44000,
+        remainingInvoicableMinor: 0,
       });
     }
   });

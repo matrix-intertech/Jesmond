@@ -518,12 +518,21 @@ export class VendorInvoicesService {
 
       if (remainingInvoicableMinor <= 0) {
         const latestInv = activeOrderInvoices[0];
+        const invoiceNumbers = activeOrderInvoices.map((inv) => inv.invoiceNumber);
+        const message =
+          invoiceNumbers.length === 1
+            ? `An active invoice (${invoiceNumbers[0]}) already covers the full procurement order amount (${order.totalMinor}). Remaining invoiceable balance: 0.`
+            : invoiceNumbers.length > 1
+              ? `Active invoices (${invoiceNumbers.join(', ')}) already cover the full procurement order amount (${order.totalMinor}). Remaining invoiceable balance: 0.`
+              : `Procurement order (${order.totalMinor}) is already fully invoiced. Remaining invoiceable balance: 0.`;
         throw new ConflictException({
-          message: latestInv
-            ? `An active invoice (${latestInv.invoiceNumber}) already covers the full procurement order amount.`
-            : 'Procurement order is already fully invoiced.',
+          message,
           existingInvoiceId: latestInv?.id,
           existingInvoiceNumber: latestInv?.invoiceNumber,
+          existingInvoiceNumbers: invoiceNumbers,
+          orderTotalMinor: order.totalMinor,
+          invoicedMinor,
+          remainingInvoicableMinor: 0,
         });
       }
 

@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ActorType,
@@ -37,6 +38,7 @@ import { VendorAccessService } from './vendor-access.service';
 import { VendorOrdersService } from './vendor-orders.service';
 import { VendorRfqService } from './vendor-rfq.service';
 import { VendorNotificationsService } from './vendor-notifications.service';
+import { VendorFirstOrderAllowanceService } from './vendor-first-order-allowance.service';
 import { buildVendorQuotationPdfBuffer } from '../utils/quotation-pdf.util';
 
 @Injectable()
@@ -47,6 +49,8 @@ export class VendorQuotationsService {
     private readonly rfqService: VendorRfqService,
     private readonly ordersService: VendorOrdersService,
     private readonly vendorNotifications: VendorNotificationsService,
+    @Optional()
+    private readonly allowanceService?: VendorFirstOrderAllowanceService,
   ) {}
 
   private parsePagination(page?: string, limit?: string) {
@@ -1246,7 +1250,14 @@ export class VendorQuotationsService {
       const quote = await tx.vendorQuotation.findUnique({
         where: { id: quotationId },
         include: {
-          vendorAccount: { select: { id: true, status: true, organizationId: true } },
+          vendorAccount: {
+            select: {
+              id: true,
+              status: true,
+              organizationId: true,
+              allowFirstOrderWithoutRelationship: true,
+            },
+          },
           recipient: true,
           items: {
             include: {
@@ -1303,6 +1314,16 @@ export class VendorQuotationsService {
           'Quotation totals failed integrity verification.',
         );
       }
+
+      const eligibilityChecker =
+        this.allowanceService ??
+        new VendorFirstOrderAllowanceService(this.prisma);
+      const eligibility = await eligibilityChecker.checkEligibility(tx, {
+        buyerOrganizationId: buyerOrgId,
+        vendorAccount: quote.vendorAccount,
+        profileId: quote.profileId,
+        locationId: quote.locationId,
+      });
 
       const now = new Date();
       const acceptedQuotation = await tx.vendorQuotation.update({
@@ -1379,15 +1400,6 @@ export class VendorQuotationsService {
         },
       });
 
-      const activeRel = await tx.vendorRelationship.findFirst({
-        where: {
-          buyerOrganizationId: buyerOrgId,
-          vendorAccountId: quote.vendorAccountId,
-          status: VendorRelationshipStatus.ACTIVE,
-        },
-        select: { id: true },
-      });
-
       const orderItems = [];
       for (const item of quote.items) {
         let inventoryId: string | null = null;
@@ -1441,7 +1453,8 @@ export class VendorQuotationsService {
           vendorAccountId: quote.vendorAccountId,
           profileId: quote.profileId,
           locationId: quote.locationId,
-          relationshipId: activeRel?.id ?? null,
+          relationshipId: eligibility.relationship?.id ?? null,
+          usedFirstOrderAllowance: eligibility.usedFirstOrderAllowance,
           currency: quote.currency,
           subtotalMinor: quote.subtotalMinor,
           totalMinor: quote.totalMinor,

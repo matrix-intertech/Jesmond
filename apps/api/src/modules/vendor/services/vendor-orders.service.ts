@@ -1424,6 +1424,7 @@ export class VendorOrdersService {
       profileId: string;
       locationId: string | null;
       relationshipId: string | null;
+      usedFirstOrderAllowance?: boolean;
       currency: string;
       subtotalMinor: number;
       totalMinor: number;
@@ -1458,7 +1459,7 @@ export class VendorOrdersService {
         locationId: params.locationId,
         relationshipId: params.relationshipId,
         quotationId: params.quotationId,
-        usedFirstOrderAllowance: false,
+        usedFirstOrderAllowance: params.usedFirstOrderAllowance ?? false,
         status: VendorOrderStatus.PENDING_VENDOR_ACCEPTANCE,
         currency: params.currency,
         subtotalMinor: params.subtotalMinor,
