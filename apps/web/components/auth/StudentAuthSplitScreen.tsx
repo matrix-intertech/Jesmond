@@ -135,7 +135,12 @@ function StudentAuthContent({ initialMode = 'login' }: StudentAuthSplitScreenPro
         authenticatedUser?.businessCategory
       );
 
-      if (authenticatedUser?.role === 'ORG_STAFF' && hasOrgContext && !isBusinessHost()) {
+      if (
+        authenticatedUser?.role === 'ORG_STAFF' &&
+        hasOrgContext &&
+        !isBusinessHost() &&
+        !(returnUrl && returnUrl.startsWith('/property/'))
+      ) {
         const targetPath =
           returnUrl && isAuthorizedRouteForUser(authenticatedUser, returnUrl)
             ? returnUrl
@@ -500,11 +505,10 @@ function StudentAuthContent({ initialMode = 'login' }: StudentAuthSplitScreenPro
                   aria-selected={mode === 'login' || mode === 'forgot'}
                   type="button"
                   onClick={() => switchMode('login')}
-                  className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all ${
-                    mode === 'login' || mode === 'forgot'
+                  className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all ${mode === 'login' || mode === 'forgot'
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-500 hover:text-slate-900'
-                  }`}
+                    }`}
                 >
                   Sign In
                 </button>
@@ -514,11 +518,10 @@ function StudentAuthContent({ initialMode = 'login' }: StudentAuthSplitScreenPro
                   aria-selected={mode === 'register'}
                   type="button"
                   onClick={() => switchMode('register')}
-                  className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all ${
-                    mode === 'register'
+                  className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all ${mode === 'register'
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-500 hover:text-slate-900'
-                  }`}
+                    }`}
                 >
                   Create Account
                 </button>

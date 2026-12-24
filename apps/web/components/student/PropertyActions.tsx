@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { getAccessToken, clearAuth } from '@/utils/auth';
+import { getAccessToken, clearAuth, buildAuthHeaders, restoreUserSession } from '@/utils/auth';
 import { getApiUrl, handleApiError } from '@/utils/api';
 import { useRouter } from 'next/navigation';
 
@@ -25,10 +25,52 @@ export function PropertyActions({ propertyId, roomTypes, showContactDetails, pro
 
  const router = useRouter();
  const [isAuth, setIsAuth] = useState(false);
+ const [loadedContact, setLoadedContact] = useState<any>(providerContact || null);
+ const [contactLoading, setContactLoading] = useState(false);
 
  useEffect(() => {
- setIsAuth(!!getAccessToken());
- }, []);
+ let active = true;
+
+ async function checkAuthAndLoadContact() {
+ const token = getAccessToken();
+ let authenticated = !!token;
+ if (!authenticated) {
+ const session = await restoreUserSession();
+ authenticated = session.status === 'ok' && !!session.user;
+ }
+ if (!active) return;
+ setIsAuth(authenticated);
+
+ if (authenticated && showContactDetails && !providerContact) {
+ try {
+ setContactLoading(true);
+ const res = await fetch(`${getApiUrl()}/api/v1/properties/public/${propertyId}`, {
+ headers: buildAuthHeaders(),
+ credentials: 'include',
+ cache: 'no-store',
+ });
+ if (!active) return;
+ if (res.ok) {
+ const data = await res.json();
+ if (active && data?.providerContact) {
+ setLoadedContact(data.providerContact);
+ }
+ }
+ } catch {
+ // Fail closed: leave contact details hidden on fetch failure
+ } finally {
+ if (active) setContactLoading(false);
+ }
+ }
+ }
+
+ checkAuthAndLoadContact();
+ return () => {
+ active = false;
+ };
+ }, [propertyId, showContactDetails, providerContact]);
+
+ const loginReturnUrl = `/login?returnUrl=${encodeURIComponent(`/property/${propertyId}`)}`;
 
  useEffect(() => {
  const handleKeyDown = (e: KeyboardEvent) => {
@@ -148,26 +190,59 @@ export function PropertyActions({ propertyId, roomTypes, showContactDetails, pro
  return (
  <>
  <div className="flex flex-col gap-4 mb-6">
- {showContactDetails && providerContact ? (
+ {showContactDetails ? (
  <div className="flex flex-col gap-3">
- <div className="bg-surface border-2 border-brand-navy p-6 rounded-xl text-center shadow-sm">
+ {isAuth ? (
+ <>
+ <div
+ data-testid="provider-contact-card"
+ className="bg-surface border-2 border-brand-navy p-6 rounded-xl text-center shadow-sm"
+ >
  <h3 className="font-bold text-primary mb-2">Provider Contact</h3>
- {providerContact.name && <p className="font-semibold text-lg text-text-primary">{providerContact.name}</p>}
- {providerContact.phone ? (
- <p className="text-accent font-medium mt-1">{providerContact.phone}</p>
+ {contactLoading && !loadedContact ? (
+ <p className="text-sm text-text-secondary mt-1">Loading contact details...</p>
+ ) : loadedContact ? (
+ <>
+ {loadedContact.name && <p className="font-semibold text-lg text-text-primary">{loadedContact.name}</p>}
+ {loadedContact.phone ? (
+ <p className="text-accent font-medium mt-1">{loadedContact.phone}</p>
  ) : (
  <p className="text-sm text-text-secondary mt-1">Phone not provided</p>
  )}
- {providerContact.email ? (
- <a href={`mailto:${providerContact.email}`} className="text-sm text-primary hover:underline mt-1 block">{providerContact.email}</a>
+ {loadedContact.email ? (
+ <a href={`mailto:${loadedContact.email}`} className="text-sm text-primary hover:underline mt-1 block">{loadedContact.email}</a>
  ) : (
  <p className="text-sm text-text-secondary mt-1 block">Email not provided</p>
  )}
+ </>
+ ) : (
+ <>
+ <p className="text-sm text-text-secondary mt-1">Phone not provided</p>
+ <p className="text-sm text-text-secondary mt-1 block">Email not provided</p>
+ </>
+ )}
  </div>
- {isAuth && (
  <button disabled={loading} onClick={handleSendMessage} className="w-full bg-primary border-2 border-brand-navy text-white font-bold py-3 px-6 rounded-xl hover:bg-primary/90 transition">
  Message Host
  </button>
+ </>
+ ) : (
+ <div
+ data-testid="provider-contact-login-prompt"
+ className="bg-surface border-2 border-brand-navy p-6 rounded-xl text-center shadow-sm"
+ >
+ <h3 className="font-bold text-primary mb-2">Provider Contact</h3>
+ <p className="text-sm text-text-secondary mb-4">
+ Contact details are available to registered users.
+ </p>
+ <Link
+ href={loginReturnUrl}
+ data-testid="login-to-see-contact-btn"
+ className="inline-flex w-full items-center justify-center rounded-xl bg-primary px-6 py-3 text-sm font-bold text-white transition hover:bg-primary/90"
+ >
+ Login to See Contact Details
+ </Link>
+ </div>
  )}
  {error && !showEnquiry && !showApply && (
  <div className="rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>
@@ -234,7 +309,7 @@ export function PropertyActions({ propertyId, roomTypes, showContactDetails, pro
  <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-primary/50 p-4" role="dialog" aria-modal="true" aria-labelledby="enquiry-modal-title">
  <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-surface p-4 sm:p-6">
  <button onClick={() => setShowEnquiry(false)} aria-label="Close enquiry dialog" className="absolute top-3 right-3 min-h-[44px] min-w-[44px] flex items-center justify-center text-text-muted hover:text-text-secondary focus:outline-none focus:ring-2 focus:ring-accent rounded-lg text-lg">✕</button>
- <h2 id="enquiry-modal-title" className="text-2xl font-bold mb-4">{showContactDetails && providerContact ? 'Send Enquiry' : 'Request Contact Details'}</h2>
+ <h2 id="enquiry-modal-title" className="text-2xl font-bold mb-4">{showContactDetails && loadedContact ? 'Send Enquiry' : 'Request Contact Details'}</h2>
  {success && <div role="status" aria-live="polite" className="bg-emerald-100 text-emerald-700 p-3 rounded mb-4">{success}</div>}
  {error && <div role="alert" aria-live="assertive" className="bg-rose-100 text-rose-700 p-3 rounded mb-4">{error}</div>}
  <form onSubmit={handleEnquiry}>

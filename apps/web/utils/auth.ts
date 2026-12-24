@@ -917,6 +917,7 @@ export const isAuthorizedRouteForUser = (
   // Public or general authenticated routes
   if (
     route === '/' ||
+    route.startsWith('/property/') ||
     route.startsWith('/settings') ||
     route.startsWith('/messages') ||
     route.startsWith('/my-orders') ||

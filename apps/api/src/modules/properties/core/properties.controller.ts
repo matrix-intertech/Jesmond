@@ -17,6 +17,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { PropertiesService } from './properties.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../../auth/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { OrgTypesGuard } from '../../auth/guards/org-types.guard';
 import { OrgTypes } from '../../auth/decorators/org-types.decorator';
@@ -630,9 +631,10 @@ export class PropertiesController {
     });
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get('public/:id')
-  async getPublicProperty(@Param('id') id: string) {
-    return this.propertiesService.getPublicProperty(id);
+  async getPublicProperty(@Param('id') id: string, @Request() req: any) {
+    return this.propertiesService.getPublicProperty(id, Boolean(req?.user?.id));
   }
 
   @Post('public/:id/enquiries')

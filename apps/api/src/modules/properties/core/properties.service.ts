@@ -1343,7 +1343,7 @@ export class PropertiesService {
     }
   }
 
-  async getPublicProperty(id: string) {
+  async getPublicProperty(id: string, isAuthenticated = false) {
     const pubProperty = await this.prisma.property.findUnique({
       where: { id, status: 'PUBLISHED' },
       include: {
@@ -1421,9 +1421,10 @@ export class PropertiesService {
       };
     });
 
-    // Public Contact Enforcement
+    // Public Contact Enforcement:
+    // Never return provider phone/email/contact details to unauthenticated visitors.
     let providerContact = null;
-    if (pubProperty.showContactDetails) {
+    if (pubProperty.showContactDetails && isAuthenticated) {
       const settings: any = pubProperty.organization.settings || {};
 
       const staffMembers = await this.prisma.orgStaff.findMany({

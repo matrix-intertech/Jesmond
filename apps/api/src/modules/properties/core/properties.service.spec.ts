@@ -665,3 +665,118 @@ describe('PropertiesService publish & unpublish lifecycle', () => {
     });
   });
 });
+
+describe('PropertiesService.getPublicProperty — contact visibility security', () => {
+  let service: PropertiesService;
+  let prisma: {
+    property: { findUnique: jest.Mock };
+    orgStaff: { findMany: jest.Mock };
+  };
+
+  const propId = '1f7a28fd-3fc6-4fbc-a158-735b6c0f0674';
+  const makePublicProp = (showContactDetails: boolean) => ({
+    id: propId,
+    organizationId: 'org-prov-1',
+    name: 'Jesmond Student Living',
+    description: 'Clean rooms near campus',
+    status: 'PUBLISHED',
+    showContactDetails,
+    organization: {
+      id: 'org-prov-1',
+      name: 'Jesmond Accommodation Pty Ltd',
+      abn: '51824753556',
+      settings: {
+        enquiryPreferences: {
+          contactEmail: 'leasing@example.com',
+          contactPhone: '+61 400 111 222',
+        },
+      },
+      isPubliclyVisible: true,
+      deletedAt: null,
+    },
+    suburb: {
+      name: 'Jesmond',
+      city: { name: 'Newcastle' },
+      state: { name: 'New South Wales', code: 'NSW' },
+    },
+    media: [{ id: 'm1', url: 'https://cdn.example.com/1.jpg', displayOrder: 0 }],
+    amenities: [],
+    roomTypes: [{ id: 'rt1', name: 'Single Room', pricePerWeek: 25000, inventory: 2 }],
+    residents: [],
+    houseRule: null,
+  });
+
+  beforeEach(async () => {
+    prisma = {
+      property: { findUnique: jest.fn() },
+      orgStaff: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PropertiesService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: StorageService, useValue: {} },
+        { provide: PropertyWhatsAppService, useValue: {} },
+        { provide: PropertyEmailService, useValue: {} },
+      ],
+    }).compile();
+
+    service = module.get<PropertiesService>(PropertiesService);
+  });
+
+  it('omits providerContact and does not query orgStaff for unauthenticated visitors', async () => {
+    prisma.property.findUnique.mockResolvedValue(makePublicProp(true));
+
+    const result = await service.getPublicProperty(propId, false);
+
+    expect(result.showContactDetails).toBe(true);
+    expect(result.providerContact).toBeNull();
+    expect(prisma.orgStaff.findMany).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain('leasing@example.com');
+    expect(JSON.stringify(result)).not.toContain('+61 400 111 222');
+    // Public browsing fields remain available
+    expect(result.name).toBe('Jesmond Student Living');
+    expect(result.roomTypes).toHaveLength(1);
+    expect(result.media).toHaveLength(1);
+  });
+
+  it('returns providerContact for authenticated visitors when showContactDetails is true', async () => {
+    prisma.property.findUnique.mockResolvedValue(makePublicProp(true));
+
+    const result = await service.getPublicProperty(propId, true);
+
+    expect(result.showContactDetails).toBe(true);
+    expect(result.providerContact).toEqual({
+      name: 'Jesmond Accommodation Pty Ltd',
+      email: 'leasing@example.com',
+      phone: '+61 400 111 222',
+    });
+    expect(prisma.orgStaff.findMany).toHaveBeenCalled();
+  });
+
+  it('returns providerContact null even for authenticated visitors when showContactDetails is false', async () => {
+    prisma.property.findUnique.mockResolvedValue(makePublicProp(false));
+
+    const result = await service.getPublicProperty(propId, true);
+
+    expect(result.showContactDetails).toBe(false);
+    expect(result.providerContact).toBeNull();
+    expect(prisma.orgStaff.findMany).not.toHaveBeenCalled();
+  });
+
+  it('falls back to undefined email/phone cleanly when no contact details are configured', async () => {
+    const prop = makePublicProp(true);
+    prop.organization.settings = {} as any;
+    prisma.property.findUnique.mockResolvedValue(prop);
+    prisma.orgStaff.findMany.mockResolvedValue([]);
+
+    const result = await service.getPublicProperty(propId, true);
+
+    expect(result.providerContact).toEqual({
+      name: 'Jesmond Accommodation Pty Ltd',
+      email: undefined,
+      phone: undefined,
+    });
+  });
+});
