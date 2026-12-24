@@ -54,6 +54,11 @@ export default function BusinessVerificationPage() {
   const [showExemptionForm, setShowExemptionForm] = useState(false);
   const [exemptionReason, setExemptionReason] = useState("");
   const [submittingExemption, setSubmittingExemption] = useState(false);
+  const [showUpdateAbnForm, setShowUpdateAbnForm] = useState(false);
+  const [updateAbnInput, setUpdateAbnInput] = useState("");
+  const [updateAbnPending, setUpdateAbnPending] = useState(false);
+  const [updateAbnError, setUpdateAbnError] = useState<string | null>(null);
+  const [updateAbnSuccess, setUpdateAbnSuccess] = useState<string | null>(null);
 
   // Step 3: Licences state (keyed by credentialCode)
   const [licenceForms, setLicenceForms] = useState<
@@ -150,6 +155,54 @@ export default function BusinessVerificationPage() {
       await loadRequirements();
     } catch (e: any) {
       setErrorMsg(e.message || "Failed to verify ABN with ABR registry");
+    } finally {
+      setAbnVerifying(false);
+    }
+  };
+
+  // ABN Exemption-to-Actual-ABN Update Handler
+  const handleUpdateAbn = async () => {
+    if (!data) return;
+    const currentState = deriveVerificationDisplayState(data);
+    if (!currentState.isAbnExemptApproved) return;
+
+    const clean = cleanAbn(updateAbnInput);
+    if (!validateAbnChecksum(clean)) {
+      setUpdateAbnError(
+        "Invalid Australian Business Number (Modulus 89 checksum failed).",
+      );
+      setUpdateAbnSuccess(null);
+      return;
+    }
+
+    const token = getAccessToken();
+    if (!hasBrowserAuth()) return;
+
+    try {
+      setAbnVerifying(true);
+      setUpdateAbnError(null);
+      setUpdateAbnSuccess(null);
+      const res = await verifyAbn(token, clean);
+      if (res.verified) {
+        setUpdateAbnPending(false);
+        setUpdateAbnSuccess(
+          `ABN successfully verified${res.entityName ? ` for ${res.entityName}` : ""}.`,
+        );
+        setShowUpdateAbnForm(false);
+        setUpdateAbnInput("");
+        await loadRequirements();
+      } else {
+        setUpdateAbnPending(true);
+        setUpdateAbnSuccess(
+          "Your ABN has been submitted for administrator verification.",
+        );
+        await loadRequirements();
+      }
+    } catch (e: any) {
+      setUpdateAbnError(
+        e.message ||
+          "Failed to verify ABN. Your approved ABN exemption remains unchanged.",
+      );
     } finally {
       setAbnVerifying(false);
     }
@@ -417,13 +470,13 @@ export default function BusinessVerificationPage() {
         </div>
       )}
 
-      {/* Already Verified View — no initial verification form or duplicate submit */}
+      {/* Minimal Already Verified View */}
       {verificationState.isBusinessVerified ? (
         <div
           data-testid="business-already-verified-card"
           className="bg-surface rounded-2xl border border-emerald-200 p-6 sm:p-8 shadow-sm space-y-6"
         >
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-border-strong/60 pb-5">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="flex items-start gap-3.5">
               <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
                 <ShieldCheck size={24} className="text-emerald-600" />
@@ -437,178 +490,160 @@ export default function BusinessVerificationPage() {
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 self-start">
+            <span
+              data-testid="verified-status-badge"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 self-start"
+            >
               <CheckCircle size={14} /> Verified
             </span>
           </div>
 
-          {/* Verified Business Details */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-surface-muted p-4 rounded-xl border border-border-strong/60">
-            <div>
-              <div className="text-xs text-text-secondary font-medium uppercase">
-                Business Name
-              </div>
-              <div className="text-sm font-bold text-primary mt-0.5">
-                {data.organizationName}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-text-secondary font-medium uppercase">
-                Category
-              </div>
-              <div className="text-sm font-semibold text-primary mt-0.5">
-                {data.businessCategory}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-text-secondary font-medium uppercase">
-                Jurisdiction / State
-              </div>
-              <div className="text-sm font-semibold text-primary mt-0.5">
-                {data.state || "Australia"}
-              </div>
-            </div>
-            {data.branchAddress && (
-              <div className="sm:col-span-3 border-t border-border-strong/40 pt-2 mt-1">
-                <div className="text-xs text-text-secondary font-medium uppercase">
-                  Operating Branch Address
-                </div>
-                <div className="text-sm text-text-primary mt-0.5">
-                  {data.branchAddress}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* ABN Verification / Exemption Status */}
-          <div className="p-4 sm:p-5 rounded-xl border border-border-strong/60 bg-surface space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                <Building size={16} className="text-text-secondary" />
-                <span>ABN Verification Status</span>
-              </div>
-              {renderAbnStatusBadge()}
-            </div>
-
-            {verificationState.isAbnExemptApproved ? (
-              <div
-                data-testid="abn-exemption-approved-notice"
-                className="p-4 rounded-xl bg-teal-50/70 border border-teal-200 text-sm text-teal-900 space-y-1.5"
-              >
-                <div className="font-semibold flex items-center gap-2">
-                  <ShieldCheck size={16} className="text-teal-700 shrink-0" />
-                  <span>Your ABN is verified by exemption.</span>
-                </div>
-                <p className="text-xs text-teal-800">
-                  Your business meets the ABN verification requirement through an approved exemption.
-                </p>
-                {data.abnExemptionReason && (
-                  <p className="text-xs text-teal-800 pt-1">
-                    <strong>Exemption Reason:</strong> {data.abnExemptionReason}
+          {verificationState.isAbnExemptApproved && (
+            <div
+              data-testid="abn-exemption-approved-notice"
+              className="p-4 sm:p-5 rounded-xl bg-teal-50/70 border border-teal-200 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-teal-900">
+                      ABN Verification
+                    </h3>
+                    <span
+                      data-testid="abn-status-badge"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-white text-teal-700 border border-teal-200"
+                    >
+                      <ShieldCheck size={13} /> Verified by Exemption
+                    </span>
+                  </div>
+                  <p className="text-sm text-teal-800">
+                    Your ABN is verified by exemption.
                   </p>
+                </div>
+
+                {!showUpdateAbnForm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUpdateAbnForm(true);
+                      setUpdateAbnError(null);
+                      setUpdateAbnSuccess(null);
+                      setUpdateAbnPending(false);
+                    }}
+                    data-testid="update-abn-btn"
+                    className="px-4 py-2 rounded-xl bg-white text-teal-800 border border-teal-300 font-semibold text-xs hover:bg-teal-100/60 transition-colors shrink-0 self-start sm:self-center"
+                  >
+                    Update ABN
+                  </button>
                 )}
               </div>
-            ) : verificationState.isAbnVerified && data.abn ? (
-              <div
-                data-testid="abn-verified-notice"
-                className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-sm text-emerald-900 space-y-1.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs uppercase font-medium text-emerald-800">
-                    Verified ABN
-                  </span>
-                  <span className="font-mono font-bold text-emerald-900">
-                    {formatAbn(data.abn)}
-                  </span>
-                </div>
-                <p className="text-xs text-emerald-800">
-                  Official ABN active and verified. ABN is securely stored on your business organization.
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs text-text-secondary">
-                No additional ABN action is required for your verified business account.
-              </p>
-            )}
-          </div>
 
-          {/* Read-only Verified Credentials Summary */}
-          {data.requirements.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-xs font-bold text-text-primary uppercase tracking-wider">
-                Verified Credentials & Registrations
-              </div>
-              <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
-                {data.requirements.map((req) => {
-                  const cred = req.currentCredential;
-                  const docs = cred?.documents || [];
-                  const isAbnExemptRow =
-                    req.credentialCode === "ABN" &&
-                    verificationState.isAbnExemptApproved;
-                  return (
-                    <div
-                      key={req.credentialCode}
-                      className="p-3.5 bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              {updateAbnSuccess && (
+                <div
+                  data-testid="update-abn-status-msg"
+                  className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${
+                    updateAbnPending
+                      ? "bg-blue-50 border-blue-200 text-blue-800"
+                      : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  }`}
+                >
+                  {updateAbnPending ? (
+                    <Shield size={15} className="shrink-0 mt-0.5 text-blue-600" />
+                  ) : (
+                    <CheckCircle size={15} className="shrink-0 mt-0.5 text-emerald-600" />
+                  )}
+                  <span>{updateAbnSuccess}</span>
+                </div>
+              )}
+
+              {showUpdateAbnForm && (
+                <div
+                  data-testid="update-abn-form"
+                  className="pt-3 border-t border-teal-200/80 space-y-3"
+                >
+                  <label
+                    htmlFor="update-abn-input"
+                    className="block text-xs font-semibold text-teal-900"
+                  >
+                    Enter your Australian Business Number (ABN)
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      id="update-abn-input"
+                      type="text"
+                      placeholder="51 824 753 556"
+                      value={updateAbnInput}
+                      onChange={(e) => {
+                        setUpdateAbnInput(formatAbn(e.target.value));
+                        if (updateAbnError) setUpdateAbnError(null);
+                      }}
+                      disabled={abnVerifying}
+                      data-testid="update-abn-input"
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-teal-300 bg-white text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleUpdateAbn}
+                      disabled={abnVerifying || !updateAbnInput.trim()}
+                      data-testid="submit-update-abn-btn"
+                      className="px-4 py-2.5 rounded-xl bg-accent text-white font-semibold text-xs hover:bg-accent/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 shrink-0"
                     >
-                      <div className="space-y-0.5">
-                        <div className="font-semibold text-text-primary">
-                          {req.name}
-                        </div>
-                        <div className="text-text-secondary text-[11px]">
-                          {isAbnExemptRow
-                            ? "Satisfied by approved ABN exemption"
-                            : cred?.licenceNumber
-                            ? `Number: ${
-                                req.credentialCode === "ABN"
-                                  ? formatAbn(cred.licenceNumber)
-                                  : cred.licenceNumber
-                              }`
-                            : req.credentialCode === "ABN" && data.abn
-                            ? `Number: ${formatAbn(data.abn)}`
-                            : "Recorded"}
-                          {cred?.expiresAt
-                            ? ` • Expires: ${cred.expiresAt.split("T")[0]}`
-                            : ""}
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {docs.map((doc) => (
-                          <button
-                            key={doc.id}
-                            type="button"
-                            onClick={() =>
-                              cred?.id && handleViewDocument(cred.id, doc.id)
-                            }
-                            className="px-2.5 py-1 rounded-lg text-accent hover:bg-surface-muted font-medium inline-flex items-center gap-1 transition-colors"
-                          >
-                            <Eye size={13} />
-                            <span>{doc.filename}</span>
-                          </button>
-                        ))}
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold border ${
-                            isAbnExemptRow
-                              ? "bg-teal-50 text-teal-700 border-teal-200"
-                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          }`}
-                        >
-                          <ShieldCheck size={13} />
-                          {isAbnExemptRow ? "Verified by Exemption" : "Verified"}
-                        </span>
-                      </div>
+                      {abnVerifying ? (
+                        <Loader2 size={15} className="animate-spin" />
+                      ) : (
+                        <CheckCircle size={15} />
+                      )}
+                      <span>{abnVerifying ? "Verifying..." : "Verify & Update ABN"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUpdateAbnForm(false);
+                        setUpdateAbnError(null);
+                        setUpdateAbnInput("");
+                      }}
+                      disabled={abnVerifying}
+                      data-testid="cancel-update-abn-btn"
+                      className="px-4 py-2.5 rounded-xl border border-teal-300 bg-white text-teal-800 font-semibold text-xs hover:bg-teal-100/50 disabled:opacity-50 transition-colors shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+
+                  {updateAbnError && (
+                    <div
+                      data-testid="update-abn-error"
+                      className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2"
+                    >
+                      <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                      <span>{updateAbnError}</span>
                     </div>
-                  );
-                })}
-              </div>
+                  )}
+
+                  <p className="text-[11px] text-teal-800/90">
+                    Your existing exemption will only be replaced once the new ABN is successfully verified.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
-          <div className="p-3.5 rounded-xl bg-surface-muted border border-border-strong/60 text-xs text-text-secondary flex items-start gap-2.5">
-            <Lock size={15} className="shrink-0 mt-0.5 text-text-secondary" />
-            <span>
-              Your verification is complete and locked against duplicate submissions. If your business registration details change in the future, contact Jesmond support to request a compliance update.
-            </span>
-          </div>
+          {verificationState.isAbnVerified && (
+            <div
+              data-testid="abn-verified-notice"
+              className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-2"
+            >
+              <h3 className="text-sm font-bold text-emerald-900">
+                ABN Verification
+              </h3>
+              <span
+                data-testid="abn-status-badge"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-white text-emerald-700 border border-emerald-200"
+              >
+                <ShieldCheck size={13} /> ABN Verified
+              </span>
+            </div>
+          )}
         </div>
       ) : (
         <>

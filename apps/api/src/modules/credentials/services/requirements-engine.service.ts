@@ -168,12 +168,19 @@ export class RequirementsEngineService {
 
       // Special handling for ABN requirement:
       if (rule.credentialType.code === 'ABN') {
-        if (org.abn && org.abn.trim().length > 0) {
-          status = existingCred?.status === CredentialStatus.VERIFIED
-            ? CredentialStatus.VERIFIED
-            : CredentialStatus.PENDING;
-        } else if (abnExemptionStatus === AbnExemptionStatus.APPROVED) {
+        if (
+          org.abn &&
+          org.abn.trim().length > 0 &&
+          existingCred?.status === CredentialStatus.VERIFIED
+        ) {
           status = CredentialStatus.VERIFIED;
+        } else if (abnExemptionStatus === AbnExemptionStatus.APPROVED) {
+          // Preserve approved exemption while any replacement ABN is pending or rejected.
+          status = CredentialStatus.VERIFIED;
+        } else if (existingCred?.status === CredentialStatus.REJECTED) {
+          status = CredentialStatus.REJECTED;
+        } else if (org.abn && org.abn.trim().length > 0) {
+          status = CredentialStatus.PENDING;
         } else if (abnExemptionStatus === AbnExemptionStatus.PENDING_REVIEW) {
           status = CredentialStatus.PENDING;
         } else if (abnExemptionStatus === AbnExemptionStatus.REJECTED) {

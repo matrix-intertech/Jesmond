@@ -113,12 +113,28 @@ export class BusinessCredentialsService {
     // Manual Admin Verification Mode (Staging / when automated ABR is disabled via configuration)
     // 1. Never mark ABN as verified automatically based on checksum or format validation alone
     // 2. Never use mock ABR responses
-    // 3. Store the clean validated ABN on Organization.abn
-    const org = await this.prisma.organization.update({
-      where: { id: orgId },
-      data: { abn: cleanAbn },
-      select: { id: true, name: true },
+    // 3. Preserve an existing approved ABN exemption: do not write Organization.abn until verified
+    const completion = await this.prisma.businessProfileCompletion?.findUnique?.({
+      where: { organizationId: orgId },
+      select: { abnExemptionStatus: true },
     });
+    const hasApprovedExemption =
+      completion?.abnExemptionStatus === AbnExemptionStatus.APPROVED;
+
+    const org = hasApprovedExemption
+      ? await this.prisma.organization.findUnique({
+          where: { id: orgId },
+          select: { id: true, name: true },
+        })
+      : await this.prisma.organization.update({
+          where: { id: orgId },
+          data: { abn: cleanAbn },
+          select: { id: true, name: true },
+        });
+
+    if (!org) {
+      throw new NotFoundException(`Organization ${orgId} not found`);
+    }
 
     const abnType = await this.prisma.credentialType.findUnique({
       where: { code: 'ABN' },
