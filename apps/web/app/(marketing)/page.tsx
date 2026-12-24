@@ -1,7 +1,6 @@
 import { GlobalNav } from "@/components/marketing/GlobalNav";
 import { HeroSection } from "@/components/marketing/HeroSection";
 import {
-  DeferredMapPreviewSection,
   DeferredPropertyDiscovery,
   DeferredStudyDestinations,
 } from "@/components/marketing/DeferredBelowFold";
@@ -37,18 +36,23 @@ export default async function Homepage() {
   let platformSettings = null;
   let verifiedPropertyCount = 0;
   let featuredData = null;
+  let universitiesEnabled = false;
 
   try {
-    const [platformSettingsResult, countResult] = await Promise.all([
+    const [platformSettingsResult, countResult, universitiesFlag] = await Promise.all([
       prisma.platformSettings.findUnique({
         where: { id: 'singleton' },
       }),
       prisma.property.count({
         where: { status: 'PUBLISHED', verificationStatus: 'VERIFIED' },
       }),
+      prisma.featureFlag.findUnique({
+        where: { key: 'UNIVERSITIES_ENABLED' },
+      }),
     ]);
     platformSettings = platformSettingsResult;
     verifiedPropertyCount = countResult;
+    universitiesEnabled = Boolean(universitiesFlag?.enabled);
 
     if (platformSettings?.featuredPropertyId) {
       const featuredProperty = await prisma.property.findUnique({
@@ -86,33 +90,30 @@ export default async function Homepage() {
   return (
     <div className="min-h-screen bg-surface-muted selection:bg-brand-orange selection:text-white flex flex-col">
       <JsonLd data={[orgSchema, websiteSchema]} />
-      <GlobalNav />
+      <GlobalNav universitiesEnabled={universitiesEnabled} />
 
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         {/* 1. First Impression & Aspiration */}
         <HeroSection featuredProperty={featuredData} verifiedPropertyCount={verifiedPropertyCount} />
 
-        {/* 2. Destination Selection (Data Hub) */}
-        <DeferredMapPreviewSection />
+        {/* 2. Narrative Bridge (Quick Filter) */}
+        <QuickDiscoveryStrip universitiesEnabled={universitiesEnabled} />
 
-        {/* 3. Narrative Bridge (Quick Filter) */}
-        <QuickDiscoveryStrip />
-
-        {/* 4. Emotional Proof (Featured Properties) */}
+        {/* 3. Emotional Proof (Featured Properties) */}
         <DeferredPropertyDiscovery />
 
-        {/* 5. Destination Deep Dive (Progressive Disclosure) */}
-        <DeferredStudyDestinations />
+        {/* 4. Destination Deep Dive (Progressive Disclosure — gated by UNIVERSITIES_ENABLED) */}
+        {universitiesEnabled && <DeferredStudyDestinations />}
 
-        {/* 6. Security & Trust (Editorial Statistics) */}
-        <TrustExperience />
+        {/* 5. Security & Trust (Editorial Statistics) */}
+        <TrustExperience universitiesEnabled={universitiesEnabled} />
 
-        {/* 7. Conversion (Calm Action) */}
-        <FinalConversion />
+        {/* 6. Conversion (Calm Action) */}
+        <FinalConversion universitiesEnabled={universitiesEnabled} />
       </main>
 
-      {/* 8. Conclusion (Editorial Sitemap) */}
-      <EditorialFooter />
+      {/* 7. Conclusion (Editorial Sitemap) */}
+      <EditorialFooter universitiesEnabled={universitiesEnabled} />
     </div>
   );
 }

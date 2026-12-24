@@ -33,6 +33,10 @@ export class FeatureFlagService {
         id: 'default-location-based-platform-enabled',
         key: 'LOCATION_BASED_PLATFORM_ENABLED',
       },
+      {
+        id: 'default-universities-enabled',
+        key: 'UNIVERSITIES_ENABLED',
+      },
     ];
     let added = false;
     for (const def of defaults) {

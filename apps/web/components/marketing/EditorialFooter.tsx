@@ -2,7 +2,11 @@ import Link from "next/link";
 import { FooterPricingLink } from "../subscriptions/FooterPricingLink";
 import { FooterBrandLogo } from "../branding/FooterBrandLogo";
 
-export function EditorialFooter() {
+export function EditorialFooter({
+  universitiesEnabled = false,
+}: {
+  universitiesEnabled?: boolean;
+} = {}) {
   return (
     <footer className="w-full bg-surface-muted pt-8 pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:pt-32 lg:pb-12 border-t border-border-strong/50">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-16">
@@ -55,18 +59,20 @@ export function EditorialFooter() {
             </ul>
           </div>
 
-          {/* Column 3: Universities */}
-          <div className="col-span-1 lg:col-span-2 min-w-0">
-            <h3 className="text-[11px] font-bold text-primary uppercase tracking-widest mb-1.5 lg:mb-6">Universities</h3>
-            <ul className="flex flex-col gap-0 lg:gap-4 text-sm text-text-secondary font-medium [&_a]:inline-flex [&_a]:min-h-[44px] lg:[&_a]:min-h-0 [&_a]:items-center">
-              <li><Link href="/universities/unimelb" className="hover:text-primary transition-colors">University of Melbourne</Link></li>
-              <li><Link href="/universities/monash" className="hover:text-primary transition-colors">Monash University</Link></li>
-              <li><Link href="/search?university=UNSW%20Sydney" className="hover:text-primary transition-colors">UNSW Sydney</Link></li>
-              <li><Link href="/search?university=UTS" className="hover:text-primary transition-colors">UTS</Link></li>
-              <li><Link href="/search?university=RMIT%20University" className="hover:text-primary transition-colors">RMIT University</Link></li>
-              <li><Link href="/search?university=QUT" className="hover:text-primary transition-colors">QUT</Link></li>
-            </ul>
-          </div>
+          {/* Column 3: Universities (gated by UNIVERSITIES_ENABLED) */}
+          {universitiesEnabled && (
+            <div className="col-span-1 lg:col-span-2 min-w-0">
+              <h3 className="text-[11px] font-bold text-primary uppercase tracking-widest mb-1.5 lg:mb-6">Universities</h3>
+              <ul className="flex flex-col gap-0 lg:gap-4 text-sm text-text-secondary font-medium [&_a]:inline-flex [&_a]:min-h-[44px] lg:[&_a]:min-h-0 [&_a]:items-center">
+                <li><Link href="/universities/unimelb" className="hover:text-primary transition-colors">University of Melbourne</Link></li>
+                <li><Link href="/universities/monash" className="hover:text-primary transition-colors">Monash University</Link></li>
+                <li><Link href="/search?university=UNSW%20Sydney" className="hover:text-primary transition-colors">UNSW Sydney</Link></li>
+                <li><Link href="/search?university=UTS" className="hover:text-primary transition-colors">UTS</Link></li>
+                <li><Link href="/search?university=RMIT%20University" className="hover:text-primary transition-colors">RMIT University</Link></li>
+                <li><Link href="/search?university=QUT" className="hover:text-primary transition-colors">QUT</Link></li>
+              </ul>
+            </div>
+          )}
 
           {/* Column 4: Customers */}
           <div className="col-span-1 lg:col-span-2 min-w-0">

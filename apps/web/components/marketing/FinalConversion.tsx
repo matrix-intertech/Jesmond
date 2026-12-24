@@ -9,7 +9,15 @@ const QUICK_ACTIONS = [
  { label: "International Students", href: "/international" },
 ];
 
-export function FinalConversion() {
+export function FinalConversion({
+  universitiesEnabled = false,
+}: {
+  universitiesEnabled?: boolean;
+} = {}) {
+ const visibleQuickActions = universitiesEnabled
+   ? QUICK_ACTIONS
+   : QUICK_ACTIONS.filter((action) => action.href !== "/universities");
+
  return (
  <section className="w-full bg-gradient-to-br from-primary via-brand-purple to-accent py-32 lg:py-48 relative overflow-hidden">
 
@@ -45,12 +53,14 @@ export function FinalConversion() {
  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
  </Link>
 
+ {universitiesEnabled && (
  <Link
  href="/universities"
  className="w-full sm:w-auto bg-surface/10 hover:bg-surface/20 text-white backdrop-blur-md border border-white/20 rounded-xl px-10 py-5 text-lg font-semibold shadow-sm transition-all duration-300 active:scale-95 flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-white"
  >
  Explore Universities
  </Link>
+ )}
  </div>
 
  {/* Quick Actions Footer - Editorial Style */}
@@ -62,7 +72,7 @@ export function FinalConversion() {
  Quick Actions
  </p>
  <div className="flex flex-wrap justify-center gap-x-8 gap-y-4">
- {QUICK_ACTIONS.map((action, idx) => (
+ {visibleQuickActions.map((action, idx) => (
  <Link
  key={idx}
  href={action.href}

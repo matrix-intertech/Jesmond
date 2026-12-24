@@ -16,4 +16,9 @@ export class PublicFeaturesController {
       'LOCATION_BASED_PLATFORM_ENABLED',
     );
   }
+
+  @Get('universities')
+  async getUniversitiesStatus() {
+    return this.featureFlagService.getFeatureState('UNIVERSITIES_ENABLED');
+  }
 }

@@ -30,12 +30,20 @@ const CATEGORIES = [
  }
 ];
 
-export function QuickDiscoveryStrip() {
+export function QuickDiscoveryStrip({
+  universitiesEnabled = false,
+}: {
+  universitiesEnabled?: boolean;
+} = {}) {
+ const visibleCategories = universitiesEnabled
+   ? CATEGORIES
+   : CATEGORIES.filter((category) => category.title !== "Popular Universities");
+
  return (
  <section className="w-full max-w-[1440px] mx-auto px-6 sm:px-12 lg:px-16 py-16 border-t border-border-strong/60 relative z-10 bg-surface-muted">
 
  <div className="flex flex-col md:flex-row gap-12 lg:gap-24">
- {CATEGORIES.map((category, idx) => (
+ {visibleCategories.map((category, idx) => (
  <div
  key={category.title}
  style={{ animationDelay: `${idx * 100}ms` }}

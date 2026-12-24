@@ -34,10 +34,15 @@ import { ReportBugButton } from "../beta/ReportBugButton";
 const ANON_SESSION_CHECK_COOLDOWN_MS = 30_000;
 let lastAnonSessionCheckAt = 0;
 
-export function GlobalNav() {
+export function GlobalNav({
+  universitiesEnabled: universitiesEnabledProp,
+}: {
+  universitiesEnabled?: boolean;
+} = {}) {
  const router = useRouter();
  const [isScrolled, setIsScrolled] = useState(false);
  const [isBizHost, setIsBizHost] = useState(false);
+ const [fetchedUniversitiesEnabled, setFetchedUniversitiesEnabled] = useState(false);
  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileDialogRef = useRef<HTMLDivElement>(null);
@@ -380,9 +385,32 @@ export function GlobalNav() {
     return () => window.removeEventListener('keydown', handleChatKeyDown);
   }, [isMobileMenuOpen, isChatOpen]);
 
+ const showUniversities =
+   typeof universitiesEnabledProp === "boolean"
+     ? universitiesEnabledProp
+     : fetchedUniversitiesEnabled;
+
+ useEffect(() => {
+   if (typeof universitiesEnabledProp === "boolean") return;
+   let active = true;
+   fetch("/api/v1/features/universities", { cache: "no-store" })
+     .then((res) => (res.ok ? res.json() : null))
+     .then((data) => {
+       if (active && typeof data?.enabled === "boolean") {
+         setFetchedUniversitiesEnabled(data.enabled);
+       }
+     })
+     .catch(() => {
+       // Default closed (hidden) on error
+     });
+   return () => {
+     active = false;
+   };
+ }, [universitiesEnabledProp]);
+
  const navLinks = [
  { label: "Businesses", href: "/businesses" },
- { label: "Universities", href: "/universities" },
+ ...(showUniversities ? [{ label: "Universities", href: "/universities" }] : []),
  { label: "Agencies", href: "/agencies" },
  { label: "Support", href: "/support" },
  ];
