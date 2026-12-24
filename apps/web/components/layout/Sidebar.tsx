@@ -1,7 +1,7 @@
 // apps/web/components/layout/Sidebar.tsx
 "use client";
 import { ReactNode } from "react";
-import { Activity, Bug, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, ShoppingCart, Store, Users } from "lucide-react";
+import { Activity, Bug, ChevronDown, Compass, FileText, Heart, LayoutDashboard, MessageCircle, Receipt, Shield, ShoppingCart, Store, Users } from "lucide-react";
 
 import Link from "next/link";
 import Image from "next/image";
@@ -9,7 +9,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { clearAuth, getCurrentUser, isBusinessHost, User } from "@/utils/auth";
 import { JesmondBusinessLogo } from "../branding/JesmondBusinessLogo";
 import { getStudentPortalUrl, logoutBusinessSession } from "@/utils/sso";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useUnreadChatCount } from "@/hooks/useUnreadChatCount";
 import { canUseBusinessCapability } from "@/utils/capabilities";
 
@@ -45,6 +45,7 @@ interface NavItem {
   isBuyerWorkspaceItem?: boolean;
   requiredBuyerPermission?: string;
   requiresBuyerDirectoryAccess?: boolean;
+  navGroup?: "vendors";
 }
 
 const navConfig: NavItem[] = [
@@ -1345,29 +1346,50 @@ const navConfig: NavItem[] = [
     ),
     roles: ["ORG_STAFF"],
   },
-  // Businesses Dashboard -> Vendors Directory (reuses Buyer Supplier Discovery)
+  // Businesses Dashboard -> Expandable Vendors Group (reuses Buyer Supplier Discovery)
   {
     href: "/portal/buyer/discover",
-    label: "Vendors",
+    label: "Discover Suppliers",
     section: "operations",
+    navGroup: "vendors",
     requiresBuyerDirectoryAccess: true,
-    icon: <Store className="w-5 h-5" />,
+    icon: <Compass className="w-4 h-4" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/portal/buyer/saved-suppliers",
+    label: "Saved Suppliers",
+    section: "operations",
+    navGroup: "vendors",
+    requiresBuyerDirectoryAccess: true,
+    icon: <Heart className="w-4 h-4" />,
+    roles: ["ORG_STAFF"],
+  },
+  {
+    href: "/portal/buyer/vendor/rfqs",
+    label: "RFQs & Quotations",
+    section: "operations",
+    navGroup: "vendors",
+    requiresBuyerDirectoryAccess: true,
+    icon: <FileText className="w-4 h-4" />,
     roles: ["ORG_STAFF"],
   },
   {
     href: "/portal/buyer/orders",
     label: "Vendor Orders",
     section: "operations",
+    navGroup: "vendors",
     requiresBuyerDirectoryAccess: true,
-    icon: <ShoppingCart className="w-5 h-5" />,
+    icon: <ShoppingCart className="w-4 h-4" />,
     roles: ["ORG_STAFF"],
   },
   {
     href: "/portal/buyer/messages",
-    label: "Vendor Messages",
+    label: "Messages",
     section: "operations",
+    navGroup: "vendors",
     requiresBuyerDirectoryAccess: true,
-    icon: <MessageCircle className="w-5 h-5" />,
+    icon: <MessageCircle className="w-4 h-4" />,
     roles: ["ORG_STAFF"],
   },
   // Buyer Marketplace Workspace Navigation (/buyer/*)
@@ -1384,45 +1406,50 @@ const navConfig: NavItem[] = [
     href: "/buyer/discover",
     label: "Discover Suppliers",
     section: "operations",
+    navGroup: "vendors",
     isBuyerWorkspaceItem: true,
     requiredBuyerPermission: "buyer.marketplace.view",
-    icon: <Compass className="w-5 h-5" />,
+    icon: <Compass className="w-4 h-4" />,
     roles: ["ORG_STAFF"],
   },
   {
     href: "/buyer/saved-suppliers",
     label: "Saved Suppliers",
     section: "operations",
+    navGroup: "vendors",
     isBuyerWorkspaceItem: true,
     requiredBuyerPermission: "buyer.marketplace.view",
-    icon: <Heart className="w-5 h-5" />,
+    icon: <Heart className="w-4 h-4" />,
     roles: ["ORG_STAFF"],
   },
   {
     href: "/buyer/vendor/rfqs",
     label: "RFQs & Quotations",
     section: "operations",
+    navGroup: "vendors",
     isBuyerWorkspaceItem: true,
     requiredBuyerPermission: "buyer.marketplace.view",
-    icon: <ShoppingCart className="w-5 h-5" />,
+    icon: <FileText className="w-4 h-4" />,
     roles: ["ORG_STAFF"],
   },
   {
     href: "/buyer/orders",
     label: "Vendor Orders",
     section: "operations",
+    navGroup: "vendors",
     isBuyerWorkspaceItem: true,
     requiredBuyerPermission: "buyer.marketplace.view",
-    icon: <ShoppingCart className="w-5 h-5" />,
+    icon: <ShoppingCart className="w-4 h-4" />,
     roles: ["ORG_STAFF"],
   },
   {
     href: "/buyer/messages",
     label: "Messages",
     section: "operations",
+    navGroup: "vendors",
     isBuyerWorkspaceItem: true,
     requiredBuyerPermission: "buyer.marketplace.view",
-    icon: <MessageCircle className="w-5 h-5" />,
+    icon: <MessageCircle className="w-4 h-4" />,
     roles: ["ORG_STAFF"],
   },
 ];
@@ -1646,6 +1673,111 @@ export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClos
     (a, b) => SECTION_ORDER[a.section] - SECTION_ORDER[b.section],
   );
 
+  const isNavItemActive = (item: NavItem): boolean => {
+    const isSettingsItem = item.href === "/settings/profile";
+    return (
+      pathname === item.href ||
+      (item.href === "/vendor" && pathname === "/portal/vendor") ||
+      (item.href === "/buyer" && pathname === "/portal/buyer") ||
+      (item.href === "/portal/buyer/discover" &&
+        (pathname === "/buyer/discover" ||
+          pathname?.startsWith("/buyer/suppliers/") ||
+          pathname?.startsWith("/portal/buyer/suppliers/"))) ||
+      (item.href === "/buyer/discover" &&
+        (pathname === "/portal/buyer/discover" ||
+          pathname?.startsWith("/buyer/suppliers/") ||
+          pathname?.startsWith("/portal/buyer/suppliers/"))) ||
+      (item.href === "/portal/buyer/saved-suppliers" &&
+        pathname === "/buyer/saved-suppliers") ||
+      (item.href === "/buyer/saved-suppliers" &&
+        pathname === "/portal/buyer/saved-suppliers") ||
+      (item.href === "/portal/buyer/vendor/rfqs" &&
+        (pathname === "/buyer/vendor/rfqs" ||
+          !!pathname?.startsWith("/buyer/vendor/rfqs/"))) ||
+      (item.href === "/buyer/vendor/rfqs" &&
+        (pathname === "/portal/buyer/vendor/rfqs" ||
+          !!pathname?.startsWith("/portal/buyer/vendor/rfqs/"))) ||
+      (item.href === "/portal/buyer/orders" &&
+        pathname === "/buyer/orders") ||
+      (item.href === "/buyer/orders" &&
+        pathname === "/portal/buyer/orders") ||
+      (item.href === "/buyer/messages" &&
+        pathname === "/portal/buyer/messages") ||
+      (item.href === "/portal/buyer/messages" &&
+        pathname === "/buyer/messages") ||
+      (isSettingsItem && !!pathname?.startsWith("/settings/")) ||
+      (item.href !== "/admin" &&
+        item.href !== "/portal" &&
+        item.href !== "/student" &&
+        item.href !== "/vendor" &&
+        item.href !== "/buyer" &&
+        !isSettingsItem &&
+        !!pathname?.startsWith(`${item.href}/`))
+    );
+  };
+
+  const vendorGroupItems = orderedItems.filter((item) => item.navGroup === "vendors");
+  const hasActiveVendorChild = vendorGroupItems.some(isNavItemActive);
+  const [vendorsExpanded, setVendorsExpanded] = useState<boolean>(false);
+  const navListRef = useRef<HTMLUListElement | null>(null);
+  const vendorsGroupRef = useRef<HTMLLIElement | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("sidebar:vendorsExpanded");
+      if (saved === "true") {
+        setVendorsExpanded(true);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (hasActiveVendorChild) {
+      setVendorsExpanded(true);
+      try {
+        sessionStorage.setItem("sidebar:vendorsExpanded", "true");
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+  }, [hasActiveVendorChild]);
+
+  useEffect(() => {
+    if (!vendorsExpanded) return;
+    const frameId = requestAnimationFrame(() => {
+      const listEl = navListRef.current;
+      const groupEl = vendorsGroupRef.current;
+      if (!listEl || !groupEl) return;
+      const listRect = listEl.getBoundingClientRect();
+      const groupRect = groupEl.getBoundingClientRect();
+      if (groupRect.bottom > listRect.bottom) {
+        const overflowBottom = groupRect.bottom - listRect.bottom + 8;
+        const maxScrollUp = Math.max(0, groupRect.top - listRect.top);
+        const delta = Math.min(overflowBottom, maxScrollUp);
+        if (delta > 0) {
+          listEl.scrollTop += delta;
+        }
+      }
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [vendorsExpanded, open, pathname]);
+
+  const toggleVendorsExpanded = () => {
+    setVendorsExpanded((prev) => {
+      const next = !prev;
+      try {
+        sessionStorage.setItem("sidebar:vendorsExpanded", String(next));
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
+  };
+
+  const firstVendorIndex = orderedItems.findIndex((item) => item.navGroup === "vendors");
+
   const handleLogout = async () => {
     await logoutBusinessSession();
   };
@@ -1725,43 +1857,85 @@ export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClos
             </svg>
           </button>
         </div>
-        <ul className="flex-1 overflow-y-auto px-4 space-y-1 mt-2" data-testid="sidebar-nav-list">
+        <ul
+          ref={navListRef}
+          className="flex-1 min-h-0 overflow-y-auto px-4 pb-2 space-y-1 mt-2"
+          data-testid="sidebar-nav-list"
+        >
           {orderedItems.map((item, idx) => {
+            if (item.navGroup === "vendors") {
+              if (idx !== firstVendorIndex) return null;
+              const prevSection = idx > 0 ? orderedItems[idx - 1].section : item.section;
+              const showDivider =
+                idx > 0 &&
+                prevSection !== item.section &&
+                (item.section === "compliance" || item.section === "settings");
+              return (
+                <li
+                  ref={vendorsGroupRef}
+                  key="nav-group-vendors"
+                  data-section={item.section}
+                  data-testid="sidebar-group-vendors"
+                  className={showDivider ? "pt-2 mt-2 border-t border-border-subtle" : undefined}
+                >
+                  <button
+                    type="button"
+                    onClick={toggleVendorsExpanded}
+                    aria-expanded={vendorsExpanded}
+                    aria-controls="sidebar-vendors-submenu"
+                    className="w-full flex min-h-11 items-center justify-between gap-3 px-4 py-3 rounded-xl text-primary/90 hover:bg-surface-muted hover:text-primary transition-all duration-200"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="text-text-secondary">
+                        <Store className="w-5 h-5" />
+                      </span>
+                      <span>Vendors</span>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-text-secondary transition-transform duration-200 ${vendorsExpanded ? "rotate-180" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {vendorsExpanded && (
+                    <ul
+                      id="sidebar-vendors-submenu"
+                      className="mt-1 ml-5 pl-3 border-l border-border-subtle space-y-1"
+                    >
+                      {vendorGroupItems.map((child) => {
+                        const childActive = isNavItemActive(child);
+                        return (
+                          <li key={child.href} data-section={child.section}>
+                            <Link
+                              href={child.href}
+                              onClick={() => setOpen(false)}
+                              className={`flex min-h-10 items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all duration-200 ${childActive ? "bg-accent/10 text-accent font-semibold shadow-sm" : "text-primary/85 hover:bg-surface-muted hover:text-primary"}`}
+                            >
+                              <div className={`relative shrink-0 ${childActive ? "text-accent" : "text-text-secondary"}`}>
+                                {child.icon}
+                                {child.label === "Messages" && unreadChatCount > 0 && (
+                                  <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent opacity-75"></span>
+                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-accent"></span>
+                                  </span>
+                                )}
+                              </div>
+                              <span className="truncate">{child.label}</span>
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </li>
+              );
+            }
+
             const prevSection = idx > 0 ? orderedItems[idx - 1].section : item.section;
             const showDivider =
               idx > 0 &&
               prevSection !== item.section &&
               (item.section === "compliance" || item.section === "settings");
-            const isSettingsItem = item.href === "/settings/profile";
-            const isActive =
-              pathname === item.href ||
-              (item.href === "/vendor" && pathname === "/portal/vendor") ||
-              (item.href === "/buyer" && pathname === "/portal/buyer") ||
-              (item.href === "/portal/buyer/discover" &&
-                (pathname === "/buyer/discover" ||
-                  pathname?.startsWith("/buyer/suppliers/") ||
-                  pathname?.startsWith("/portal/buyer/suppliers/") ||
-                  pathname === "/portal/buyer/saved-suppliers")) ||
-              (item.href === "/buyer/discover" &&
-                (pathname === "/portal/buyer/discover" ||
-                  pathname?.startsWith("/buyer/suppliers/") ||
-                  pathname?.startsWith("/portal/buyer/suppliers/"))) ||
-              (item.href === "/buyer/saved-suppliers" &&
-                pathname === "/portal/buyer/saved-suppliers") ||
-              (item.href === "/buyer/orders" &&
-                pathname === "/portal/buyer/orders") ||
-              (item.href === "/buyer/messages" &&
-                pathname === "/portal/buyer/messages") ||
-              (item.href === "/portal/buyer/messages" &&
-                pathname === "/buyer/messages") ||
-              (isSettingsItem && !!pathname?.startsWith("/settings/")) ||
-              (item.href !== "/admin" &&
-                item.href !== "/portal" &&
-                item.href !== "/student" &&
-                item.href !== "/vendor" &&
-                item.href !== "/buyer" &&
-                !isSettingsItem &&
-                !!pathname?.startsWith(`${item.href}/`));
+            const isActive = isNavItemActive(item);
             return (
               <li
                 key={item.href}
@@ -1790,7 +1964,7 @@ export default function Sidebar({ role, user: propUser, mobileOpen, onMobileClos
             );
           })}
         </ul>
-        <div className="p-4 mx-4 mb-4 mt-auto bg-surface-muted rounded-2xl border border-border-subtle">
+        <div className="shrink-0 p-4 mx-4 mb-4 mt-auto bg-surface-muted rounded-2xl border border-border-subtle">
           <div className="flex items-center gap-3 mb-4">
             <div className="w-10 h-10 rounded-full bg-gradient-to-br from-brand-orange to-orange-500 flex items-center justify-center text-sm font-bold text-white shadow-sm">
               {user?.firstName?.[0] ?? "U"}
