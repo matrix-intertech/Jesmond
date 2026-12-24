@@ -1,5 +1,5 @@
 'use client';
-import { getApiUrl } from '@/utils/api';
+import { getApiUrl, parseApiResponse } from '@/utils/api';
 
 import { useState, useRef, useEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -167,14 +167,22 @@ function StudentAuthContent({ initialMode = 'login' }: StudentAuthSplitScreenPro
         body: JSON.stringify({ email: email.trim(), password }),
       });
 
-      const data = await res.json();
+      const parsed = await parseApiResponse<any>(
+        res,
+        'Login failed. Please check your credentials.',
+      );
       if (!res.ok) {
-        if (data.code === 'EMAIL_NOT_VERIFIED') {
+        if (parsed.data?.code === 'EMAIL_NOT_VERIFIED') {
           switchMode('verify');
           setResendCooldown(60);
           return;
         }
-        throw new Error(data.message || 'Login failed. Please check your credentials.');
+        throw new Error(parsed.errorMessage || 'Login failed. Please check your credentials.');
+      }
+
+      const data = parsed.data;
+      if (!data) {
+        throw new Error('Unexpected response from authentication server. Please try again.');
       }
 
       if (data.mfaRequired && data.mfaToken) {
@@ -216,9 +224,17 @@ function StudentAuthContent({ initialMode = 'login' }: StudentAuthSplitScreenPro
         body: JSON.stringify({ mfaToken, code: mfaCode.trim() }),
       });
 
-      const data = await res.json();
+      const parsed = await parseApiResponse<any>(
+        res,
+        'Invalid or expired verification code.',
+      );
       if (!res.ok) {
-        throw new Error(data.message || 'Invalid or expired verification code.');
+        throw new Error(parsed.errorMessage || 'Invalid or expired verification code.');
+      }
+
+      const data = parsed.data;
+      if (!data) {
+        throw new Error('Unexpected response from authentication server. Please try again.');
       }
 
       if (data.user?.role && data.user.role !== 'STUDENT') {
@@ -286,10 +302,14 @@ function StudentAuthContent({ initialMode = 'login' }: StudentAuthSplitScreenPro
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const parsed = await parseApiResponse<any>(res, 'Email already in use');
       if (!res.ok) {
-        const msg = Array.isArray(data.message) ? data.message.join('. ') : data.message;
-        throw new Error(msg || 'Email already in use');
+        throw new Error(parsed.errorMessage || 'Email already in use');
+      }
+
+      const data = parsed.data;
+      if (!data) {
+        throw new Error('Unexpected response from authentication server. Please try again.');
       }
 
       if (data.requiresEmailVerification) {

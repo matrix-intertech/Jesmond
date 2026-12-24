@@ -47,6 +47,7 @@ export interface CredentialRequirementDto {
     reviewerNotes: string | null;
     documents: CredentialDocumentDto[];
   } | null;
+  currentStatus?: string;
   isSatisfied: boolean;
 }
 
@@ -54,11 +55,12 @@ export interface RequirementsResponseDto {
   organizationId: string;
   organizationName: string;
   businessCategory: string;
-  state: string;
+  state: string | null;
   branchAddress: string | null;
   selectedServices: string[];
   abn: string | null;
   abnStatus: string;
+  abnExemptionStatus?: string;
   abnExemptionReason: string | null;
   overallStatus: string;
   isCompleted: boolean;

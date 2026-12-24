@@ -60,6 +60,101 @@ export async function handleApiError(
   return 'error';
 }
 
+export interface ParsedApiResponse<T = any> {
+  data: T | null;
+  rawText: string;
+  isJson: boolean;
+  errorMessage: string | null;
+  retryAfterSeconds: number | null;
+}
+
+function parseRetryAfterHeader(value: string | null): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const secs = parseInt(trimmed, 10);
+    return Number.isFinite(secs) && secs >= 0 ? secs : null;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const diffSecs = Math.ceil((dateMs - Date.now()) / 1000);
+    return diffSecs > 0 ? diffSecs : null;
+  }
+  return null;
+}
+
+export function formatRetryAfterMessage(
+  retryAfterSeconds: number | null,
+  fallback = 'Too many requests. Please wait a moment and try again.',
+): string {
+  if (!retryAfterSeconds || retryAfterSeconds <= 0) {
+    return fallback;
+  }
+  if (retryAfterSeconds < 60) {
+    return `Too many requests. Please wait ${retryAfterSeconds} second${retryAfterSeconds === 1 ? '' : 's'} and try again.`;
+  }
+  const minutes = Math.ceil(retryAfterSeconds / 60);
+  return `Too many requests. Please wait about ${minutes} minute${minutes === 1 ? '' : 's'} and try again.`;
+}
+
+export async function parseApiResponse<T = any>(
+  response: Response,
+  fallbackErrorMessage = 'Request failed. Please try again.',
+): Promise<ParsedApiResponse<T>> {
+  const retryAfterSeconds = parseRetryAfterHeader(
+    response.headers?.get?.('Retry-After') ?? null,
+  );
+  const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+  const rawText = await response.text().catch(() => '');
+  const trimmed = rawText.trim();
+
+  let data: T | null = null;
+  let isJson = false;
+
+  if (
+    trimmed.length > 0 &&
+    (contentType.includes('application/json') ||
+      trimmed.startsWith('{') ||
+      trimmed.startsWith('['))
+  ) {
+    try {
+      data = JSON.parse(trimmed) as T;
+      isJson = true;
+    } catch {
+      data = null;
+      isJson = false;
+    }
+  }
+
+  let errorMessage: string | null = null;
+  if (!response.ok) {
+    if (response.status === 429) {
+      errorMessage = formatRetryAfterMessage(retryAfterSeconds);
+    } else if (isJson && data && typeof data === 'object') {
+      const msg = (data as Record<string, unknown>).message;
+      if (Array.isArray(msg)) {
+        errorMessage = msg.filter(Boolean).join('. ') || fallbackErrorMessage;
+      } else if (typeof msg === 'string' && msg.trim().length > 0) {
+        errorMessage = msg.trim();
+      } else {
+        errorMessage = fallbackErrorMessage;
+      }
+    } else if (response.status >= 500) {
+      errorMessage = 'The server is temporarily unavailable. Please try again shortly.';
+    } else {
+      errorMessage = fallbackErrorMessage;
+    }
+  }
+
+  return {
+    data,
+    rawText,
+    isJson,
+    errorMessage,
+    retryAfterSeconds,
+  };
+}
+
 export async function fetchFeatureFlag(flagKey: string, token: string, onAuthError?: () => void): Promise<{ enabled: boolean } | null> {
   const res = await fetch(`${getApiUrl()}/api/v1/admin/features/${flagKey}`, {
     headers: { Authorization: `Bearer ${token}` },

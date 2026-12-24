@@ -1,5 +1,5 @@
 'use client';
-import { getApiUrl } from '@/utils/api';
+import { getApiUrl, parseApiResponse } from '@/utils/api';
 
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -102,15 +102,23 @@ function BusinessLoginContent() {
         body: JSON.stringify({ email, password }),
       });
 
-      const data = await res.json();
+      const parsed = await parseApiResponse<any>(
+        res,
+        'Login failed. Please check your credentials.',
+      );
       if (!res.ok) {
-        if (data.code === 'EMAIL_NOT_VERIFIED') {
+        if (parsed.data?.code === 'EMAIL_NOT_VERIFIED') {
           router.push(
             `/business/verify?email=${encodeURIComponent(email)}`,
           );
           return;
         }
-        throw new Error(data.message || 'Login failed. Please check your credentials.');
+        throw new Error(parsed.errorMessage || 'Login failed. Please check your credentials.');
+      }
+
+      const data = parsed.data;
+      if (!data) {
+        throw new Error('Unexpected response from authentication server. Please try again.');
       }
 
       if (data.mfaRequired && data.mfaToken) {
@@ -171,9 +179,16 @@ function BusinessLoginContent() {
         credentials: 'include',
         body: JSON.stringify({ mfaToken, code: mfaCode.trim() }),
       });
-      const data = await res.json();
+      const parsed = await parseApiResponse<any>(
+        res,
+        'Invalid or expired verification code.',
+      );
       if (!res.ok) {
-        throw new Error(data.message || 'Invalid or expired verification code.');
+        throw new Error(parsed.errorMessage || 'Invalid or expired verification code.');
+      }
+      const data = parsed.data;
+      if (!data) {
+        throw new Error('Unexpected response from authentication server. Please try again.');
       }
       await finalizeAuthenticatedUser(data.access_token, data.user);
     } catch (err: any) {
