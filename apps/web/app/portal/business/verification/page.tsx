@@ -355,7 +355,7 @@ export default function BusinessVerificationPage() {
         return (
           <span
             data-testid="abn-status-badge"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#0f766e] text-white border border-[#0f766e]"
           >
             <ShieldCheck size={14} /> Verified by Exemption
           </span>
@@ -501,22 +501,22 @@ export default function BusinessVerificationPage() {
           {verificationState.isAbnExemptApproved && (
             <div
               data-testid="abn-exemption-approved-notice"
-              className="p-4 sm:p-5 rounded-xl bg-teal-50/70 border border-teal-200 space-y-4"
+              className="p-4 sm:p-5 rounded-xl bg-slate-100 border border-slate-300 space-y-4"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-bold text-teal-900">
+                    <h3 className="text-sm font-bold text-slate-900">
                       ABN Verification
                     </h3>
                     <span
                       data-testid="abn-status-badge"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-white text-teal-700 border border-teal-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#0f766e] text-white border border-[#0f766e]"
                     >
                       <ShieldCheck size={13} /> Verified by Exemption
                     </span>
                   </div>
-                  <p className="text-sm text-teal-800">
+                  <p className="text-sm text-slate-700">
                     Your ABN is verified by exemption.
                   </p>
                 </div>
@@ -531,7 +531,7 @@ export default function BusinessVerificationPage() {
                       setUpdateAbnPending(false);
                     }}
                     data-testid="update-abn-btn"
-                    className="px-4 py-2 rounded-xl bg-white text-teal-800 border border-teal-300 font-semibold text-xs hover:bg-teal-100/60 transition-colors shrink-0 self-start sm:self-center"
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white border border-slate-900 font-semibold text-xs hover:bg-slate-800 transition-colors shrink-0 self-start sm:self-center"
                   >
                     Update ABN
                   </button>
@@ -543,14 +543,14 @@ export default function BusinessVerificationPage() {
                   data-testid="update-abn-status-msg"
                   className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${
                     updateAbnPending
-                      ? "bg-blue-50 border-blue-200 text-blue-800"
-                      : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      ? "bg-[#eff6ff] border-[#93c5fd] text-[#1e40af]"
+                      : "bg-[#ecfdf5] border-[#6ee7b7] text-[#065f46]"
                   }`}
                 >
                   {updateAbnPending ? (
-                    <Shield size={15} className="shrink-0 mt-0.5 text-blue-600" />
+                    <Shield size={15} className="shrink-0 mt-0.5 text-[#1d4ed8]" />
                   ) : (
-                    <CheckCircle size={15} className="shrink-0 mt-0.5 text-emerald-600" />
+                    <CheckCircle size={15} className="shrink-0 mt-0.5 text-[#047857]" />
                   )}
                   <span>{updateAbnSuccess}</span>
                 </div>
@@ -559,11 +559,11 @@ export default function BusinessVerificationPage() {
               {showUpdateAbnForm && (
                 <div
                   data-testid="update-abn-form"
-                  className="pt-3 border-t border-teal-200/80 space-y-3"
+                  className="pt-3 border-t border-slate-300 space-y-3"
                 >
                   <label
                     htmlFor="update-abn-input"
-                    className="block text-xs font-semibold text-teal-900"
+                    className="block text-xs font-semibold text-slate-900"
                   >
                     Enter your Australian Business Number (ABN)
                   </label>
@@ -579,7 +579,7 @@ export default function BusinessVerificationPage() {
                       }}
                       disabled={abnVerifying}
                       data-testid="update-abn-input"
-                      className="flex-1 px-4 py-2.5 rounded-xl border border-teal-300 bg-white text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-accent"
                     />
                     <button
                       type="button"
@@ -604,7 +604,7 @@ export default function BusinessVerificationPage() {
                       }}
                       disabled={abnVerifying}
                       data-testid="cancel-update-abn-btn"
-                      className="px-4 py-2.5 rounded-xl border border-teal-300 bg-white text-teal-800 font-semibold text-xs hover:bg-teal-100/50 disabled:opacity-50 transition-colors shrink-0"
+                      className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 font-semibold text-xs hover:bg-slate-200 disabled:opacity-50 transition-colors shrink-0"
                     >
                       Cancel
                     </button>
@@ -613,14 +613,14 @@ export default function BusinessVerificationPage() {
                   {updateAbnError && (
                     <div
                       data-testid="update-abn-error"
-                      className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2"
+                      className="p-3 rounded-lg bg-[#fff1f2] border border-[#fda4af] text-[#9f1239] text-xs flex items-start gap-2"
                     >
-                      <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                      <AlertTriangle size={15} className="shrink-0 mt-0.5 text-[#be123c]" />
                       <span>{updateAbnError}</span>
                     </div>
                   )}
 
-                  <p className="text-[11px] text-teal-800/90">
+                  <p className="text-[11px] text-slate-700">
                     Your existing exemption will only be replaced once the new ABN is successfully verified.
                   </p>
                 </div>
@@ -631,14 +631,14 @@ export default function BusinessVerificationPage() {
           {verificationState.isAbnVerified && (
             <div
               data-testid="abn-verified-notice"
-              className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-2"
+              className="p-4 rounded-xl bg-slate-100 border border-slate-300 flex flex-wrap items-center justify-between gap-2"
             >
-              <h3 className="text-sm font-bold text-emerald-900">
+              <h3 className="text-sm font-bold text-slate-900">
                 ABN Verification
               </h3>
               <span
                 data-testid="abn-status-badge"
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-white text-emerald-700 border border-emerald-200"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#047857] text-white border border-[#047857]"
               >
                 <ShieldCheck size={13} /> ABN Verified
               </span>
@@ -752,17 +752,17 @@ export default function BusinessVerificationPage() {
               {verificationState.isAbnExemptApproved ? (
                 <div
                   data-testid="abn-exemption-approved-notice"
-                  className="p-4 bg-teal-50/70 rounded-xl border border-teal-200 text-sm text-teal-900 space-y-1.5"
+                  className="p-4 bg-slate-100 rounded-xl border border-slate-300 text-sm text-slate-900 space-y-1.5"
                 >
-                  <div className="font-semibold flex items-center gap-2">
-                    <ShieldCheck size={18} className="text-teal-700 shrink-0" />
+                  <div className="font-semibold flex items-center gap-2 text-slate-900">
+                    <ShieldCheck size={18} className="text-[#0f766e] shrink-0" />
                     <span>Your ABN is verified by exemption.</span>
                   </div>
-                  <p className="text-xs text-teal-800">
+                  <p className="text-xs text-slate-700">
                     Your business meets the ABN verification requirement through an approved exemption.
                   </p>
                   {data.abnExemptionReason && (
-                    <p className="text-xs text-teal-800 pt-1">
+                    <p className="text-xs text-slate-700 pt-1">
                       <strong>Exemption Reason:</strong> {data.abnExemptionReason}
                     </p>
                   )}
